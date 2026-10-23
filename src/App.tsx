@@ -1590,6 +1590,34 @@ export default function App() {
     });
   };
 
+  const handleRemoveActor = async (actor: ActorItem) => {
+    // 1. Hapus langsung dari state & penyimpanan lokal
+    setActors((current) => {
+      const updated = current.filter((item) => {
+        if (actor.id && item.id === actor.id) return false;
+        if (actor.tmdbId && item.tmdbId === actor.tmdbId) return false;
+        return true;
+      });
+      appStorage.saveActors(updated);
+      return updated;
+    });
+    setMediaCatalogError(null);
+
+    // 2. Sinkronkan penghapusan ke Supabase (tabel shared_media_catalog)
+    if (isSupabaseConfigured && actor.tmdbId) {
+      try {
+        await removeSharedMediaItem('person', actor.tmdbId);
+      } catch (err) {
+        console.warn('Gagal menghapus aktor dari Supabase, namun sudah terhapus di lokal:', err);
+      }
+    }
+  };
+
+  const handleUpdateCollections = (updatedCollections: MovieCollection[]) => {
+    setCollections(updatedCollections);
+    appStorage.saveCollections(updatedCollections);
+  };
+
   const handleAddWishlistPlace = async (place: WishlistPlace) => {
     try {
       if (isSupabaseConfigured) await saveWishlistPlace(place);
@@ -2115,7 +2143,9 @@ export default function App() {
                 onRemoveTvSeries={handleRemoveTvSeries}
                 onUpdateActor={handleUpdateActor}
                 onAddActor={handleAddActor}
+                onRemoveActor={handleRemoveActor}
                 onToggleActorLike={handleToggleActorLike}
+                onUpdateCollections={handleUpdateCollections}
                 />
               </Suspense>
             </motion.div>

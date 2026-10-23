@@ -3106,3 +3106,27 @@ html.lenis body {
 .gemini-sync-toast.show {
   transform: translate(-50%, 0) scale(1);
 }
+
+/* ==========================================================================
+   STREAMING CAROUSEL & EPISODE DRAWER REFINEMENTS
+   ========================================================================== */
+
+.cinema-snap-carousel {
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+  scroll-behavior: smooth;
+}
+
+.cinema-snap-item {
+  scroll-snap-align: start;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
