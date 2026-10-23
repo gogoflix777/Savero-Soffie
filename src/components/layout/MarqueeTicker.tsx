@@ -7,7 +7,7 @@ interface MarqueeTickerProps {
   onPinClick: (pin: MemoryPin) => void;
 }
 
-export const MarqueeTicker: React.FC<MarqueeTickerProps> = ({ pins, onPinClick }) => {
+export const MarqueeTicker = React.memo<MarqueeTickerProps>(({ pins, onPinClick }) => {
   const places = pins.filter((pin) => pin.status === 'visited');
   const repeatedPlaces = places.length > 1 ? [...places, ...places] : places;
 
@@ -30,4 +30,4 @@ export const MarqueeTicker: React.FC<MarqueeTickerProps> = ({ pins, onPinClick }
       </div>
     </div>
   );
-};
+});

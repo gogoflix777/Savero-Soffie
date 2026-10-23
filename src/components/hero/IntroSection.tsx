@@ -14,7 +14,7 @@ const saveroProfilePhoto =
 const soffieProfilePhoto =
   'https://scontent.cdninstagram.com/v/t51.82787-19/652001432_18013647809820522_221030891397855465_n.jpg?stp=dst-jpg_s150x150_tt6&_nc_cat=105&ccb=7-5&_nc_sid=f7ccc5&efg=eyJ2ZW5jb2RlX3RhZyI6InByb2ZpbGVfcGljLnd3dy4xMDgwLkMzIn0%3D&_nc_ohc=7wYiSONEqDcQ7kNvwFzsbz1&_nc_oc=AdrH3loWCVRdgZC09vDFRi5aly3IuQyUgrM9_Zp1dG4QF58anMcmAP98rPBBNxSMhj8&_nc_zt=24&_nc_ht=scontent.cdninstagram.com&_nc_gid=z9m4nPWAN8tkno0H5k_PPg&_nc_ss=7b689&oh=00_AQP-buprgswtDCJuuBeLM2w6HM1H4x967n3aV2E-czH4Ew&oe=6AD660B2';
 
-export const IntroSection: React.FC<IntroSectionProps> = ({ settings }) => {
+export const IntroSection = React.memo<IntroSectionProps>(({ settings }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isOpeningFlap, setIsOpeningFlap] = useState(false);
   const [saveroPhoto, setSaveroPhoto] = useState(saveroProfilePhoto);
@@ -338,4 +338,4 @@ export const IntroSection: React.FC<IntroSectionProps> = ({ settings }) => {
       </div>
     </section>
   );
-};
+});

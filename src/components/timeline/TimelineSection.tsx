@@ -11,7 +11,7 @@ interface TimelineSectionProps {
   onOpenPinInMap: (pin: MemoryPin) => void;
 }
 
-export const TimelineSection: React.FC<TimelineSectionProps> = ({ pins, settings, onOpenPinInMap }) => {
+export const TimelineSection = React.memo<TimelineSectionProps>(({ pins, settings, onOpenPinInMap }) => {
   const [selectedPin, setSelectedPin] = useState<MemoryPin | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
@@ -229,4 +229,4 @@ export const TimelineSection: React.FC<TimelineSectionProps> = ({ pins, settings
       )}
     </section>
   );
-};
+});

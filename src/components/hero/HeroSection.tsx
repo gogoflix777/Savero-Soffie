@@ -314,7 +314,7 @@ const RelationshipCounters: React.FC<{ anniversaryDate: string }> = React.memo(
   }
 );
 
-export const HeroSection: React.FC<HeroSectionProps> = ({
+export const HeroSection = React.memo<HeroSectionProps>(({
   settings,
   activeProfile,
   coupleMoodLog,
@@ -2067,4 +2067,4 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
       />
     </section>
   );
-};
+});

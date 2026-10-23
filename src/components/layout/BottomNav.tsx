@@ -40,12 +40,14 @@ export const BottomNav: React.FC<BottomNavProps> = ({
     startX: number;
     isSliding: boolean;
     currentTabId: string;
+    lastSelectedTabId: string;
   }>({
     active: false,
     pointerId: null,
     startX: 0,
     isSliding: false,
-    currentTabId: activeSection
+    currentTabId: activeSection,
+    lastSelectedTabId: activeSection
   });
 
   const [isDragging, setIsDragging] = useState(false);
@@ -260,7 +262,8 @@ export const BottomNav: React.FC<BottomNavProps> = ({
       pointerId: e.pointerId,
       startX: e.clientX,
       isSliding: false,
-      currentTabId: hit.closestId
+      currentTabId: hit.closestId,
+      lastSelectedTabId: hit.closestId
     };
 
     setDragTargetId(hit.closestId);
@@ -298,6 +301,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
 
     if (hit.closestId !== state.currentTabId) {
       state.currentTabId = hit.closestId;
+      state.lastSelectedTabId = hit.closestId;
       setDragTargetId(hit.closestId);
       onSelectSection(hit.closestId);
     }
@@ -316,6 +320,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
     }
 
     const finalId = state.currentTabId || activeSection;
+    const previouslySelected = state.lastSelectedTabId;
     state.active = false;
     state.pointerId = null;
     state.isSliding = false;
@@ -323,7 +328,9 @@ export const BottomNav: React.FC<BottomNavProps> = ({
     setIsDragging(false);
     setDragTargetId(null);
 
-    if (finalId !== activeSection) {
+    // Hanya panggil onSelectSection jika belum terpicu di pointerdown/move untuk mencegah render ganda
+    if (finalId !== previouslySelected) {
+      state.lastSelectedTabId = finalId;
       onSelectSection(finalId);
     }
 

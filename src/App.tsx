@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense, startTransition, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Heart, Moon, Sun } from 'lucide-react';
+import { Heart, Moon, Sun, MapPin } from 'lucide-react';
 import {
   AppSettings,
   MemoryPin,
@@ -144,7 +144,40 @@ export default function App() {
   const [isLocked, setIsLocked] = useState<boolean>(true);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [selectedPinIdForMap, setSelectedPinIdForMap] = useState<string | null>(null);
+  const [isBelowFoldReady, setIsBelowFoldReady] = useState<boolean>(false);
   const [themeNotice, setThemeNotice] = useState<string | null>(null);
+
+  // Defer bawah-fold Beranda (Peta Leaflet & Timeline) agar perpindahan ke tab Beranda instan 120fps
+  useEffect(() => {
+    if (activeSection !== 'beranda') {
+      setIsBelowFoldReady(false);
+      return;
+    }
+
+    if (selectedPinIdForMap) {
+      setIsBelowFoldReady(true);
+      return;
+    }
+
+    let id: number | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      id = (window as unknown as { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number })
+        .requestIdleCallback(() => setIsBelowFoldReady(true), { timeout: 200 });
+    } else {
+      timer = setTimeout(() => setIsBelowFoldReady(true), 120);
+    }
+
+    return () => {
+      if (id !== null && typeof window !== 'undefined' && 'cancelIdleCallback' in window) {
+        (window as unknown as { cancelIdleCallback: (id: number) => void }).cancelIdleCallback(id);
+      }
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+    };
+  }, [activeSection, selectedPinIdForMap]);
 
   useEffect(() => {
     if (!supabase) {
@@ -1339,9 +1372,9 @@ export default function App() {
 
   const handleOpenPinInMap = (pin: MemoryPin) => {
     setSelectedPinIdForMap(pin.id);
-    setActiveSection('peta');
-    soundManager.playTap();
-    scrollToTop(true);
+    setIsBelowFoldReady(true);
+    handleSelectSection('beranda');
+    scrollToElement('#peta-kenangan');
   };
 
   const handleAddCycle = (cycle: CycleRecord) => {
@@ -1762,17 +1795,38 @@ export default function App() {
     }
   };
 
-  const handleSelectSection = (sectionId: string) => {
+  const handleSelectSection = useCallback((sectionId: string) => {
     soundManager.playTap();
-    setActiveSection((prevSection) => {
-      if (prevSection === sectionId) {
-        scrollToTop(true);
-        return prevSection;
-      }
-      scrollToTop(false);
-      return sectionId;
+    if (sectionId === activeSection) {
+      scrollToTop(true);
+      return;
+    }
+    startTransition(() => {
+      setActiveSection(sectionId);
     });
-  };
+    // Defer reset scroll agar tidak terjadi layout thrashing saat mounting halaman baru
+    requestAnimationFrame(() => {
+      scrollToTop(false);
+    });
+  }, [activeSection]);
+
+  const handleExploreClick = useCallback(() => {
+    setIsBelowFoldReady(true);
+    scrollToElement('#peta-kenangan');
+  }, []);
+
+  const handleAddMemoryClick = useCallback(() => {
+    setIsBelowFoldReady(true);
+    scrollToElement('#peta-kenangan');
+  }, []);
+
+  const handleHeartProgressChangeCallback = useCallback((percentage: number) => {
+    void handleHeartProgressChange(percentage);
+  }, []);
+
+  const handleMeetingFillProgressChangeCallback = useCallback((percentage: number) => {
+    void handleMeetingFillProgressChange(percentage);
+  }, []);
   const authClient = supabase;
   const handleSignOut = authClient ? () => { void authClient.auth.signOut(); } : undefined;
 
@@ -1916,6 +1970,7 @@ export default function App() {
                 pins={settings.isGuestMode ? pins.filter((pin) => !pin.isSensitive) : pins}
                 onPinClick={(pin) => {
                   setSelectedPinIdForMap(pin.id);
+                  setIsBelowFoldReady(true);
                   scrollToElement('#peta-kenangan');
                 }}
               />
@@ -1943,14 +1998,10 @@ export default function App() {
                   onRestoreStreak={handleRestoreStreak}
                   onConfirmMeeting={handleConfirmMeeting}
                   onCancelMeeting={handleCancelMeeting}
-                  onHeartProgressChange={(percentage) => { void handleHeartProgressChange(percentage); }}
-                  onMeetingFillProgressChange={(percentage) => { void handleMeetingFillProgressChange(percentage); }}
-                  onExploreClick={() => {
-                    scrollToElement('#peta-kenangan');
-                  }}
-                  onAddMemoryClick={() => {
-                    scrollToElement('#peta-kenangan');
-                  }}
+                  onHeartProgressChange={handleHeartProgressChangeCallback}
+                  onMeetingFillProgressChange={handleMeetingFillProgressChangeCallback}
+                  onExploreClick={handleExploreClick}
+                  onAddMemoryClick={handleAddMemoryClick}
                 />
               </ErrorBoundary>
 
@@ -1965,29 +2016,46 @@ export default function App() {
               {/* Intro Section: Savero & Soffie */}
               <IntroSection settings={settings} />
 
-              {/* Peta Kenangan — langsung di Beranda */}
-              <Suspense fallback={<SectionLoadingFallback />}>
-                <MemoryMapSection
-                pins={pins}
-                syncError={memoryPinsError}
-                settings={settings}
-                activeProfile={activeProfile}
-                onAddPin={handleAddPin}
-                onUpdatePin={handleUpdatePin}
-                onDeletePin={handleDeletePin}
-                selectedPinId={selectedPinIdForMap}
-                />
-              </Suspense>
+              {/* Peta Kenangan & Timeline Cinta — Dimuat secara deferred agar Beranda terbuka instan tanpa lag */}
+              {isBelowFoldReady ? (
+                <>
+                  <Suspense fallback={<SectionLoadingFallback />}>
+                    <MemoryMapSection
+                      pins={pins}
+                      syncError={memoryPinsError}
+                      settings={settings}
+                      activeProfile={activeProfile}
+                      onAddPin={handleAddPin}
+                      onUpdatePin={handleUpdatePin}
+                      onDeletePin={handleDeletePin}
+                      selectedPinId={selectedPinIdForMap}
+                    />
+                  </Suspense>
 
-              {/* Timeline Cinta — langsung di Beranda */}
-              <TimelineSection
-                pins={pins}
-                settings={settings}
-                onOpenPinInMap={(pin) => {
-                  setSelectedPinIdForMap(pin.id);
-                  scrollToElement('#peta-kenangan');
-                }}
-              />
+                  <TimelineSection
+                    pins={pins}
+                    settings={settings}
+                    onOpenPinInMap={(pin) => {
+                      setSelectedPinIdForMap(pin.id);
+                      scrollToElement('#peta-kenangan');
+                    }}
+                  />
+                </>
+              ) : (
+                <div id="peta-kenangan" className="mx-auto my-10 max-w-5xl px-4 sm:px-6">
+                  <div className="relative flex min-h-[360px] w-full flex-col items-center justify-center rounded-3xl border border-rose-200/50 bg-white/40 p-8 text-center backdrop-blur-sm dark:border-rose-900/30 dark:bg-rose-950/20">
+                    <div className="relative mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-100/70 text-rose-500 shadow-sm dark:bg-rose-900/40 dark:text-rose-300">
+                      <MapPin className="h-7 w-7 animate-pulse" />
+                    </div>
+                    <p className="font-sans-clean text-sm font-bold text-rose-700 dark:text-rose-200">
+                      Menyiapkan Peta Kenangan Kita...
+                    </p>
+                    <p className="mt-1 text-xs text-rose-500/80 dark:text-rose-400/70">
+                      Menghubungkan jejak momen indah Savero &amp; Soffie
+                    </p>
+                  </div>
+                </div>
+              )}
 
             </motion.div>
           )}
