@@ -471,6 +471,7 @@ export const MoviesSection: React.FC<MoviesSectionProps> = ({
   const [movieFilter, setMovieFilter] = useState<'all' | 'together' | 'savero' | 'soffie' | 'watchlist'>('all');
   const [selectedGenre, setSelectedGenre] = useState<string>('Semua');
   const [localFilterQuery, setLocalFilterQuery] = useState<string>('');
+  const [showLocalSearch, setShowLocalSearch] = useState<boolean>(false);
   const [sortBy, setSortBy] = useState<'date' | 'rating' | 'title'>('date');
   const [compactGrid, setCompactGrid] = useState<boolean>(true);
   const [spotlightIndex, setSpotlightIndex] = useState<number>(0);
@@ -520,7 +521,7 @@ export const MoviesSection: React.FC<MoviesSectionProps> = ({
   const [forceOriginalQuery, setForceOriginalQuery] = useState<boolean>(false);
 
   // TMDB Discover Carousel States (Loaded from cache immediately to prevent layout shift & jitter)
-  const [showDiscoverFeed, setShowDiscoverFeed] = useState<boolean>(true);
+  const [showDiscoverFeed, setShowDiscoverFeed] = useState<boolean>(false);
   const [discoverCategory, setDiscoverCategory] = useState<DiscoverCategory>('trending');
   const [discoverItems, setDiscoverItems] = useState<TmdbSearchResult[]>(() => {
     const cached = getCachedTmdb<{ results?: TmdbSearchResult[] }>('/trending/movie/week', { language: 'id-ID' });
@@ -1438,6 +1439,16 @@ export const MoviesSection: React.FC<MoviesSectionProps> = ({
     return ['Semua', ...Array.from(genreSet).slice(0, 10)];
   }, [movies]);
 
+  const movieCounts = useMemo(() => {
+    return {
+      all: movies.length,
+      together: movies.filter((m) => m.status === 'together').length,
+      savero: movies.filter((m) => m.status === 'savero').length,
+      soffie: movies.filter((m) => m.status === 'soffie').length,
+      watchlist: movies.filter((m) => m.status === 'watchlist').length
+    };
+  }, [movies]);
+
   const filteredMovies = useMemo(() => {
     const q = localFilterQuery.trim().toLowerCase();
     return movies
@@ -1635,6 +1646,16 @@ export const MoviesSection: React.FC<MoviesSectionProps> = ({
                     onClick={() => {
                       soundManager.playTap();
                       setActiveTab(tab.id as any);
+                      if (tab.id === 'film') {
+                        setCatalogType('movie');
+                        setDiscoverCategory('trending');
+                      } else if (tab.id === 'serial') {
+                        setCatalogType('tv');
+                        setDiscoverCategory('tv_popular');
+                      } else if (tab.id === 'aktor') {
+                        setCatalogType('person');
+                        setDiscoverCategory('person_popular');
+                      }
                     }}
                     className={`relative z-10 flex items-center justify-center gap-0.5 rounded-full py-1 sm:py-1.5 px-1 sm:px-2 text-[9.5px] sm:text-[10.5px] font-extrabold transition-colors ${
                       active
@@ -1678,143 +1699,137 @@ export const MoviesSection: React.FC<MoviesSectionProps> = ({
         )}
 
         {/* ====================================================================
-            2. GOOGLE-STYLE SMART SEARCH & TMDB STREAMING DISCOVERY HUB
+            2. COMPACT SMART TMDB SEARCH & DISCOVERY BAR (FOR FILM, SERIAL & AKTOR)
            ==================================================================== */}
-        <div className="clay-card-3d mb-4 rounded-[1.6rem] p-3 sm:p-3.5">
-          {/* Top Bar: Search Mode Selector + Discovery Toggle */}
-          <div className="mb-2.5 flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-b from-[#ff6b98] to-[#d9386a] text-white shadow-xs">
-                <Clapperboard className="h-3.5 w-3.5" />
-              </span>
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <h3 className="text-xs font-black text-[#4a1623] dark:text-rose-50">
-                    Pencarian Pintar TMDB
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundManager.playTap();
-                      void triggerMetadataRefresh(true);
-                    }}
-                    title="Sinkronkan ulang metadata TMDB"
-                    className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[8px] font-black text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300"
-                  >
-                    <RefreshCw
-                      className={`h-2 w-2 ${
-                        metadataSyncState === 'loading' || catalogLoading ? 'animate-spin' : ''
-                      }`}
-                    />
-                    <span>{catalogLoading ? 'Mencari' : 'Tersambung'}</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1 overflow-x-auto scrollbar-none">
-              {[
-                { id: 'movie', label: 'Film', icon: Film },
-                { id: 'tv', label: 'Serial TV', icon: Tv },
-                { id: 'person', label: 'Aktor & Sutradara', icon: Users }
-              ].map((type) => {
-                const active = catalogType === type.id;
-                const Icon = type.icon;
-                return (
-                  <button
-                    key={type.id}
-                    type="button"
-                    onClick={() => {
-                      soundManager.playTap();
-                      setCatalogType(type.id as any);
+        {(activeTab === 'film' || activeTab === 'serial' || activeTab === 'aktor') && (
+          <div className="clay-card-3d mb-3 sm:mb-4 rounded-2xl p-2.5 sm:p-3 transition-all">
+            {/* Elevated Search Bar with Integrated Jelajahi Button */}
+            <form
+              className="relative"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleCatalogSearch(catalogType, catalogQuery, forceOriginalQuery);
+              }}
+            >
+              <div className="relative flex items-center gap-1.5 sm:gap-2">
+                <div className="relative flex-1 flex items-center">
+                  <Search className="pointer-events-none absolute left-3 sm:left-3.5 h-3.5 sm:h-4 w-3.5 sm:w-4 text-rose-400" />
+                  <input
+                    type="text"
+                    value={catalogQuery}
+                    onChange={(e) => {
                       setForceOriginalQuery(false);
+                      setCatalogQuery(e.target.value);
                     }}
-                    className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[9.5px] font-extrabold transition-all active:scale-95 ${
-                      active
-                        ? 'bg-gradient-to-r from-[#FF5C77] to-[#d9386a] text-white shadow-2xs'
-                        : 'clay-subcard-3d text-[#6e2438] dark:text-rose-100'
+                    placeholder={
+                      catalogType === 'person'
+                        ? 'Cari nama aktor / sutradara di TMDB...'
+                        : catalogType === 'tv'
+                        ? 'Cari serial TV / drakor di TMDB...'
+                        : 'Cari & tambah film dari TMDB...'
+                    }
+                    className="h-9 sm:h-10 w-full rounded-xl border border-rose-200/90 bg-white/95 pl-9 sm:pl-10 pr-16 text-xs font-bold text-[#4a1623] shadow-inner placeholder:text-[#8c4f60]/55 focus:border-rose-400 focus:outline-none dark:border-white/15 dark:bg-black/35 dark:text-rose-50 dark:placeholder:text-rose-200/40"
+                  />
+                  {catalogQuery && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCatalogQuery('');
+                        setForceOriginalQuery(false);
+                      }}
+                      className="absolute right-2.5 flex h-5 w-5 items-center justify-center rounded-full bg-rose-100 text-rose-600 hover:bg-rose-200 dark:bg-white/10 dark:text-rose-200"
+                      title="Bersihkan"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  className="flex h-9 sm:h-10 items-center justify-center gap-1 rounded-xl bg-gradient-to-r from-[#FF5C77] to-[#d9386a] px-3 sm:px-4 text-xs font-black text-white shadow-2xs active:scale-95 shrink-0"
+                >
+                  <Search className="h-3.5 w-3.5 sm:hidden" />
+                  <span className="hidden sm:inline">Cari</span>
+                </button>
+
+                {hasTmdbKey && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundManager.playTap();
+                      setShowDiscoverFeed((prev) => !prev);
+                    }}
+                    title={showDiscoverFeed ? 'Tutup Rekomendasi' : 'Jelajahi Tren & Rekomendasi TMDB'}
+                    className={`flex h-9 sm:h-10 items-center gap-1 rounded-xl px-2 sm:px-3 text-[10px] sm:text-xs font-black transition-all active:scale-95 shrink-0 ${
+                      showDiscoverFeed
+                        ? 'bg-rose-500 text-white shadow-xs'
+                        : 'clay-subcard-3d text-[#7a3444] dark:text-rose-200'
                     }`}
                   >
-                    <Icon className="h-2.5 w-2.5" />
-                    <span>{type.label}</span>
+                    <Compass className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+                    <span className="hidden xs:inline">Jelajahi</span>
+                    {showDiscoverFeed ? (
+                      <ChevronUp className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
+                    ) : (
+                      <ChevronDown className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
+                    )}
                   </button>
-                );
-              })}
+                )}
+              </div>
+            </form>
 
-              {hasTmdbKey && (
+            {/* Sub-bar: Catalog Type Selector & Live Sync Badge */}
+            <div className="mt-2 flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1 overflow-x-auto scrollbar-none">
+                {[
+                  { id: 'movie', label: 'Film', icon: Film },
+                  { id: 'tv', label: 'Serial TV', icon: Tv },
+                  { id: 'person', label: 'Aktor & Sutradara', icon: Users }
+                ].map((type) => {
+                  const active = catalogType === type.id;
+                  const Icon = type.icon;
+                  return (
+                    <button
+                      key={type.id}
+                      type="button"
+                      onClick={() => {
+                        soundManager.playTap();
+                        setCatalogType(type.id as any);
+                        setForceOriginalQuery(false);
+                      }}
+                      className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[9px] font-extrabold transition-all active:scale-95 ${
+                        active
+                          ? 'bg-rose-500/20 text-rose-700 dark:bg-rose-500/30 dark:text-rose-200 font-black ring-1 ring-rose-400/50'
+                          : 'text-[#8c4f60] hover:bg-rose-500/10 dark:text-rose-200/70'
+                      }`}
+                    >
+                      <Icon className="h-2.5 w-2.5" />
+                      <span>{type.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-1.5 text-[8.5px] font-bold text-[#8c4f60] dark:text-rose-300/80">
                 <button
                   type="button"
                   onClick={() => {
                     soundManager.playTap();
-                    setShowDiscoverFeed((prev) => !prev);
+                    void triggerMetadataRefresh(true);
                   }}
-                  className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[9.5px] font-extrabold transition-all ${
-                    showDiscoverFeed
-                      ? 'bg-rose-500/15 text-rose-700 dark:bg-rose-500/25 dark:text-rose-200'
-                      : 'clay-subcard-3d text-[#8c4f60] dark:text-rose-200/80'
-                  }`}
+                  title="Sinkronkan ulang metadata TMDB"
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 font-black text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300"
                 >
-                  <Compass className="h-2.5 w-2.5" />
-                  <span className="hidden xs:inline">Katalog Populer</span>
-                  {showDiscoverFeed ? (
-                    <ChevronUp className="h-2.5 w-2.5" />
-                  ) : (
-                    <ChevronDown className="h-2.5 w-2.5" />
-                  )}
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Elevated Search Box */}
-          <form
-            className="relative"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleCatalogSearch(catalogType, catalogQuery, forceOriginalQuery);
-            }}
-          >
-            <div className=" relative flex items-center">
-              <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-rose-400" />
-              <input
-                type="text"
-                value={catalogQuery}
-                onChange={(e) => {
-                  setForceOriginalQuery(false);
-                  setCatalogQuery(e.target.value);
-                }}
-                placeholder={
-                  catalogType === 'person'
-                    ? 'Ketik nama aktor atau sutradara (mis. Christopher Nolan, Zendaya)...'
-                    : catalogType === 'tv'
-                    ? 'Ketik judul serial atau drakor (mis. Queen of Tears, Stranger Things)...'
-                    : 'Ketik judul film (mendukung koreksi otomatis jika typo)...'
-                }
-                className="h-10 w-full rounded-2xl border border-rose-200/90 bg-white/95 pl-10 pr-20 text-xs font-bold text-[#4a1623] shadow-inner placeholder:text-[#8c4f60]/55 focus:border-rose-400 focus:outline-none dark:border-white/15 dark:bg-black/35 dark:text-rose-50 dark:placeholder:text-rose-200/40"
-              />
-              <div className="absolute right-2 flex items-center gap-1">
-                {catalogQuery && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCatalogQuery('');
-                      setForceOriginalQuery(false);
-                    }}
-                    className="flex h-6 w-6 items-center justify-center rounded-full bg-rose-100 text-rose-600 hover:bg-rose-200 dark:bg-white/10 dark:text-rose-200"
-                    title="Bersihkan pencarian"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-                <button
-                  type="submit"
-                  className="rounded-xl bg-gradient-to-r from-[#FF5C77] to-[#d9386a] px-2.5 py-1 text-[10px] font-black text-white shadow-2xs active:scale-95"
-                >
-                  Cari
+                  <RefreshCw
+                    className={`h-2 w-2 ${
+                      metadataSyncState === 'loading' || catalogLoading ? 'animate-spin' : ''
+                    }`}
+                  />
+                  <span>{catalogLoading ? 'Mencari...' : 'TMDB Tersambung'}</span>
                 </button>
               </div>
             </div>
-          </form>
 
           {/* GOOGLE-STYLE SMART SPELLCHECK BANNER ("Mungkin maksud Anda..." & "Tetap telusuri...") */}
           <AnimatePresence>
@@ -2137,6 +2152,7 @@ export const MoviesSection: React.FC<MoviesSectionProps> = ({
             )}
           </AnimatePresence>
         </div>
+      )}
 
         {/* ====================================================================
             3. TAB CONTENT (STREAMING LAYOUT)
@@ -2246,16 +2262,17 @@ export const MoviesSection: React.FC<MoviesSectionProps> = ({
                 </div>
               )}
 
-              {/* Filter & Control Bar */}
-              <div className="clay-subcard-3d flex flex-col gap-1.5 rounded-2xl p-2 shadow-2xs">
-                <div className="flex items-center justify-between gap-1.5">
+              {/* Refined Filter & Control Toolbar */}
+              <div className="clay-subcard-3d flex flex-col gap-2 rounded-2xl p-2 sm:p-2.5 shadow-2xs">
+                {/* Row 1: Watcher Tabs with Dynamic Counts + Quick Actions */}
+                <div className="flex items-center justify-between gap-1.5 flex-wrap sm:flex-nowrap">
                   <div className="flex items-center gap-1 overflow-x-auto pb-0.5 scrollbar-none">
                     {[
-                      { id: 'all', label: 'Semua' },
-                      { id: 'together', label: 'Berdua' },
-                      { id: 'savero', label: 'Savero' },
-                      { id: 'soffie', label: 'Soffie' },
-                      { id: 'watchlist', label: 'Watchlist' }
+                      { id: 'all', label: 'Semua', count: movieCounts.all },
+                      { id: 'together', label: 'Berdua', count: movieCounts.together },
+                      { id: 'savero', label: 'Savero', count: movieCounts.savero },
+                      { id: 'soffie', label: 'Soffie', count: movieCounts.soffie },
+                      { id: 'watchlist', label: 'Watchlist', count: movieCounts.watchlist }
                     ].map((f) => {
                       const active = movieFilter === f.id;
                       return (
@@ -2304,25 +2321,45 @@ export const MoviesSection: React.FC<MoviesSectionProps> = ({
                             <Bookmark className="h-2.5 w-2.5 fill-current" />
                           )}
                           <span>{f.label}</span>
+                          <span className={`text-[8.5px] font-black ${active ? 'opacity-90' : 'opacity-60'}`}>
+                            ({f.count})
+                          </span>
                         </button>
                       );
                     })}
                   </div>
 
-                  {/* Right Actions: Randomizer + Sort + Grid Density */}
-                  <div className="flex items-center gap-1 shrink-0">
+                  {/* Right Actions: Randomizer + Sort + Grid Density + Local Search Toggle */}
+                  <div className="flex items-center gap-1 shrink-0 ml-auto sm:ml-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundManager.playTap();
+                        setShowLocalSearch((p) => !p);
+                      }}
+                      title="Saring koleksi tersimpan"
+                      className={`flex h-6 sm:h-7 items-center justify-center gap-1 rounded-full px-2 text-[9.5px] font-black transition-all active:scale-95 ${
+                        showLocalSearch || localFilterQuery
+                          ? 'bg-rose-600 text-white shadow-2xs'
+                          : 'bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:bg-white/10 dark:text-rose-200'
+                      }`}
+                    >
+                      <Search className="h-3 w-3" />
+                      <span className="hidden md:inline">Saring</span>
+                    </button>
+
                     <button
                       type="button"
                       onClick={handlePickRandomMovie}
                       disabled={!movies.length || isSpinningRandom}
                       title="Pilih acak film dari Watchlist"
-                      className="flex items-center gap-1 rounded-full bg-rose-500/15 px-2.5 py-1 text-[9.5px] font-black text-rose-700 hover:bg-rose-500/25 active:scale-95 dark:bg-rose-500/25 dark:text-rose-200"
+                      className="flex h-6 sm:h-7 items-center gap-1 rounded-full bg-rose-500/15 px-2 sm:px-2.5 text-[9.5px] font-black text-rose-700 hover:bg-rose-500/25 active:scale-95 dark:bg-rose-500/25 dark:text-rose-200"
                     >
                       <Shuffle className={`h-2.5 w-2.5 ${isSpinningRandom ? 'animate-spin' : ''}`} />
                       <span className="hidden xs:inline">Acak</span>
                     </button>
 
-                    <div className="flex items-center gap-1 rounded-full bg-white/80 dark:bg-white/10 px-2 py-1 text-[9.5px] font-extrabold text-[#7a3444] dark:text-rose-200 shrink-0 shadow-2xs">
+                    <div className="flex h-6 sm:h-7 items-center gap-1 rounded-full bg-white/80 dark:bg-white/10 px-2 text-[9.5px] font-extrabold text-[#7a3444] dark:text-rose-200 shrink-0 shadow-2xs">
                       <ListFilter className="h-2.5 w-2.5 text-rose-500" />
                       <select
                         value={sortBy}
@@ -2348,7 +2385,7 @@ export const MoviesSection: React.FC<MoviesSectionProps> = ({
                         setCompactGrid((p) => !p);
                       }}
                       title={compactGrid ? 'Tampilan 2 Kolom' : 'Tampilan 3 Kolom Compact'}
-                      className="flex h-6 w-6 items-center justify-center rounded-full bg-white/80 text-[#7a3444] shadow-2xs dark:bg-white/10 dark:text-rose-200 sm:hidden"
+                      className="flex h-6 sm:h-7 w-6 sm:w-7 items-center justify-center rounded-full bg-white/80 text-[#7a3444] shadow-2xs dark:bg-white/10 dark:text-rose-200 sm:hidden"
                     >
                       {compactGrid ? (
                         <Grid className="h-3 w-3" />
@@ -2359,36 +2396,64 @@ export const MoviesSection: React.FC<MoviesSectionProps> = ({
                   </div>
                 </div>
 
-                {/* Genre Chips & Local Search */}
-                {availableGenres.length > 1 && (
-                  <div className="flex items-center justify-between gap-2 border-t border-rose-200/30 pt-1.5 dark:border-white/5">
-                    <div className="flex items-center gap-1 overflow-x-auto scrollbar-none">
-                      {availableGenres.map((genre) => {
-                        const active = selectedGenre === genre;
-                        return (
-                          <button
-                            key={genre}
-                            type="button"
-                            onClick={() => setSelectedGenre(genre)}
-                            className={`shrink-0 rounded-full px-2 py-0.5 text-[8.5px] font-extrabold transition ${
-                              active
-                                ? 'bg-[#4a1623] text-white dark:bg-rose-300 dark:text-[#210710]'
-                                : 'text-[#8c4f60] hover:bg-rose-500/10 dark:text-rose-200/75'
-                            }`}
-                          >
-                            {genre}
-                          </button>
-                        );
-                      })}
-                    </div>
+                {/* Row 2: Local Search Input (Expandable) */}
+                <AnimatePresence>
+                  {(showLocalSearch || localFilterQuery) && (
+                    <motion.div
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      className="relative flex items-center overflow-hidden border-t border-rose-200/40 pt-1.5 dark:border-white/10"
+                    >
+                      <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-rose-400" />
+                      <input
+                        type="text"
+                        value={localFilterQuery}
+                        onChange={(e) => setLocalFilterQuery(e.target.value)}
+                        placeholder="Saring judul film di koleksi kita..."
+                        autoFocus={showLocalSearch && !localFilterQuery}
+                        className="h-7 w-full rounded-full border border-rose-200/70 bg-white/90 pl-8 pr-8 text-[10px] font-bold text-[#4a1623] placeholder:text-[#8c4f60]/50 focus:border-rose-400 focus:outline-none dark:border-white/10 dark:bg-black/30 dark:text-rose-100"
+                      />
+                      {localFilterQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setLocalFilterQuery('')}
+                          className="absolute right-2.5 flex h-4 w-4 items-center justify-center rounded-full bg-rose-200/70 text-rose-700 hover:bg-rose-300 dark:bg-white/10 dark:text-rose-300"
+                          title="Hapus saringan"
+                        >
+                          <X className="h-2.5 w-2.5" />
+                        </button>
+                      )}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
-                    <input
-                      type="text"
-                      value={localFilterQuery}
-                      onChange={(e) => setLocalFilterQuery(e.target.value)}
-                      placeholder="Saring koleksi..."
-                      className="h-6 w-28 sm:w-36 shrink-0 rounded-full border border-rose-200/60 bg-white/80 px-2.5 text-[9px] font-bold text-[#4a1623] placeholder:text-[#8c4f60]/50 focus:outline-none dark:border-white/10 dark:bg-black/25 dark:text-rose-100"
-                    />
+                {/* Row 3: Genre Chips (Smooth full-width scrollable rail) */}
+                {availableGenres.length > 1 && (
+                  <div className="flex items-center gap-1 overflow-x-auto border-t border-rose-200/30 pt-1.5 scrollbar-none dark:border-white/5">
+                    <span className="text-[8px] font-black uppercase tracking-wider text-[#8c4f60] dark:text-rose-300/70 shrink-0 mr-0.5">
+                      Genre:
+                    </span>
+                    {availableGenres.map((genre) => {
+                      const active = selectedGenre === genre;
+                      return (
+                        <button
+                          key={genre}
+                          type="button"
+                          onClick={() => {
+                            soundManager.playTap();
+                            setSelectedGenre(genre);
+                          }}
+                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[8.5px] font-extrabold transition-all active:scale-95 ${
+                            active
+                              ? 'bg-[#4a1623] text-white shadow-2xs dark:bg-rose-200 dark:text-[#210710]'
+                              : 'bg-rose-500/10 text-[#7a3444] hover:bg-rose-500/15 dark:bg-white/5 dark:text-rose-200/80'
+                          }`}
+                        >
+                          {genre}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>
