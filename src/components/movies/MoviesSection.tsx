@@ -63,7 +63,9 @@ import {
   mapPersonSearchResult,
   mapTvSearchResult,
   searchTmdb,
-  TmdbSearchResult
+  TmdbSearchResult,
+  getCachedTmdb,
+  setCachedTmdb
 } from '../../services/tmdbService';
 import { soundManager } from '../../utils/audio';
 
@@ -308,10 +310,18 @@ function findDidYouMeanSuggestion(query: string, dynamicPool: string[]): string 
   return bestMatch;
 }
 
-async function fetchTmdbDirect<T = any>(
+async function fetchTmdbDirect<T = unknown>(
   path: string,
-  params: Record<string, string> = {}
+  params: Record<string, string> = {},
+  options: { forceRefresh?: boolean; ttlMs?: number } = {}
 ): Promise<T | null> {
+  const { forceRefresh = false, ttlMs = 1000 * 60 * 60 * 24 } = options;
+
+  if (!forceRefresh) {
+    const cached = getCachedTmdb<T>(path, params);
+    if (cached !== null) return cached;
+  }
+
   const rawKey = getTmdbApiKey()?.trim();
   if (!rawKey) return null;
 
@@ -322,14 +332,21 @@ async function fetchTmdbDirect<T = any>(
   }
   Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
 
-  const res = await fetch(url.toString(), {
-    headers: isBearer
-      ? { Authorization: `Bearer ${rawKey}`, accept: 'application/json' }
-      : { accept: 'application/json' }
-  });
+  try {
+    const res = await fetch(url.toString(), {
+      headers: isBearer
+        ? { Authorization: `Bearer ${rawKey}`, accept: 'application/json' }
+        : { accept: 'application/json' }
+    });
 
-  if (!res.ok) return null;
-  return (await res.json()) as T;
+    if (!res.ok) return null;
+    const data = (await res.json()) as T;
+    setCachedTmdb(path, params, data, ttlMs);
+    return data;
+  } catch (err) {
+    console.warn(`[TMDB] Network error on ${path}:`, err);
+    return getCachedTmdb<T>(path, params);
+  }
 }
 
 function extractYoutubeKey(urlOrKey?: string): string | null {
@@ -502,11 +519,17 @@ export const MoviesSection: React.FC<MoviesSectionProps> = ({
   const [autoCorrectedTo, setAutoCorrectedTo] = useState<string | null>(null);
   const [forceOriginalQuery, setForceOriginalQuery] = useState<boolean>(false);
 
-  // TMDB Discover Carousel States
+  // TMDB Discover Carousel States (Loaded from cache immediately to prevent layout shift & jitter)
   const [showDiscoverFeed, setShowDiscoverFeed] = useState<boolean>(true);
   const [discoverCategory, setDiscoverCategory] = useState<DiscoverCategory>('trending');
-  const [discoverItems, setDiscoverItems] = useState<TmdbSearchResult[]>([]);
-  const [discoverLoading, setDiscoverLoading] = useState<boolean>(false);
+  const [discoverItems, setDiscoverItems] = useState<TmdbSearchResult[]>(() => {
+    const cached = getCachedTmdb<{ results?: TmdbSearchResult[] }>('/trending/movie/week', { language: 'id-ID' });
+    return cached?.results?.slice(0, 15) || [];
+  });
+  const [discoverLoading, setDiscoverLoading] = useState<boolean>(() => {
+    const cached = getCachedTmdb<{ results?: TmdbSearchResult[] }>('/trending/movie/week', { language: 'id-ID' });
+    return !cached?.results?.length;
+  });
 
   // Selected TMDB Result Modal & Extra Details
   const [selectedCatalogResult, setSelectedCatalogResult] = useState<{
@@ -2030,11 +2053,11 @@ export const MoviesSection: React.FC<MoviesSectionProps> = ({
                 </div>
 
                 {discoverLoading ? (
-                  <div className="flex gap-2 overflow-x-hidden py-1">
+                  <div className="flex gap-2 overflow-x-hidden pb-1 pt-0.5">
                     {Array.from({ length: 6 }).map((_, i) => (
                       <div
                         key={i}
-                        className="h-32 w-22 shrink-0 animate-pulse rounded-2xl bg-rose-200/40 dark:bg-white/5"
+                        className="h-[172px] w-[88px] sm:w-[104px] shrink-0 animate-pulse rounded-2xl bg-rose-200/40 dark:bg-white/5"
                       />
                     ))}
                   </div>
@@ -2123,10 +2146,10 @@ export const MoviesSection: React.FC<MoviesSectionProps> = ({
           {activeTab === 'film' && (
             <motion.div
               key="tab-film"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.18 }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
               className="space-y-3"
             >
               {/* Netflix / Disney+ Style Compact Spotlight Hero Banner */}
@@ -2388,14 +2411,13 @@ export const MoviesSection: React.FC<MoviesSectionProps> = ({
                       : movie.ratingSavero || movie.ratingSoffie || null;
 
                   return (
-                    <motion.div
-                      layout
+                    <div
                       key={movie.id}
                       onClick={() => {
                         soundManager.playTap();
                         setSelectedMovie(movie);
                       }}
-                      className="clay-card-3d content-auto-card group relative flex cursor-pointer flex-col justify-between overflow-hidden rounded-[1.25rem] p-1.5 transition-all duration-300 hover:-translate-y-1 shadow-2xs hover:shadow-md"
+                      className="clay-card-3d group relative flex cursor-pointer flex-col justify-between overflow-hidden rounded-[1.25rem] p-1.5 transition-all duration-300 hover:-translate-y-1 shadow-2xs hover:shadow-md"
                     >
                       <div className="relative aspect-[2/3] w-full overflow-hidden rounded-[1rem] bg-black/15 shadow-inner">
                         <MoviePoster
@@ -2490,7 +2512,7 @@ export const MoviesSection: React.FC<MoviesSectionProps> = ({
                           )}
                         </div>
                       </div>
-                    </motion.div>
+                    </div>
                   );
                 })}
               </div>
@@ -2513,10 +2535,10 @@ export const MoviesSection: React.FC<MoviesSectionProps> = ({
           {activeTab === 'serial' && (
             <motion.div
               key="tab-serial"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.18 }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
               className="space-y-3"
             >
               {tvSeries.length === 0 ? (
@@ -2632,10 +2654,10 @@ export const MoviesSection: React.FC<MoviesSectionProps> = ({
           {activeTab === 'aktor' && (
             <motion.div
               key="tab-aktor"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.18 }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
             >
               {actors.length === 0 ? (
                 <div className="clay-card-3d rounded-[2rem] p-8 text-center">
@@ -2734,10 +2756,10 @@ export const MoviesSection: React.FC<MoviesSectionProps> = ({
           {activeTab === 'koleksi' && (
             <motion.div
               key="tab-koleksi"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.18 }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
               className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3"
             >
               {localCollections.map((col) => {
@@ -2853,10 +2875,10 @@ export const MoviesSection: React.FC<MoviesSectionProps> = ({
           {activeTab === 'planner' && (
             <motion.div
               key="tab-planner"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.18 }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15 }}
               className="clay-card-3d mx-auto max-w-lg rounded-[2.2rem] p-5 sm:p-6 text-center"
             >
               <span className="text-[9.5px] font-black tracking-[0.2em] uppercase text-rose-500 dark:text-rose-300">

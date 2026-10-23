@@ -67,14 +67,106 @@ interface TmdbPersonDetails {
 export const tmdbImage = (path?: string | null, size = 'w500') =>
   path ? `${IMAGE_BASE}/${size}${path}` : '';
 
-export async function tmdbRequest<T>(path: string, params: Record<string, string> = {}): Promise<T> {
+// ============================================================================
+// TMDB CACHE SYSTEM (In-Memory + LocalStorage TTL)
+// ============================================================================
+const TMDB_CACHE_PREFIX = 'cerita_kita_tmdb_cache_v1_';
+const tmdbMemoryCache = new Map<string, { data: unknown; expiresAt: number }>();
+
+function getCacheKey(path: string, params: Record<string, string> = {}): string {
+  const sortedParams = Object.keys(params)
+    .sort()
+    .map((k) => `${k}=${params[k]}`)
+    .join('&');
+  return `${path}?${sortedParams}`;
+}
+
+export function getCachedTmdb<T = unknown>(path: string, params: Record<string, string> = {}): T | null {
+  const key = getCacheKey(path, params);
+  const now = Date.now();
+
+  // 1. Check in-memory cache (0ms instant response)
+  const mem = tmdbMemoryCache.get(key);
+  if (mem) {
+    if (mem.expiresAt > now) {
+      return mem.data as T;
+    }
+    tmdbMemoryCache.delete(key);
+  }
+
+  // 2. Check localStorage
+  if (typeof window !== 'undefined') {
+    try {
+      const stored = localStorage.getItem(TMDB_CACHE_PREFIX + key);
+      if (stored) {
+        const parsed = JSON.parse(stored) as { data: T; expiresAt: number };
+        if (parsed.expiresAt > now) {
+          tmdbMemoryCache.set(key, parsed);
+          return parsed.data;
+        } else {
+          localStorage.removeItem(TMDB_CACHE_PREFIX + key);
+        }
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  return null;
+}
+
+export function setCachedTmdb(
+  path: string,
+  params: Record<string, string> = {},
+  data: unknown,
+  ttlMs = 1000 * 60 * 60 * 24 // 24 jam default
+): void {
+  const key = getCacheKey(path, params);
+  const expiresAt = Date.now() + ttlMs;
+  const entry = { data, expiresAt };
+
+  tmdbMemoryCache.set(key, entry);
+
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(TMDB_CACHE_PREFIX + key, JSON.stringify(entry));
+    } catch {
+      try {
+        const keysToRemove: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k?.startsWith(TMDB_CACHE_PREFIX)) {
+            keysToRemove.push(k);
+          }
+        }
+        keysToRemove.slice(0, 20).forEach((k) => localStorage.removeItem(k));
+        localStorage.setItem(TMDB_CACHE_PREFIX + key, JSON.stringify(entry));
+      } catch {
+        // Fallback
+      }
+    }
+  }
+}
+
+export async function tmdbRequest<T>(
+  path: string,
+  params: Record<string, string> = {},
+  ttlMs = 1000 * 60 * 60 * 24
+): Promise<T> {
+  const cached = getCachedTmdb<T>(path, params);
+  if (cached !== null) {
+    return cached;
+  }
+
   const key = getTmdbApiKey();
   if (!key) throw new Error('Tambahkan VITE_TMDB_API_KEY ke file .env.');
 
   const query = new URLSearchParams({ api_key: key, language: 'id-ID', ...params });
   const response = await fetch(`${API_BASE}${path}?${query.toString()}`);
   if (!response.ok) throw new Error(`TMDB merespons ${response.status}.`);
-  return response.json() as Promise<T>;
+  const data = (await response.json()) as T;
+  setCachedTmdb(path, params, data, ttlMs);
+  return data;
 }
 
 const normalize = (value: string) => value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
