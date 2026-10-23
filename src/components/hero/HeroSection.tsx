@@ -213,14 +213,17 @@ const StreakFlameBadge: React.FC<{
   streak: number;
   isActiveToday: boolean;
   isDead: boolean;
-}> = ({ streak, isActiveToday, isDead }) => {
+  restoreAvailable?: boolean;
+}> = ({ streak, isActiveToday, isDead, restoreAvailable }) => {
   const tier = getStreakTier(streak);
 
   return (
     <div
       className="streak-tier-item flex items-center gap-1.5 px-2.5 py-1 select-none"
       title={
-        isDead
+        restoreAvailable
+          ? 'Streak Terlewat · Klik untuk Pulihkan Sekarang! 🔥'
+          : isDead
           ? 'Streak Padam · Klik untuk lihat info & pulihkan'
           : `${streak} Hari Streak · ${tier.name}${isActiveToday ? ' (Aktif hari ini)' : ''}`
       }
@@ -240,6 +243,12 @@ const StreakFlameBadge: React.FC<{
       >
         {streak}
       </span>
+
+      {restoreAvailable && (
+        <span className="ml-0.5 inline-flex items-center gap-0.5 rounded-full bg-gradient-to-r from-amber-500 to-orange-500 px-1.5 py-0.5 text-[8.5px] font-black text-white shadow-xs animate-pulse">
+          Pulihkan 🔥
+        </span>
+      )}
     </div>
   );
 };
@@ -1837,6 +1846,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                 streak={streak}
                 isActiveToday={isTodayQualified}
                 isDead={isStreakDead}
+                restoreAvailable={restoreAvailable}
               />
             </button>
 
