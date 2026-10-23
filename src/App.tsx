@@ -142,7 +142,6 @@ export default function App() {
   // Navigation & Modals: Individual Dedicated Pages
   const [activeSection, setActiveSection] = useState<string>('beranda');
   const [isLocked, setIsLocked] = useState<boolean>(true);
-  const [isWindowBlurred, setIsWindowBlurred] = useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [selectedPinIdForMap, setSelectedPinIdForMap] = useState<string | null>(null);
   const [themeNotice, setThemeNotice] = useState<string | null>(null);
@@ -860,17 +859,6 @@ export default function App() {
     window.addEventListener('keydown', handleActivity, { passive: true });
     window.addEventListener('touchstart', handleActivity, { passive: true });
 
-    // Section J Privacy requirement: "Layar di-blur saat pindah aplikasi"
-    const handleWindowBlur = () => {
-      setIsWindowBlurred(true);
-    };
-    const handleWindowFocus = () => {
-      setIsWindowBlurred(false);
-    };
-
-    window.addEventListener('blur', handleWindowBlur);
-    window.addEventListener('focus', handleWindowFocus);
-
     resetInactivityTimer();
 
     return () => {
@@ -878,8 +866,6 @@ export default function App() {
       window.removeEventListener('mousemove', handleActivity);
       window.removeEventListener('keydown', handleActivity);
       window.removeEventListener('touchstart', handleActivity);
-      window.removeEventListener('blur', handleWindowBlur);
-      window.removeEventListener('focus', handleWindowFocus);
     };
   }, []);
 
@@ -1870,31 +1856,6 @@ export default function App() {
               <span className="mt-0.5 block text-sm font-extrabold text-[var(--theme-ink)]">{themeNotice}</span>
             </span>
             <span className="theme-toast-swatch ml-1 h-8 w-8 rounded-full" aria-hidden="true" />
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Privacy Shield: Window Blur Overlay (Section J) */}
-      <AnimatePresence>
-        {isWindowBlurred && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.3 }}
-            className="fixed inset-0 z-[100] bg-[#1a0507]/95 backdrop-blur-3xl flex items-center justify-center pointer-events-none"
-          >
-            <div className="privacy-shield-card animate-heartbeat mx-5 flex w-full max-w-sm flex-col items-center rounded-[2rem] px-7 py-8 text-center">
-              <div className="privacy-shield-logo mb-4 flex h-24 w-24 items-center justify-center rounded-full p-2.5">
-                <img src="/logo/logo%20couple%203d.webp" alt="" loading="lazy" decoding="async" className="h-full w-full object-contain" />
-              </div>
-              <div className="font-sans-clean text-xl font-extrabold tracking-tight text-[var(--theme-ink)] sm:text-2xl">
-                Ruang Privat Terlindungi
-              </div>
-              <p className="mt-2 max-w-[260px] font-sans-clean text-sm leading-relaxed text-[var(--theme-muted)]">
-                Beralih kembali ke aplikasi untuk melanjutkan.
-              </p>
-            </div>
           </motion.div>
         )}
       </AnimatePresence>

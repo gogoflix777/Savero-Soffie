@@ -496,18 +496,6 @@
 .dark .app-clay-theme .timeline-category-chip { background: color-mix(in srgb, var(--theme-brand) 22%, var(--theme-card)) !important; color: var(--theme-muted) !important; }
 .app-clay-theme .timeline-track::before { background: linear-gradient(180deg, var(--theme-brand) 0%, var(--theme-accent) 100%) !important; opacity: .75; }
 
-.privacy-shield-card {
-  border: 1px solid var(--theme-border);
-  background: color-mix(in srgb, var(--theme-card) 94%, transparent);
-  box-shadow: 0 24px 70px color-mix(in srgb, var(--theme-brand-strong) 28%, transparent), inset 0 2px 5px color-mix(in srgb, white 70%, transparent);
-  backdrop-filter: blur(18px);
-}
-.privacy-shield-logo {
-  border: 1px solid var(--theme-border);
-  background: var(--theme-card-soft);
-  box-shadow: 0 8px 20px color-mix(in srgb, var(--theme-brand) 20%, transparent), inset 0 2px 5px color-mix(in srgb, white 70%, transparent);
-}
-
 .polaroid-3d {
   position: relative;
   border: 1px solid color-mix(in srgb, var(--theme-brand) 18%, transparent) !important;
