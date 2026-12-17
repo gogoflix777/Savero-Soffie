@@ -26,6 +26,7 @@ interface HeaderProps {
   onToggleDarkMode: () => void;
   onGoHome?: () => void;
   onOpenBadges?: () => void;
+  onPrefetchSection?: (sectionId: string) => void;
   onSignOut?: () => void;
   profileLocked?: boolean;
 }
@@ -52,6 +53,7 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleDarkMode,
   onGoHome,
   onOpenBadges,
+  onPrefetchSection,
   onSignOut,
   profileLocked = false
 }) => {
@@ -277,6 +279,8 @@ export const Header: React.FC<HeaderProps> = ({
                   {onOpenBadges && (
                     <button
                       type="button"
+                      onPointerEnter={() => onPrefetchSection?.('piala')}
+                      onFocus={() => onPrefetchSection?.('piala')}
                       onClick={() => {
                         handleAction(onOpenBadges);
                         setMenuOpen(false);

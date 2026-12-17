@@ -52,7 +52,7 @@ export const IntroSection = React.memo<IntroSectionProps>(({ settings }) => {
   };
 
   return (
-    <section className="relative overflow-hidden border-y border-rose-200/70 bg-[#fff5f3] px-4 py-8 text-[#57202c] dark:border-white/10 dark:bg-[#1a0810] dark:text-rose-50 sm:py-12">
+    <section className="content-auto relative overflow-hidden border-y border-rose-200/70 bg-[#fff5f3] px-4 py-8 text-[#57202c] dark:border-white/10 dark:bg-[#1a0810] dark:text-rose-50 sm:py-12">
       {/* Decorative ambient background accents */}
       <div className="absolute -top-24 -left-24 w-96 h-96 rounded-full bg-[#F4B6C2]/15 blur-3xl pointer-events-none" />
       <div className="absolute -bottom-24 -right-24 w-96 h-96 rounded-full bg-[#D9B26F]/15 blur-3xl pointer-events-none" />

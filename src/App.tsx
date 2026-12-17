@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, lazy, Suspense, startTransition, useCallback } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense, startTransition, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Heart, Moon, Sun, MapPin } from 'lucide-react';
 import {
@@ -45,18 +45,57 @@ import { MarqueeTicker } from './components/layout/MarqueeTicker';
 // Core Home Sections (Eagerly Loaded for Immediate First Paint)
 import { HeroSection } from './components/hero/HeroSection';
 import { IntroSection } from './components/hero/IntroSection';
-import { TimelineSection } from './components/timeline/TimelineSection';
 import { MovieNightCard } from './components/home/MovieNightCard';
 
 // Code-split Lazy Loaded Sections & Modals (Loaded on demand for ultra-light bundle)
-const MemoryMapSection = lazy(() => import('./components/map/MemoryMapSection').then(m => ({ default: m.MemoryMapSection })));
-const FloCycleSection = lazy(() => import('./components/cycle/FloCycleSection').then(m => ({ default: m.FloCycleSection })));
-const MoviesSection = lazy(() => import('./components/movies/MoviesSection').then(m => ({ default: m.MoviesSection })));
-const WishlistSection = lazy(() => import('./components/wishlist/WishlistSection').then(m => ({ default: m.WishlistSection })));
-const TrophyCabinetSection = lazy(() => import('./components/badges/TrophyCabinetSection').then(m => ({ default: m.TrophyCabinetSection })));
-const RomanticExtrasSection = lazy(() => import('./components/romantic/RomanticExtrasSection').then(m => ({ default: m.RomanticExtrasSection })));
-const SettingsModal = lazy(() => import('./components/settings/SettingsModal').then(m => ({ default: m.SettingsModal })));
-import { PinModal } from './components/auth/PinModal';
+const loadMemoryMapSection = () => import('./components/map/MemoryMapSection');
+const loadTimelineSection = () => import('./components/timeline/TimelineSection');
+const loadFloCycleSection = () => import('./components/cycle/FloCycleSection');
+const loadMoviesSection = () => import('./components/movies/MoviesSection');
+const loadWishlistSection = () => import('./components/wishlist/WishlistSection');
+const loadTrophyCabinetSection = () => import('./components/badges/TrophyCabinetSection');
+const loadRomanticExtrasSection = () => import('./components/romantic/RomanticExtrasSection');
+const loadSettingsModal = () => import('./components/settings/SettingsModal');
+
+const MemoryMapSection = lazy(() => loadMemoryMapSection().then(m => ({ default: m.MemoryMapSection })));
+const TimelineSection = lazy(() => loadTimelineSection().then(m => ({ default: m.TimelineSection })));
+const FloCycleSection = lazy(() => loadFloCycleSection().then(m => ({ default: m.FloCycleSection })));
+const MoviesSection = lazy(() => loadMoviesSection().then(m => ({ default: m.MoviesSection })));
+const WishlistSection = lazy(() => loadWishlistSection().then(m => ({ default: m.WishlistSection })));
+const TrophyCabinetSection = lazy(() => loadTrophyCabinetSection().then(m => ({ default: m.TrophyCabinetSection })));
+const RomanticExtrasSection = lazy(() => loadRomanticExtrasSection().then(m => ({ default: m.RomanticExtrasSection })));
+const SettingsModal = lazy(() => loadSettingsModal().then(m => ({ default: m.SettingsModal })));
+const PinModal = lazy(() => import('./components/auth/PinModal').then(m => ({ default: m.PinModal })));
+
+const prefetchedSections = new Set<string>();
+const prefetchSectionChunk = (sectionId: string) => {
+  if (prefetchedSections.has(sectionId)) return;
+  prefetchedSections.add(sectionId);
+  switch (sectionId) {
+    case 'beranda':
+      void loadMemoryMapSection();
+      void loadTimelineSection();
+      break;
+    case 'siklus':
+      void loadFloCycleSection();
+      break;
+    case 'film':
+      void loadMoviesSection();
+      break;
+    case 'wishlist':
+      void loadWishlistSection();
+      break;
+    case 'piala':
+      void loadTrophyCabinetSection();
+      break;
+    case 'romantis':
+      void loadRomanticExtrasSection();
+      break;
+    case 'settings':
+      void loadSettingsModal();
+      break;
+  }
+};
 
 const SectionLoadingFallback: React.FC = () => (
   <div className="flex min-h-[45vh] w-full flex-col items-center justify-center gap-3 p-6 select-none" aria-live="polite">
@@ -70,14 +109,14 @@ const SectionLoadingFallback: React.FC = () => (
     </span>
   </div>
 );
-import { SupabaseLogin } from './components/auth/SupabaseLogin';
-import { isSupabaseConfigured, supabase } from './lib/supabase';
-import { deleteDailyCheckin, updateDailyCheckin, deleteInstantReply, cancelMeetingConfirmation, confirmMeeting, getAppAdminStatus, getBoundProfile, getJakartaDate, loadCoupleDaily, loadDailyHeartProgress, loadInstantReplies, loadMeetingFillProgress, loadProfileHeartProgress, restoreStreak, saveAdminHeartProgress, saveAdminMeetingFillProgress, saveDailyCheckin, saveInstantReply, saveMyHeartProgress, saveMyMeetingFillProgress } from './lib/coupleDaily';
+const SupabaseLogin = lazy(() => import('./components/auth/SupabaseLogin').then(m => ({ default: m.SupabaseLogin })));
+import { invalidateManagedPhoto, isSupabaseConfigured, supabase } from './lib/supabase';
+import { deleteInstantReply, cancelMeetingConfirmation, confirmMeeting, extractTodayHeartProgress, getAppAdminStatus, getBoundProfile, getJakartaDate, loadCoupleDaily, loadDailyHeartProgress, loadInstantReplies, loadMeetingFillProgress, loadProfileHeartProgress, restoreStreak, saveAdminHeartProgress, saveAdminMeetingFillProgress, saveDailyCheckin, saveInstantReply, saveMyHeartProgress, saveMyMeetingFillProgress } from './lib/coupleDaily';
 import { loadSharedMediaCatalog, removeSharedMediaItem, saveSharedMediaItem, seedSharedMediaCatalog } from './lib/sharedMediaCatalog';
 import { deleteMemoryPin, loadMemoryPins, saveMemoryPin } from './lib/memoryPins';
 import { deleteWishlistPlace, loadWishlistPlaces, saveWishlistPlace, seedWishlistPlaces } from './lib/wishlistPlaces';
 import { deleteCycleRecord, deleteIntimateLog, loadCycleRecords, loadIntimateLogs, saveCycleRecord, saveIntimateLog, seedCycleRecords, seedIntimateLogs, wipeCycleAndIntimateRecords } from './lib/cycleRecords';
-import { CoupleProfileSetup } from './components/auth/CoupleProfileSetup';
+const CoupleProfileSetup = lazy(() => import('./components/auth/CoupleProfileSetup').then(m => ({ default: m.CoupleProfileSetup })));
 import { deleteFavoriteSinger, loadFavoriteSingers, saveFavoriteSinger } from './lib/favoriteSingers';
 import { deleteMovieNightPlan, loadMovieNightPlan, saveMovieNightPlan } from './lib/movieNightPlans';
 import { InAppToastContainer } from './components/common/InAppToastContainer';
@@ -108,15 +147,10 @@ export default function App() {
   const [dailyCheckins, setDailyCheckins] = useState<DailyCheckin[]>(() => appStorage.getDailyCheckins());
   const [streakRestores, setStreakRestores] = useState<StreakRestore[]>(() => appStorage.getStreakRestores());
   const [meetingConfirmations, setMeetingConfirmations] = useState<MeetingConfirmation[]>(() => appStorage.getMeetingConfirmations());
-  const [heartProgress, setHeartProgress] = useState<Record<CoupleProfile, number>>(() => {
-    const today = getJakartaDate();
-    const progress: Record<CoupleProfile, number> = { Savero: 0, Soffie: 0 };
-    for (const entry of appStorage.getDailyHeartProgress()) {
-      if (entry.progress_date === today) progress[entry.profile] = Math.max(progress[entry.profile], entry.percentage);
-    }
-    return progress;
-  });
   const [dailyHeartProgress, setDailyHeartProgress] = useState<DailyHeartProgress[]>(() => appStorage.getDailyHeartProgress());
+  const [heartProgress, setHeartProgress] = useState<Record<CoupleProfile, number>>(() =>
+    extractTodayHeartProgress(dailyHeartProgress)
+  );
   const [meetingFillProgress, setMeetingFillProgress] = useState<Record<CoupleProfile, number>>(() => appStorage.getMeetingFillProgress(getJakartaDate()));
   const [dailyActionError, setDailyActionError] = useState<string | null>(null);
   const [mediaCatalogError, setMediaCatalogError] = useState<string | null>(null);
@@ -146,10 +180,25 @@ export default function App() {
   const [selectedPinIdForMap, setSelectedPinIdForMap] = useState<string | null>(null);
   const [isBelowFoldReady, setIsBelowFoldReady] = useState<boolean>(false);
   const [themeNotice, setThemeNotice] = useState<string | null>(null);
+  const belowFoldSentinelRef = useRef<HTMLDivElement | null>(null);
+  const loadedDomainsRef = useRef<Set<string>>(new Set());
+  const loadingDomainsRef = useRef<Set<string>>(new Set());
+  const activeProfileRef = useRef(activeProfile);
+  activeProfileRef.current = activeProfile;
+  const notificationsRef = useRef(settings.notifications);
+  notificationsRef.current = settings.notifications;
+  const realtimeChannelRef = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(null);
+  const lastWakeSyncAtRef = useRef<number>(0);
 
-  // Defer bawah-fold Beranda (Peta Leaflet & Timeline) agar perpindahan ke tab Beranda instan 120fps
+  const sendCoupleBroadcast = useCallback((event: string, payload: unknown) => {
+    const ch = realtimeChannelRef.current;
+    if (!ch) return;
+    void ch.send({ type: 'broadcast', event, payload }).catch(() => {});
+  }, []);
+
+  // Muat bawah-fold Beranda (Peta Leaflet & Timeline) hanya saat mendekati viewport atau diklik
   useEffect(() => {
-    if (activeSection !== 'beranda') {
+    if (activeSection !== 'beranda' || isLocked) {
       setIsBelowFoldReady(false);
       return;
     }
@@ -159,25 +208,24 @@ export default function App() {
       return;
     }
 
-    let id: number | null = null;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-
-    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-      id = (window as unknown as { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number })
-        .requestIdleCallback(() => setIsBelowFoldReady(true), { timeout: 200 });
-    } else {
-      timer = setTimeout(() => setIsBelowFoldReady(true), 120);
+    const sentinel = belowFoldSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') {
+      return;
     }
 
-    return () => {
-      if (id !== null && typeof window !== 'undefined' && 'cancelIdleCallback' in window) {
-        (window as unknown as { cancelIdleCallback: (id: number) => void }).cancelIdleCallback(id);
-      }
-      if (timer !== null) {
-        clearTimeout(timer);
-      }
-    };
-  }, [activeSection, selectedPinIdForMap]);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsBelowFoldReady(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '450px 0px' }
+    );
+    observer.observe(sentinel);
+
+    return () => observer.disconnect();
+  }, [activeSection, isLocked, selectedPinIdForMap]);
 
   useEffect(() => {
     if (!supabase) {
@@ -217,14 +265,114 @@ export default function App() {
     return () => { alive = false; listener.subscription.unsubscribe(); };
   }, []);
 
+  const loadDomainData = useCallback(async (domain: 'mediaCatalog' | 'favoriteSingers' | 'wishlistPlaces' | 'cycles' | 'intimateLogs') => {
+    if (!isSupabaseConfigured || !supabase) return;
+    if (loadedDomainsRef.current.has(domain) || loadingDomainsRef.current.has(domain)) return;
+    loadingDomainsRef.current.add(domain);
+    try {
+      if (domain === 'mediaCatalog') {
+        try {
+          let sharedCatalog = await loadSharedMediaCatalog();
+          if (!sharedCatalog.movies.length && !sharedCatalog.tvSeries.length && !sharedCatalog.actors.length) {
+            await seedSharedMediaCatalog({
+              movies: appStorage.getMovies(),
+              tvSeries: appStorage.getTvSeries(),
+              actors: appStorage.getActors()
+            });
+            sharedCatalog = await loadSharedMediaCatalog();
+          }
+          setMovies(sharedCatalog.movies);
+          setActors(sharedCatalog.actors);
+          setTvSeries(sharedCatalog.tvSeries);
+          appStorage.saveMovies(sharedCatalog.movies);
+          appStorage.saveActors(sharedCatalog.actors);
+          appStorage.saveTvSeries(sharedCatalog.tvSeries);
+          setMediaCatalogError(null);
+          loadedDomainsRef.current.add(domain);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Katalog film/serial/aktor bersama gagal dimuat.';
+          setMediaCatalogError(message);
+        }
+      } else if (domain === 'favoriteSingers') {
+        try {
+          const singers = await loadFavoriteSingers();
+          setFavoriteSingers(singers);
+          setFavoriteSingersError(null);
+          loadedDomainsRef.current.add(domain);
+        } catch (error) {
+          setFavoriteSingersError(error instanceof Error ? error.message : 'Penyanyi favorit gagal dimuat.');
+        }
+      } else if (domain === 'wishlistPlaces') {
+        try {
+          let sharedPlaces = await loadWishlistPlaces();
+          if (!sharedPlaces.length) {
+            const localPlaces = appStorage.getWishlistPlaces();
+            if (localPlaces.length) {
+              await seedWishlistPlaces(localPlaces);
+              sharedPlaces = await loadWishlistPlaces();
+            }
+          }
+          if (sharedPlaces.length) {
+            setWishlistPlaces(sharedPlaces);
+            appStorage.saveWishlistPlaces(sharedPlaces);
+          }
+          setWishlistPlacesError(null);
+          loadedDomainsRef.current.add(domain);
+        } catch (error) {
+          console.warn('Wishlist tempat gagal disinkronkan dari Supabase:', error);
+        }
+      } else if (domain === 'cycles') {
+        try {
+          let sharedCycles = await loadCycleRecords();
+          if (!sharedCycles.length) {
+            const localCycles = appStorage.getCycles();
+            if (localCycles.length) {
+              await seedCycleRecords(localCycles);
+              sharedCycles = await loadCycleRecords();
+            }
+          }
+          if (sharedCycles.length) {
+            setCycles(sharedCycles);
+            appStorage.saveCycles(sharedCycles);
+          }
+          loadedDomainsRef.current.add(domain);
+        } catch (error) {
+          console.warn('Data siklus menstruasi gagal disinkronkan dari Supabase:', error);
+        }
+      } else if (domain === 'intimateLogs') {
+        try {
+          let sharedIntimateLogs = await loadIntimateLogs();
+          if (!sharedIntimateLogs.length) {
+            const localLogs = appStorage.getIntimateLogs();
+            if (localLogs.length) {
+              await seedIntimateLogs(localLogs);
+              sharedIntimateLogs = await loadIntimateLogs();
+            }
+          }
+          if (sharedIntimateLogs.length) {
+            setIntimateLogs(sharedIntimateLogs);
+            appStorage.saveIntimateLogs(sharedIntimateLogs);
+          }
+          loadedDomainsRef.current.add(domain);
+        } catch (error) {
+          console.warn('Data keintiman gagal disinkronkan dari Supabase:', error);
+        }
+      }
+    } finally {
+      loadingDomainsRef.current.delete(domain);
+    }
+  }, []);
+
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase || !authReady || !authenticated || !authUserId) return;
     let alive = true;
+    loadedDomainsRef.current.clear();
+    loadingDomainsRef.current.clear();
     setProfileReady(false);
     setProfileLoadError(null);
     const loadAccountData = async () => {
       try {
-        const [profileResult, adminResult] = await Promise.allSettled([getBoundProfile(), getAppAdminStatus()]);
+        const [profileResult, adminResult] = await Promise.allSettled([getBoundProfile(authUserId), getAppAdminStatus()]);
         if (!alive) return;
         if (profileResult.status === 'rejected') throw profileResult.reason;
         const profile = profileResult.value;
@@ -235,9 +383,25 @@ export default function App() {
           setActiveProfile(profile);
           appStorage.saveActiveProfile(profile);
         }
+        // Bebaskan splash segera (data awal sudah ter-hidrasi dari localStorage)
+        setProfileReady(true);
+
         if (profile || isAdmin) {
-          const [dailyResult, progressResult, meetingFillResult, dailyHeartResult, favoriteSingersResult, instantRepliesResult] = await Promise.allSettled([
-            loadCoupleDaily(), loadProfileHeartProgress(), loadMeetingFillProgress(), loadDailyHeartProgress(), loadFavoriteSingers(), loadInstantReplies()
+          // Muat hanya data inti Beranda secara paralel di latar belakang
+          const [
+            dailyResult,
+            dailyHeartResult,
+            meetingFillResult,
+            instantRepliesResult,
+            pinsResult,
+            movieNightResult
+          ] = await Promise.allSettled([
+            loadCoupleDaily(),
+            loadDailyHeartProgress(),
+            loadMeetingFillProgress(),
+            loadInstantReplies(),
+            loadMemoryPins(),
+            loadMovieNightPlan()
           ]);
           if (!alive) return;
           const loadErrors: string[] = [];
@@ -265,32 +429,18 @@ export default function App() {
           } else {
             loadErrors.push(dailyResult.reason instanceof Error ? dailyResult.reason.message : 'Data harian gagal dimuat.');
           }
-          if (progressResult.status === 'fulfilled') {
-            setHeartProgress(progressResult.value);
+          if (dailyHeartResult.status === 'fulfilled') {
+            setDailyHeartProgress(dailyHeartResult.value);
+            setHeartProgress(extractTodayHeartProgress(dailyHeartResult.value));
+            appStorage.saveDailyHeartProgress(dailyHeartResult.value);
           } else {
-            loadErrors.push(progressResult.reason instanceof Error ? progressResult.reason.message : 'Progres hati gagal dimuat.');
+            loadErrors.push(dailyHeartResult.reason instanceof Error ? dailyHeartResult.reason.message : 'Riwayat progres hati gagal dimuat.');
           }
           if (meetingFillResult.status === 'fulfilled') {
             setMeetingFillProgress(meetingFillResult.value);
             appStorage.saveMeetingFillProgress(getJakartaDate(), meetingFillResult.value);
           } else {
             loadErrors.push(meetingFillResult.reason instanceof Error ? meetingFillResult.reason.message : 'Progres konfirmasi bertemu gagal dimuat.');
-          }
-          if (dailyHeartResult.status === 'fulfilled') {
-            setDailyHeartProgress(dailyHeartResult.value);
-            appStorage.saveDailyHeartProgress(dailyHeartResult.value);
-          } else {
-            loadErrors.push(dailyHeartResult.reason instanceof Error ? dailyHeartResult.reason.message : 'Riwayat progres hati gagal dimuat.');
-          }
-          if (favoriteSingersResult.status === 'fulfilled') {
-            setFavoriteSingers(favoriteSingersResult.value);
-            setFavoriteSingersError(null);
-          } else {
-            const message = favoriteSingersResult.reason instanceof Error
-              ? favoriteSingersResult.reason.message
-              : 'Penyanyi favorit gagal dimuat.';
-            setFavoriteSingersError(message);
-            loadErrors.push(message);
           }
           if (instantRepliesResult.status === 'fulfilled' && instantRepliesResult.value.length > 0) {
             setInstantReplies((prev) => {
@@ -306,95 +456,18 @@ export default function App() {
               return merged;
             });
           }
-          try {
-            let sharedCatalog = await loadSharedMediaCatalog();
-            if (!sharedCatalog.movies.length && !sharedCatalog.tvSeries.length && !sharedCatalog.actors.length) {
-              await seedSharedMediaCatalog({
-                movies: appStorage.getMovies(),
-                tvSeries: appStorage.getTvSeries(),
-                actors: appStorage.getActors()
-              });
-              sharedCatalog = await loadSharedMediaCatalog();
-            }
-            setMovies(sharedCatalog.movies);
-            setActors(sharedCatalog.actors);
-            setTvSeries(sharedCatalog.tvSeries);
-            appStorage.saveMovies(sharedCatalog.movies);
-            appStorage.saveActors(sharedCatalog.actors);
-            appStorage.saveTvSeries(sharedCatalog.tvSeries);
-            setMediaCatalogError(null);
-          } catch (error) {
-            const message = error instanceof Error ? error.message : 'Katalog film/serial/aktor bersama gagal dimuat.';
-            setMediaCatalogError(message);
-            loadErrors.push(message);
-          }
-          try {
-            const sharedPins = await loadMemoryPins();
-            setPins(sharedPins);
-            appStorage.savePins(sharedPins);
+          if (pinsResult.status === 'fulfilled') {
+            setPins(pinsResult.value);
+            appStorage.savePins(pinsResult.value);
             setMemoryPinsError(null);
-          } catch (error) {
-            const message = error instanceof Error ? error.message : 'Pin peta bersama gagal dimuat.';
+          } else {
+            const message = pinsResult.reason instanceof Error ? pinsResult.reason.message : 'Pin peta bersama gagal dimuat.';
             setMemoryPinsError(message);
             loadErrors.push(message);
           }
-          try {
-            let sharedPlaces = await loadWishlistPlaces();
-            if (!sharedPlaces.length) {
-              const localPlaces = appStorage.getWishlistPlaces();
-              if (localPlaces.length) {
-                await seedWishlistPlaces(localPlaces);
-                sharedPlaces = await loadWishlistPlaces();
-              }
-            }
-            if (sharedPlaces.length) {
-              setWishlistPlaces(sharedPlaces);
-              appStorage.saveWishlistPlaces(sharedPlaces);
-            }
-            setWishlistPlacesError(null);
-          } catch (error) {
-            console.warn('Wishlist tempat gagal disinkronkan dari Supabase:', error);
-          }
-          try {
-            let sharedCycles = await loadCycleRecords();
-            if (!sharedCycles.length) {
-              const localCycles = appStorage.getCycles();
-              if (localCycles.length) {
-                await seedCycleRecords(localCycles);
-                sharedCycles = await loadCycleRecords();
-              }
-            }
-            if (sharedCycles.length) {
-              setCycles(sharedCycles);
-              appStorage.saveCycles(sharedCycles);
-            }
-          } catch (error) {
-            console.warn('Data siklus menstruasi gagal disinkronkan dari Supabase:', error);
-          }
-          try {
-            let sharedIntimateLogs = await loadIntimateLogs();
-            if (!sharedIntimateLogs.length) {
-              const localLogs = appStorage.getIntimateLogs();
-              if (localLogs.length) {
-                await seedIntimateLogs(localLogs);
-                sharedIntimateLogs = await loadIntimateLogs();
-              }
-            }
-            if (sharedIntimateLogs.length) {
-              setIntimateLogs(sharedIntimateLogs);
-              appStorage.saveIntimateLogs(sharedIntimateLogs);
-            }
-          } catch (error) {
-            console.warn('Data keintiman gagal disinkronkan dari Supabase:', error);
-          }
-          try {
-            const remotePlan = await loadMovieNightPlan();
-            if (remotePlan) {
-              setMovieNightPlan(remotePlan);
-              appStorage.saveMovieNightPlan(remotePlan);
-            }
-          } catch (error) {
-            console.warn('Jadwal movie night gagal disinkronkan dari Supabase:', error);
+          if (movieNightResult.status === 'fulfilled' && movieNightResult.value) {
+            setMovieNightPlan(movieNightResult.value);
+            appStorage.saveMovieNightPlan(movieNightResult.value);
           }
           setDailyActionError(loadErrors.length ? loadErrors.join(' ') : null);
         } else if (adminResult.status === 'rejected') {
@@ -404,14 +477,29 @@ export default function App() {
         if (alive) {
           setProfileLoadError(error instanceof Error ? error.message : 'Profil gagal dimuat dari Supabase.');
           setDailyActionError(error instanceof Error ? error.message : 'Data harian gagal dimuat.');
+          setProfileReady(true);
         }
-      } finally {
-        if (alive) setProfileReady(true);
       }
     };
     void loadAccountData();
     return () => { alive = false; };
   }, [authReady, authenticated, authUserId, profileLoadAttempt]);
+
+  // Sinkronkan domain non-Beranda secara lazy hanya saat tab terkait dibuka
+  useEffect(() => {
+    if (!authenticated || (!accountProfile && !isAdminAccount) || isLocked) return;
+    if (activeSection === 'film') {
+      void loadDomainData('mediaCatalog');
+    } else if (activeSection === 'romantis') {
+      void loadDomainData('mediaCatalog');
+      void loadDomainData('favoriteSingers');
+    } else if (activeSection === 'wishlist') {
+      void loadDomainData('wishlistPlaces');
+    } else if (activeSection === 'siklus') {
+      void loadDomainData('cycles');
+      void loadDomainData('intimateLogs');
+    }
+  }, [activeSection, authenticated, accountProfile, isAdminAccount, isLocked, loadDomainData]);
 
   useEffect(() => {
     const realtimeClient = supabase;
@@ -455,10 +543,23 @@ export default function App() {
         setDailyActionError(error instanceof Error ? error.message : 'Progres konfirmasi bertemu gagal diperbarui.');
       }
     };
+    const refreshTimers = new Map<string, number>();
+    const scheduleRefresh = (key: string, fn: () => Promise<void>, delayMs = 280) => {
+      const existing = refreshTimers.get(key);
+      if (existing !== undefined) window.clearTimeout(existing);
+      refreshTimers.set(
+        key,
+        window.setTimeout(() => {
+          refreshTimers.delete(key);
+          void fn();
+        }, delayMs)
+      );
+    };
+
     const refreshDailyHeartProgress = async () => {
       try {
-        const [progress, history] = await Promise.all([loadProfileHeartProgress(), loadDailyHeartProgress()]);
-        setHeartProgress(progress);
+        const history = await loadDailyHeartProgress();
+        setHeartProgress(extractTodayHeartProgress(history));
         setDailyHeartProgress(history);
         appStorage.saveDailyHeartProgress(history);
       } catch (error) {
@@ -535,99 +636,119 @@ export default function App() {
     };
     const channel = realtimeClient.channel('couple-daily-live')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'movie_night_plans' }, (payload) => {
-        void refreshMovieNightPlan();
+        scheduleRefresh('movieNight', refreshMovieNightPlan);
+        const currentProfile = activeProfileRef.current;
+        const notifSettings = notificationsRef.current;
         const row = (payload.new || {}) as { payload?: MovieNightPlan; planned_by?: string; movie_title?: string };
         const plan = row.payload;
         const plannedBy = plan?.plannedBy || row.planned_by;
         const movieTitle = plan?.movieTitle || row.movie_title;
-        if (payload.eventType === 'INSERT' && plannedBy && plannedBy !== activeProfile) {
+        if (payload.eventType === 'INSERT' && plannedBy && plannedBy !== currentProfile) {
           triggerNotification({
             category: 'movie',
             title: `${plannedBy} Menambahkan Jadwal Nonton 🎬`,
             message: movieTitle ? `Kencan nonton "${movieTitle}" telah dikonfirmasi oleh ${plannedBy}!` : `${plannedBy} menambahkan jadwal kencan nonton baru!`,
-            settings: settings.notifications
+            settings: notifSettings
           });
         }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'cycle_records' }, (payload) => {
-        void refreshCycleRecords();
-        if (activeProfile === 'Savero' && (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE')) {
+        if (loadedDomainsRef.current.has('cycles')) {
+          scheduleRefresh('cycles', refreshCycleRecords);
+        }
+        const currentProfile = activeProfileRef.current;
+        const notifSettings = notificationsRef.current;
+        if (currentProfile === 'Savero' && (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE')) {
           const row = (payload.new || {}) as { payload?: { mood?: string; notes?: string } };
           const moodInfo = row.payload?.mood ? ` (Mood: ${row.payload.mood})` : '';
           triggerNotification({
             category: 'notes',
             title: 'Soffie Menambahkan Catatan Siklus 🌸',
             message: `Soffie baru saja mencatat siklus & mood hari ini${moodInfo}. Berikan perhatian manis dan pelukan hangat ya!`,
-            settings: settings.notifications
+            settings: notifSettings
           });
         }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'intimate_logs' }, (payload) => {
-        void refreshIntimateLogs();
+        if (loadedDomainsRef.current.has('intimateLogs')) {
+          scheduleRefresh('intimate', refreshIntimateLogs);
+        }
+        const currentProfile = activeProfileRef.current;
+        const notifSettings = notificationsRef.current;
         if (payload.eventType === 'INSERT') {
-          const partner = activeProfile === 'Savero' ? 'Soffie' : 'Savero';
+          const partner = currentProfile === 'Savero' ? 'Soffie' : 'Savero';
           triggerNotification({
             category: 'notes',
             title: `${partner} Menambahkan Catatan Momen Mesra 💋`,
             message: `${partner} baru saja menambahkan catatan momen spesial berdua ke log intim.`,
-            settings: settings.notifications
+            settings: notifSettings
           });
         }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'daily_checkins' }, (payload) => {
-        void refreshDaily();
+        scheduleRefresh('daily', refreshDaily);
+        const currentProfile = activeProfileRef.current;
+        const notifSettings = notificationsRef.current;
         const row = payload.new as { profile?: string; diary_text?: string } | undefined;
-        if (row && row.profile && row.profile !== activeProfile) {
+        if (row && row.profile && row.profile !== currentProfile) {
           triggerNotification({
             category: 'photo',
             title: `${row.profile} Menambahkan Foto & Instant Baru 📸`,
             message: row.diary_text ? `"${row.diary_text}"` : `${row.profile} baru saja mengunggah foto dan momen hari ini!`,
-            settings: settings.notifications
+            settings: notifSettings
           });
         }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'streak_restores' }, (payload) => {
-        void refreshDaily();
+        scheduleRefresh('daily', refreshDaily);
+        const currentProfile = activeProfileRef.current;
+        const notifSettings = notificationsRef.current;
         const row = (payload.new || {}) as { restored_by?: string };
-        const restoredBy = row.restored_by || (activeProfile === 'Savero' ? 'Soffie' : 'Savero');
-        if (restoredBy !== activeProfile && payload.eventType === 'INSERT') {
+        const restoredBy = row.restored_by || (currentProfile === 'Savero' ? 'Soffie' : 'Savero');
+        if (restoredBy !== currentProfile && payload.eventType === 'INSERT') {
           triggerNotification({
             category: 'streak',
             title: `${restoredBy} Memulihkan Streak Cinta 🔥`,
             message: `Streak cinta Savero & Soffie telah kembali menyala berkat ${restoredBy}!`,
-            settings: settings.notifications
+            settings: notifSettings
           });
         }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'meeting_confirmations' }, (payload) => {
-        void refreshDaily();
+        scheduleRefresh('daily', refreshDaily);
+        const currentProfile = activeProfileRef.current;
+        const notifSettings = notificationsRef.current;
         const row = (payload.new || payload.old) as { profile?: string } | undefined;
-        if (payload.eventType === 'INSERT' && row && row.profile && row.profile !== activeProfile) {
+        if (payload.eventType === 'INSERT' && row && row.profile && row.profile !== currentProfile) {
           triggerNotification({
             category: 'streak',
             title: `${row.profile} Mengonfirmasi Bertemu Hari Ini 💞`,
             message: `${row.profile} telah mengisi hati penuh & mengonfirmasi pertemuan berdua hari ini!`,
-            settings: settings.notifications
+            settings: notifSettings
           });
-        } else if (payload.eventType === 'DELETE' && row && row.profile && row.profile !== activeProfile) {
+        } else if (payload.eventType === 'DELETE' && row && row.profile && row.profile !== currentProfile) {
           triggerNotification({
             category: 'hammer',
             title: `${row.profile} Membocorkan Konfirmasi Temu 🔨`,
             message: `${row.profile} membatalkan status pertemuan hari ini dengan palu.`,
-            settings: settings.notifications
+            settings: notifSettings
           });
         }
       })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'profile_heart_progress' }, () => { void refreshHeartProgress(); })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'profile_daily_heart_progress' }, () => { void refreshDailyHeartProgress(); })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'meeting_fill_progress' }, () => { void refreshMeetingFillProgress(); })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'profile_heart_progress' }, () => { scheduleRefresh('heart', refreshHeartProgress); })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'profile_daily_heart_progress' }, () => { scheduleRefresh('dailyHeart', refreshDailyHeartProgress); })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'meeting_fill_progress' }, () => { scheduleRefresh('meetingFill', refreshMeetingFillProgress); })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'shared_media_catalog' }, (payload) => {
-        void refreshSharedMediaCatalog();
+        if (loadedDomainsRef.current.has('mediaCatalog')) {
+          scheduleRefresh('mediaCatalog', refreshSharedMediaCatalog);
+        }
+        const currentProfile = activeProfileRef.current;
+        const notifSettings = notificationsRef.current;
         if (payload.eventType === 'INSERT') {
-          const partner = activeProfile === 'Savero' ? 'Soffie' : 'Savero';
+          const partner = currentProfile === 'Savero' ? 'Soffie' : 'Savero';
           const row = payload.new as { kind?: string; payload?: { title?: string; name?: string; addedBy?: string } } | undefined;
           const mediaCreator = row?.payload?.addedBy || partner;
-          if (mediaCreator !== activeProfile) {
+          if (mediaCreator !== currentProfile) {
             const mediaTitle = row?.payload?.title || row?.payload?.name;
             triggerNotification({
               category: 'movie',
@@ -635,76 +756,94 @@ export default function App() {
               message: mediaTitle
                 ? `${mediaCreator} menambahkan "${mediaTitle}" ke katalog tontonan bersama!`
                 : `${mediaCreator} menambahkan tontonan baru ke katalog bersama!`,
-              settings: settings.notifications
+              settings: notifSettings
             });
           }
         }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'favorite_singers' }, (payload) => {
-        void refreshFavoriteSingers();
+        if (loadedDomainsRef.current.has('favoriteSingers')) {
+          scheduleRefresh('favoriteSingers', refreshFavoriteSingers);
+        }
+        const currentProfile = activeProfileRef.current;
+        const notifSettings = notificationsRef.current;
         const row = payload.new as { profile?: string; payload?: { name?: string } } | undefined;
-        if (payload.eventType === 'INSERT' && row && row.profile && row.profile !== activeProfile) {
+        if (payload.eventType === 'INSERT' && row && row.profile && row.profile !== currentProfile) {
           const singerName = row.payload?.name || 'seorang artis';
           triggerNotification({
             category: 'notes',
             title: `${row.profile} Menambahkan Artis Favorit Baru 🎵`,
             message: `${row.profile} menambahkan "${singerName}" ke daftar musik favorit cinta!`,
-            settings: settings.notifications
+            settings: notifSettings
           });
         }
       })
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'app_photos' }, (payload) => {
-        const partner = activeProfile === 'Savero' ? 'Soffie' : 'Savero';
-        const row = payload.new as { title?: string } | undefined;
-        const photoTitle = row?.title;
-        triggerNotification({
-          category: 'photo',
-          title: `${partner} Menambahkan Foto Kenangan Baru 🖼️`,
-          message: photoTitle
-            ? `${partner} mengunggah foto "${photoTitle}" ke album kenangan bersama!`
-            : `${partner} baru saja menambahkan foto baru ke album kenangan bersama!`,
-          settings: settings.notifications
-        });
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'app_photos' }, (payload) => {
+        const changedKey = ((payload.new || payload.old) as { photo_key?: string } | undefined)?.photo_key;
+        invalidateManagedPhoto(changedKey);
+        if (payload.eventType === 'INSERT') {
+          const currentProfile = activeProfileRef.current;
+          const notifSettings = notificationsRef.current;
+          const partner = currentProfile === 'Savero' ? 'Soffie' : 'Savero';
+          const row = payload.new as { title?: string } | undefined;
+          const photoTitle = row?.title;
+          triggerNotification({
+            category: 'photo',
+            title: `${partner} Menambahkan Foto Kenangan Baru 🖼️`,
+            message: photoTitle
+              ? `${partner} mengunggah foto "${photoTitle}" ke album kenangan bersama!`
+              : `${partner} baru saja menambahkan foto baru ke album kenangan bersama!`,
+            settings: notifSettings
+          });
+        }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'memory_pins' }, (payload) => {
-        void refreshMemoryPins();
+        scheduleRefresh('memoryPins', refreshMemoryPins);
+        const currentProfile = activeProfileRef.current;
+        const notifSettings = notificationsRef.current;
         const row = (payload.new || {}) as { title?: string; addedBy?: string; payload?: { title?: string; addedBy?: string } };
         const pinData = row.payload || row;
-        const addedBy = pinData.addedBy || (activeProfile === 'Savero' ? 'Soffie' : 'Savero');
+        const addedBy = pinData.addedBy || (currentProfile === 'Savero' ? 'Soffie' : 'Savero');
         const title = pinData.title;
-        if (payload.eventType === 'INSERT' && addedBy && addedBy !== activeProfile) {
+        if (payload.eventType === 'INSERT' && addedBy && addedBy !== currentProfile) {
           triggerNotification({
             category: 'pin',
             title: `${addedBy} Menambahkan Pin Kenangan Baru 📍`,
             message: title ? `Pin "${title}" telah ditambahkan ke peta kenangan cinta!` : `${addedBy} menambahkan lokasi kenangan baru di peta!`,
-            settings: settings.notifications
+            settings: notifSettings
           });
         }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'wishlist_places' }, (payload) => {
-        void refreshWishlistPlaces();
+        if (loadedDomainsRef.current.has('wishlistPlaces')) {
+          scheduleRefresh('wishlistPlaces', refreshWishlistPlaces);
+        }
+        const currentProfile = activeProfileRef.current;
+        const notifSettings = notificationsRef.current;
         const row = (payload.new || {}) as { payload?: { name?: string; requestedBy?: string; isVisited?: boolean }; name?: string; requestedBy?: string; isVisited?: boolean };
         const place = row.payload || row;
         const placeName = place?.name;
-        const requestedBy = place?.requestedBy || (activeProfile === 'Savero' ? 'Soffie' : 'Savero');
-        if (payload.eventType === 'INSERT' && requestedBy !== activeProfile && placeName) {
+        const requestedBy = place?.requestedBy || (currentProfile === 'Savero' ? 'Soffie' : 'Savero');
+        if (payload.eventType === 'INSERT' && requestedBy !== currentProfile && placeName) {
           triggerNotification({
             category: 'wishlist',
             title: `${requestedBy} Menambahkan Wishlist Kencan 💖`,
             message: `Tempat kencan "${placeName}" telah ditambahkan ke wishlist impian kalian!`,
-            settings: settings.notifications
+            settings: notifSettings
           });
         } else if (payload.eventType === 'UPDATE' && place?.isVisited) {
-          const partner = activeProfile === 'Savero' ? 'Soffie' : 'Savero';
+          const partner = currentProfile === 'Savero' ? 'Soffie' : 'Savero';
           triggerNotification({
             category: 'wishlist',
             title: `${partner} Menandai Wishlist Terwujud! 🎉`,
             message: `Tempat kencan "${placeName || 'impian'}" ditandai sudah dikunjungi bersama!`,
-            settings: settings.notifications
+            settings: notifSettings
           });
         }
       })
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'daily_checkin_replies' }, (payload) => {
+        const currentProfile = activeProfileRef.current;
+        const notifSettings = notificationsRef.current;
         const row = payload.new as {
           id: string;
           author_profile: string;
@@ -728,18 +867,20 @@ export default function App() {
           appStorage.saveInstantReplies(updated);
           return updated;
         });
-        if (incomingReply.authorProfile !== activeProfile) {
+        if (incomingReply.authorProfile !== currentProfile) {
           triggerNotification({
             category: 'reply',
             title: `${incomingReply.authorProfile} Memberikan Balasan Cinta 💬`,
             message: incomingReply.emoji ? `${incomingReply.emoji} "${incomingReply.text}"` : `"${incomingReply.text}"`,
-            settings: settings.notifications
+            settings: notifSettings
           });
         }
       })
       .on('broadcast', { event: 'instant_reply' }, ({ payload }) => {
+        const currentProfile = activeProfileRef.current;
+        const notifSettings = notificationsRef.current;
         const reply = payload as InstantReply;
-        if (reply && reply.authorProfile !== activeProfile) {
+        if (reply && reply.authorProfile !== currentProfile) {
           setInstantReplies((prev) => {
             if (prev.some((r) => r.id === reply.id)) return prev;
             const updated = [reply, ...prev].slice(0, 50);
@@ -750,7 +891,7 @@ export default function App() {
             category: 'reply',
             title: `${reply.authorProfile} Memberikan Balasan Cinta 💬`,
             message: reply.emoji ? `${reply.emoji} "${reply.text}"` : `"${reply.text}"`,
-            settings: settings.notifications
+            settings: notifSettings
           });
         }
       })
@@ -765,56 +906,71 @@ export default function App() {
         }
       })
       .on('broadcast', { event: 'couple_event' }, ({ payload }) => {
-        if (payload && payload.sender !== activeProfile) {
+        const currentProfile = activeProfileRef.current;
+        const notifSettings = notificationsRef.current;
+        if (payload && payload.sender !== currentProfile) {
           triggerNotification({
             category: payload.category,
             title: payload.title,
             message: payload.body,
-            settings: settings.notifications
+            settings: notifSettings
           });
         }
-        if (payload?.category === 'wishlist' || payload?.type === 'wishlist_update') {
-          void refreshWishlistPlaces();
+        if ((payload?.category === 'wishlist' || payload?.type === 'wishlist_update') && loadedDomainsRef.current.has('wishlistPlaces')) {
+          scheduleRefresh('wishlistPlaces', refreshWishlistPlaces);
         }
       })
       .on('broadcast', { event: 'movie_night_update' }, ({ payload }) => {
+        const currentProfile = activeProfileRef.current;
+        const notifSettings = notificationsRef.current;
         const plan = (payload ?? null) as MovieNightPlan | null;
         setMovieNightPlan(plan);
         appStorage.saveMovieNightPlan(plan);
-        if (plan && plan.plannedBy !== activeProfile) {
+        if (plan && plan.plannedBy !== currentProfile) {
           triggerNotification({
             category: 'movie',
             title: `${plan.plannedBy} Menambahkan Jadwal Nonton 🎬`,
             message: `Kencan nonton "${plan.movieTitle}" telah dikonfirmasi oleh ${plan.plannedBy}!`,
-            settings: settings.notifications
+            settings: notifSettings
           });
         }
       })
       .subscribe();
 
-    // Auto catch-up sync whenever phone screen unlocks or tab returns to foreground
+    realtimeChannelRef.current = channel;
+
+    // Auto catch-up sync dengan cooldown 20 detik (mencegah badai request saat visibilitychange + focus berurutan)
     const handleCatchUpOnWake = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        void refreshDaily();
-        void refreshCycleRecords();
-        void refreshIntimateLogs();
-        void refreshHeartProgress();
-        void refreshDailyHeartProgress();
-        void refreshMeetingFillProgress();
-        void refreshMemoryPins();
-        void refreshWishlistPlaces();
-        void refreshMovieNightPlan();
-      }
+      if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastWakeSyncAtRef.current < 20_000) return;
+      lastWakeSyncAtRef.current = now;
+
+      void refreshDaily();
+      void refreshDailyHeartProgress();
+      void refreshMeetingFillProgress();
+      void refreshMemoryPins();
+      void refreshMovieNightPlan();
+      if (loadedDomainsRef.current.has('cycles')) void refreshCycleRecords();
+      if (loadedDomainsRef.current.has('intimateLogs')) void refreshIntimateLogs();
+      if (loadedDomainsRef.current.has('wishlistPlaces')) void refreshWishlistPlaces();
     };
     document.addEventListener('visibilitychange', handleCatchUpOnWake);
     window.addEventListener('focus', handleCatchUpOnWake);
 
     return () => {
+      for (const timerId of refreshTimers.values()) {
+        window.clearTimeout(timerId);
+      }
+      refreshTimers.clear();
       document.removeEventListener('visibilitychange', handleCatchUpOnWake);
       window.removeEventListener('focus', handleCatchUpOnWake);
+      if (realtimeChannelRef.current === channel) {
+        realtimeChannelRef.current = null;
+      }
       void realtimeClient.removeChannel(channel);
     };
-  }, [accountProfile, isAdminAccount, authenticated, activeProfile, settings.notifications]);
+  }, [accountProfile, isAdminAccount, authenticated]);
 
   useEffect(() => {
     if (isSupabaseConfigured && (!authenticated || (!accountProfile && !isAdminAccount))) return;
@@ -917,19 +1073,6 @@ export default function App() {
       setActiveSection('beranda');
     }
   }, [settings.isGuestMode, activeSection]);
-
-  // Background Preload: Load chunk halaman lain di background saat idle (800ms setelah FCP)
-  useEffect(() => {
-    const preloadTimer = window.setTimeout(() => {
-      void import('./components/map/MemoryMapSection');
-      void import('./components/cycle/FloCycleSection');
-      void import('./components/movies/MoviesSection');
-      void import('./components/wishlist/WishlistSection');
-      void import('./components/badges/TrophyCabinetSection');
-      void import('./components/romantic/RomanticExtrasSection');
-    }, 800);
-    return () => window.clearTimeout(preloadTimer);
-  }, []);
 
   // Handlers for state updates
   const handleUpdateSettings = (newSettings: AppSettings) => {
@@ -1048,18 +1191,12 @@ export default function App() {
       appStorage.saveMoodDiary(updated);
       return updated;
     });
-    if (supabase) {
-      void supabase.channel('couple-daily-live').send({
-        type: 'broadcast',
-        event: 'couple_event',
-        payload: {
-          category: 'notes',
-          sender: profile,
-          title: `Catatan Baru dari ${profile} 📝`,
-          body: content.trim() || 'Catatan perasaan baru telah ditulis.'
-        }
-      });
-    }
+    sendCoupleBroadcast('couple_event', {
+      category: 'notes',
+      sender: profile,
+      title: `Catatan Baru dari ${profile} 📝`,
+      body: content.trim() || 'Catatan perasaan baru telah ditulis.'
+    });
   };
 
   const handleSaveDailyCheckin = async (input: { expression: MoodExpression; rating: number; diaryText: string; photo?: Blob | null }) => {
@@ -1088,18 +1225,12 @@ export default function App() {
         return updated;
       });
       setDailyActionError(null);
-      if (supabase) {
-        void supabase.channel('couple-daily-live').send({
-          type: 'broadcast',
-          event: 'couple_event',
-          payload: {
-            category: 'photo',
-            sender: activeProfile,
-            title: `Instant Cinta Baru dari ${activeProfile} 📸`,
-            body: input.diaryText.trim() || 'Foto baru telah dibagikan!'
-          }
-        });
-      }
+      sendCoupleBroadcast('couple_event', {
+        category: 'photo',
+        sender: activeProfile,
+        title: `Instant Cinta Baru dari ${activeProfile} 📸`,
+        body: input.diaryText.trim() || 'Foto baru telah dibagikan!'
+      });
     } catch (error) {
       setDailyActionError(error instanceof Error ? error.message : 'Log harian gagal disimpan. Coba lagi.');
       throw error;
@@ -1190,18 +1321,7 @@ export default function App() {
       return updated;
     });
 
-    if (supabase) {
-      try {
-        const liveChannel = supabase.channel('couple-daily-live');
-        await liveChannel.send({
-          type: 'broadcast',
-          event: 'instant_reply',
-          payload: replyToSave
-        });
-      } catch (err) {
-        console.warn('Failed to broadcast instant reply:', err);
-      }
-    }
+    sendCoupleBroadcast('instant_reply', replyToSave);
   };
 
   const handleDeleteInstantReply = async (replyId: string) => {
@@ -1213,18 +1333,7 @@ export default function App() {
 
     void deleteInstantReply(replyId);
 
-    if (supabase) {
-      try {
-        const liveChannel = supabase.channel('couple-daily-live');
-        await liveChannel.send({
-          type: 'broadcast',
-          event: 'delete_reply',
-          payload: { id: replyId }
-        });
-      } catch (err) {
-        console.warn('Failed to broadcast delete reply:', err);
-      }
-    }
+    sendCoupleBroadcast('delete_reply', { id: replyId });
   };
 
   const recordDailyHeartProgress = (profile: CoupleProfile, percentage: number) => {
@@ -1326,18 +1435,12 @@ export default function App() {
       return updated;
     });
     setMemoryPinsError(null);
-    if (supabase) {
-      void supabase.channel('couple-daily-live').send({
-        type: 'broadcast',
-        event: 'couple_event',
-        payload: {
-          category: 'pin',
-          sender: activeProfile,
-          title: `Pin Baru dari ${activeProfile} 📍`,
-          body: `Pin "${pin.title}" telah ditambahkan ke peta kenangan!`
-        }
-      });
-    }
+    sendCoupleBroadcast('couple_event', {
+      category: 'pin',
+      sender: activeProfile,
+      title: `Pin Baru dari ${activeProfile} 📍`,
+      body: `Pin "${pin.title}" telah ditambahkan ke peta kenangan!`
+    });
   };
 
   const handleUpdatePin = async (pin: MemoryPin) => {
@@ -1457,11 +1560,7 @@ export default function App() {
       }
 
       // Broadcast realtime event ke pasangan
-      void supabase.channel('couple-daily-live').send({
-        type: 'broadcast',
-        event: 'movie_night_update',
-        payload: plan
-      });
+      sendCoupleBroadcast('movie_night_update', plan);
     }
   };
 
@@ -1490,11 +1589,7 @@ export default function App() {
       }
 
       // Broadcast realtime clear event ke pasangan
-      void supabase.channel('couple-daily-live').send({
-        type: 'broadcast',
-        event: 'movie_night_update',
-        payload: null
-      });
+      sendCoupleBroadcast('movie_night_update', null);
     }
   };
 
@@ -1629,18 +1724,12 @@ export default function App() {
     const updated = [place, ...wishlistPlaces.filter((item) => item.id !== place.id)];
     setWishlistPlaces(updated);
     appStorage.saveWishlistPlaces(updated);
-    if (supabase) {
-      void supabase.channel('couple-daily-live').send({
-        type: 'broadcast',
-        event: 'couple_event',
-        payload: {
-          category: 'wishlist',
-          sender: activeProfile,
-          title: `Wishlist Baru dari ${activeProfile} 💖`,
-          body: `Tempat "${place.name}" ditambahkan ke wishlist!`
-        }
-      });
-    }
+    sendCoupleBroadcast('couple_event', {
+      category: 'wishlist',
+      sender: activeProfile,
+      title: `Wishlist Baru dari ${activeProfile} 💖`,
+      body: `Tempat "${place.name}" ditambahkan ke wishlist!`
+    });
   };
 
   const handleUpdateWishlistPlace = async (place: WishlistPlace) => {
@@ -1654,18 +1743,12 @@ export default function App() {
     const updated = wishlistPlaces.map((item) => item.id === place.id ? place : item);
     setWishlistPlaces(updated);
     appStorage.saveWishlistPlaces(updated);
-    if (supabase) {
-      void supabase.channel('couple-daily-live').send({
-        type: 'broadcast',
-        event: 'couple_event',
-        payload: {
-          category: 'wishlist',
-          sender: activeProfile,
-          title: `Wishlist Diperbarui oleh ${activeProfile} ✨`,
-          body: `Detail "${place.name}" diperbarui!`
-        }
-      });
-    }
+    sendCoupleBroadcast('couple_event', {
+      category: 'wishlist',
+      sender: activeProfile,
+      title: `Wishlist Diperbarui oleh ${activeProfile} ✨`,
+      body: `Detail "${place.name}" diperbarui!`
+    });
   };
 
   const handleDeleteWishlistPlace = async (placeId: string) => {
@@ -1680,18 +1763,12 @@ export default function App() {
     const updated = wishlistPlaces.filter((item) => item.id !== placeId);
     setWishlistPlaces(updated);
     appStorage.saveWishlistPlaces(updated);
-    if (supabase) {
-      void supabase.channel('couple-daily-live').send({
-        type: 'broadcast',
-        event: 'couple_event',
-        payload: {
-          category: 'wishlist',
-          sender: activeProfile,
-          title: `Wishlist Dihapus oleh ${activeProfile} 🗑️`,
-          body: place ? `Tempat "${place.name}" dihapus dari wishlist.` : 'Satu tempat dihapus dari wishlist.'
-        }
-      });
-    }
+    sendCoupleBroadcast('couple_event', {
+      category: 'wishlist',
+      sender: activeProfile,
+      title: `Wishlist Dihapus oleh ${activeProfile} 🗑️`,
+      body: place ? `Tempat "${place.name}" dihapus dari wishlist.` : 'Satu tempat dihapus dari wishlist.'
+    });
   };
 
   const handleMarkPlaceVisited = async (place: WishlistPlace) => {
@@ -1708,18 +1785,12 @@ export default function App() {
     );
     setWishlistPlaces(updatedPlaces);
     appStorage.saveWishlistPlaces(updatedPlaces);
-    if (supabase) {
-      void supabase.channel('couple-daily-live').send({
-        type: 'broadcast',
-        event: 'couple_event',
-        payload: {
-          category: 'wishlist',
-          sender: activeProfile,
-          title: updatedPlace.isVisited ? `Wishlist Tercapai! 🎉` : `Status Wishlist Diubah`,
-          body: `${activeProfile} menandai "${place.name}" ${updatedPlace.isVisited ? 'sudah dikunjungi!' : 'belum dikunjungi.'}`
-        }
-      });
-    }
+    sendCoupleBroadcast('couple_event', {
+      category: 'wishlist',
+      sender: activeProfile,
+      title: updatedPlace.isVisited ? `Wishlist Tercapai! 🎉` : `Status Wishlist Diubah`,
+      body: `${activeProfile} menandai "${place.name}" ${updatedPlace.isVisited ? 'sudah dikunjungi!' : 'belum dikunjungi.'}`
+    });
 
     if (!place.isVisited) {
       const newPin: MemoryPin = {
@@ -1848,12 +1919,33 @@ export default function App() {
     scrollToElement('#peta-kenangan');
   }, []);
 
+  const heartProgressHandlerRef = useRef(handleHeartProgressChange);
+  heartProgressHandlerRef.current = handleHeartProgressChange;
+
+  const meetingFillProgressHandlerRef = useRef(handleMeetingFillProgressChange);
+  meetingFillProgressHandlerRef.current = handleMeetingFillProgressChange;
+
   const handleHeartProgressChangeCallback = useCallback((percentage: number) => {
-    void handleHeartProgressChange(percentage);
+    void heartProgressHandlerRef.current(percentage);
   }, []);
 
   const handleMeetingFillProgressChangeCallback = useCallback((percentage: number) => {
-    void handleMeetingFillProgressChange(percentage);
+    void meetingFillProgressHandlerRef.current(percentage);
+  }, []);
+
+  const handleSplashFinish = useCallback(() => {
+    setIsSplashDone(true);
+  }, []);
+
+  const marqueePins = useMemo(
+    () => (settings.isGuestMode ? pins.filter((pin) => !pin.isSensitive) : pins),
+    [pins, settings.isGuestMode]
+  );
+
+  const handleMarqueePinClick = useCallback((pin: MemoryPin) => {
+    setSelectedPinIdForMap(pin.id);
+    setIsBelowFoldReady(true);
+    scrollToElement('#peta-kenangan');
   }, []);
   const authClient = supabase;
   const handleSignOut = authClient ? () => { void authClient.auth.signOut(); } : undefined;
@@ -1871,14 +1963,23 @@ export default function App() {
     );
   }
   const renderAppContent = () => {
-    // 1. Unauthenticated -> Login View
-    if (isSplashDone && (!authReady || !authenticated)) {
-      return <SupabaseLogin />;
+    // 1. Wait until auth session check resolves (covered by AppSplashScreen)
+    if (!authReady) {
+      return null;
     }
 
-    // 2. Profile Load Error View
-    if (isSplashDone && isSupabaseConfigured && authenticated && profileLoadError) {
-      return (
+    // 2. Unauthenticated -> Login View (only after splash exits)
+    if (!authenticated) {
+      return isSplashDone ? (
+        <Suspense fallback={null}>
+          <SupabaseLogin />
+        </Suspense>
+      ) : null;
+    }
+
+    // 3. Profile Load Error View
+    if (profileLoadError) {
+      return isSplashDone ? (
         <div className="fixed inset-0 grid place-items-center bg-[#fff7f1] px-5 text-[#57202c] dark:bg-[#21151a] dark:text-rose-50">
           <div className="max-w-md text-center">
             <p className="text-lg font-bold">Profil belum berhasil dimuat</p>
@@ -1896,28 +1997,26 @@ export default function App() {
             </button>
           </div>
         </div>
-      );
+      ) : null;
     }
 
-    // 3. New User Profile Setup (if account profile not yet selected)
-    if (isSplashDone && isSupabaseConfigured && authenticated && profileReady && !accountProfile) {
-      if (!isAdminAccount) {
-        return <CoupleProfileSetup onComplete={(profile) => { void handleProfileSetupComplete(profile); }} />;
-      }
-    }
-
-    // 4. While splash is still running or profile is hydrating, return null (covered by AppSplashScreen)
-    if (!isSplashDone && (!authReady || (authenticated && !profileReady))) {
+    // 4. Waiting for profile lookup
+    if (!profileReady) {
       return null;
     }
 
-    // 5. Main Application Tree (Mounted with PinModal security gate)
+    // 5. New User Profile Setup (if account profile not yet selected)
+    if (!accountProfile && !isAdminAccount) {
+      return isSplashDone ? (
+        <Suspense fallback={null}>
+          <CoupleProfileSetup onComplete={(profile) => { void handleProfileSetupComplete(profile); }} />
+        </Suspense>
+      ) : null;
+    }
+
+    // 6. Main Application Tree (Only mounts heavy sections after PIN unlock)
     return (
       <div className="app-clay-theme relative flex min-h-screen flex-col overflow-x-hidden bg-[#fffaf0] font-sans-clean text-[#57202c] selection:bg-[#f4b6c2] selection:text-[#7a1018] transition-colors duration-300 dark:bg-[#21151a] dark:text-rose-50">
-      {/* Floating Ethereal Particles & Petals */}
-      <FloatingHearts />
-      <ChibiPageDecorations />
-
       <AnimatePresence>
         {themeNotice && (
           <motion.div
@@ -1945,27 +2044,30 @@ export default function App() {
       {/* PIN Security Modal if locked */}
       <AnimatePresence>
         {isLocked && (
-          <PinModal
-            correctPin={settings.pin}
-            onSuccess={() => setIsLocked(false)}
-            onEnterGuestMode={() => {
-              handleUpdateSettings({ ...settings, isGuestMode: true });
-              setIsLocked(false);
-            }}
-          />
+          <Suspense fallback={null}>
+            <PinModal
+              correctPin={settings.pin}
+              onSuccess={() => setIsLocked(false)}
+              onEnterGuestMode={() => {
+                handleUpdateSettings({ ...settings, isGuestMode: true });
+                setIsLocked(false);
+              }}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 
       {/* Realtime In-App Romantic Toasts */}
       <InAppToastContainer />
 
-      {/* Protected Main App View (Hidden & Inert while locked to prevent flash of beranda) */}
-      <div
-        className={`flex-1 flex flex-col transition-opacity duration-300 ${
-          isLocked ? 'invisible pointer-events-none select-none opacity-0' : 'opacity-100'
-        }`}
-        aria-hidden={isLocked}
-      >
+      {/* Protected Main App View (Only mounted when unlocked: 0 hidden animations/DOM/tiles while locked) */}
+      {!isLocked && (
+      <>
+      {/* Floating Ethereal Particles & Petals */}
+      <FloatingHearts />
+      <ChibiPageDecorations />
+
+      <div className="flex-1 flex flex-col">
         {/* Top Mobile App Bar (No Top Navigation Tabs) */}
         <Header
         settings={settings}
@@ -1974,17 +2076,20 @@ export default function App() {
         activeSection={activeSection}
         onToggleGuestMode={handleToggleGuestMode}
         onLockApp={() => setIsLocked(true)}
-        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenSettings={() => {
+          prefetchSectionChunk('settings');
+          setIsSettingsOpen(true);
+        }}
         onToggleDarkMode={handleToggleDarkMode}
         onGoHome={() => handleSelectSection('beranda')}
         onOpenBadges={() => handleSelectSection('piala')}
+        onPrefetchSection={prefetchSectionChunk}
         onSignOut={handleSignOut}
         profileLocked={(Boolean(accountProfile) || isAdminAccount) && !adminMode}
       />
 
       {/* Page Content Viewport Container */}
       <main className="flex-1 pb-24 sm:pb-28">
-        <AnimatePresence initial={false}>
           {/* PAGE 1: BERANDA (HOME) */}
           {activeSection === 'beranda' && (
             <motion.div
@@ -1995,12 +2100,8 @@ export default function App() {
             >
               {/* Cinematic Marquee Ribbon */}
               <MarqueeTicker
-                pins={settings.isGuestMode ? pins.filter((pin) => !pin.isSensitive) : pins}
-                onPinClick={(pin) => {
-                  setSelectedPinIdForMap(pin.id);
-                  setIsBelowFoldReady(true);
-                  scrollToElement('#peta-kenangan');
-                }}
+                pins={marqueePins}
+                onPinClick={handleMarqueePinClick}
               />
 
               {/* Hero Section with Error Boundary */}
@@ -2060,17 +2161,19 @@ export default function App() {
                     />
                   </Suspense>
 
-                  <TimelineSection
-                    pins={pins}
-                    settings={settings}
-                    onOpenPinInMap={(pin) => {
-                      setSelectedPinIdForMap(pin.id);
-                      scrollToElement('#peta-kenangan');
-                    }}
-                  />
+                  <Suspense fallback={null}>
+                    <TimelineSection
+                      pins={pins}
+                      settings={settings}
+                      onOpenPinInMap={(pin) => {
+                        setSelectedPinIdForMap(pin.id);
+                        scrollToElement('#peta-kenangan');
+                      }}
+                    />
+                  </Suspense>
                 </>
               ) : (
-                <div id="peta-kenangan" className="mx-auto my-10 max-w-5xl px-4 sm:px-6">
+                <div ref={belowFoldSentinelRef} id="peta-kenangan" className="mx-auto my-10 max-w-5xl px-4 sm:px-6">
                   <div className="relative flex min-h-[360px] w-full flex-col items-center justify-center rounded-3xl border border-rose-200/50 bg-white/40 p-8 text-center backdrop-blur-sm dark:border-rose-900/30 dark:bg-rose-950/20">
                     <div className="relative mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-100/70 text-rose-500 shadow-sm dark:bg-rose-900/40 dark:text-rose-300">
                       <MapPin className="h-7 w-7 animate-pulse" />
@@ -2226,13 +2329,13 @@ export default function App() {
               </Suspense>
             </motion.div>
           )}
-        </AnimatePresence>
       </main>
 
       {/* Persistent Mobile Bottom Navigation Bar (With Icons) */}
       <BottomNav
         activeSection={activeSection}
         onSelectSection={handleSelectSection}
+        onPrefetchSection={prefetchSectionChunk}
         settings={settings}
       />
 
@@ -2269,6 +2372,8 @@ export default function App() {
         </div>
       </footer>
       </div>
+      </>
+      )}
     </div>
     );
   };
@@ -2282,7 +2387,7 @@ export default function App() {
             authenticated={authenticated}
             profileReady={profileReady}
             profileError={profileLoadError}
-            onFinish={() => setIsSplashDone(true)}
+            onFinish={handleSplashFinish}
           />
         )}
       </AnimatePresence>

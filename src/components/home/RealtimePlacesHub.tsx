@@ -1,5 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { ManagedImage } from '../common/ManagedImage';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Coffee,
@@ -60,19 +59,23 @@ async function fetchPlaces(
   userLat: number,
   userLng: number,
   tag: string,
-  tagLabel: string
+  tagLabel: string,
+  forceRefresh = false
 ): Promise<PlaceResult[]> {
   try {
-    const places = await searchGooglePlaces({
-      textQuery,
-      maxResultCount: 12,
-      locationBias: {
-        circle: {
-          center: { latitude: userLat, longitude: userLng },
-          radius: 10000.0
+    const places = await searchGooglePlaces(
+      {
+        textQuery,
+        maxResultCount: 12,
+        locationBias: {
+          circle: {
+            center: { latitude: userLat, longitude: userLng },
+            radius: 10000.0
+          }
         }
-      }
-    });
+      },
+      { forceRefresh }
+    );
 
     return places.map((p, idx) => {
       const name = typeof p.displayName === 'string' ? p.displayName : p.displayName?.text || 'Tempat';
@@ -135,45 +138,69 @@ export const RealtimePlacesHub: React.FC<RealtimePlacesHubProps> = ({
   const [userLat, setUserLat] = useState(-6.9932);
   const [userLng, setUserLng] = useState(110.4203);
   const [gpsLabel, setGpsLabel] = useState('Pleburan, Semarang');
+  const [gpsResolved, setGpsResolved] = useState(false);
   const [photoErrors, setPhotoErrors] = useState<Record<string, boolean>>({});
+  const loadedTabsRef = useRef<{ kafe: boolean; penginapan: boolean }>({ kafe: false, penginapan: false });
 
-  const loadData = useCallback(async () => {
+  const loadTabData = useCallback(async (tab: 'kafe' | 'penginapan', forceRefresh = false) => {
+    if (!forceRefresh && loadedTabsRef.current[tab]) return;
     setLoading(true);
     try {
-      const [cafeResults, hotelResults] = await Promise.all([
-        fetchPlaces(
+      if (tab === 'kafe') {
+        const cafeResults = await fetchPlaces(
           'cafe coffee shop aesthetic hits terbaik Semarang',
           userLat, userLng,
-          'sedang_tren', 'Kafe Populer Semarang'
-        ),
-        fetchPlaces(
+          'sedang_tren', 'Kafe Populer Semarang',
+          forceRefresh
+        );
+        setCafes(cafeResults);
+        loadedTabsRef.current.kafe = true;
+      } else {
+        const hotelResults = await fetchPlaces(
           'hotel penginapan kost guest house Semarang',
           userLat, userLng,
-          'penginapan', 'Penginapan Semarang'
-        )
-      ]);
-      setCafes(cafeResults);
-      setHotels(hotelResults);
+          'penginapan', 'Penginapan Semarang',
+          forceRefresh
+        );
+        setHotels(hotelResults);
+        loadedTabsRef.current.penginapan = true;
+      }
     } finally {
       setLoading(false);
     }
   }, [userLat, userLng]);
 
   useEffect(() => {
-    // Try to get live GPS first
-    navigator.geolocation?.getCurrentPosition(
-      (pos) => {
-        setUserLat(pos.coords.latitude);
-        setUserLng(pos.coords.longitude);
-        setGpsLabel('Lokasi GPS Anda');
-      },
-      () => {} // silently use default
-    );
+    let settled = false;
+    const finish = () => {
+      if (!settled) {
+        settled = true;
+        setGpsResolved(true);
+      }
+    };
+    const fallbackTimer = window.setTimeout(finish, 1500);
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setUserLat(pos.coords.latitude);
+          setUserLng(pos.coords.longitude);
+          setGpsLabel('Lokasi GPS Anda');
+          loadedTabsRef.current = { kafe: false, penginapan: false };
+          finish();
+        },
+        () => finish(),
+        { timeout: 1500, maximumAge: 10 * 60_000 }
+      );
+    } else {
+      finish();
+    }
+    return () => window.clearTimeout(fallbackTimer);
   }, []);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    if (!gpsResolved) return;
+    void loadTabData(activeTab, false);
+  }, [gpsResolved, activeTab, loadTabData]);
 
   const handleAddToWishlist = (place: PlaceResult, type: 'kafe' | 'penginapan') => {
     soundManager.playSuccess();
@@ -237,7 +264,7 @@ export const RealtimePlacesHub: React.FC<RealtimePlacesHubProps> = ({
               <span className="text-[#3B0A0F] dark:text-[#EFE6DA] font-medium">{gpsLabel}</span>
             </div>
             <button
-              onClick={() => { soundManager.playTap(); loadData(); }}
+              onClick={() => { soundManager.playTap(); void loadTabData(activeTab, true); }}
               disabled={loading}
               className="p-2 bg-[#7A1018] hover:bg-[#5e0a11] text-white rounded-xl shadow transition"
               title="Refresh data"
@@ -324,11 +351,12 @@ export const RealtimePlacesHub: React.FC<RealtimePlacesHubProps> = ({
                   >
                     {/* Photo */}
                     <div className="relative h-48 w-full bg-gray-100 dark:bg-black/40 overflow-hidden flex-shrink-0">
-                      {mainPhoto && !hasPhotoError ? <ManagedImage
+                      {mainPhoto && !hasPhotoError ? <img
                         src={mainPhoto}
                         alt={place.name}
                         className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                         loading="lazy"
+                        decoding="async"
                         onError={() => setPhotoErrors(prev => ({ ...prev, [place.id]: true }))}
                       /> : <div className="w-full h-full flex items-center justify-center text-center px-6 text-sm text-gray-500 bg-[#e8ddd0] dark:bg-white/5">Foto Google belum tersedia untuk tempat ini</div>}
                       <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />

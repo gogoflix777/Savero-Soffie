@@ -4,8 +4,8 @@ import './index.css';
 
 createRoot(document.getElementById('root')!).render(<App />);
 
-// Register Service Worker for instant offline loading, caching, and background notifications
-if ('serviceWorker' in navigator) {
+// Register Service Worker only in production builds to prevent stale dev caches
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker
       .register('/sw.js', { scope: '/' })

@@ -13,6 +13,7 @@ import { soundManager } from '../../utils/audio';
 interface BottomNavProps {
   activeSection: string;
   onSelectSection: (sectionId: string) => void;
+  onPrefetchSection?: (sectionId: string) => void;
   settings: AppSettings;
 }
 
@@ -28,6 +29,7 @@ const DRAG_THRESHOLD_PX = 7;
 export const BottomNav: React.FC<BottomNavProps> = ({
   activeSection,
   onSelectSection,
+  onPrefetchSection,
   settings
 }) => {
   const dockRef = useRef<HTMLDivElement>(null);
@@ -449,6 +451,8 @@ export const BottomNav: React.FC<BottomNavProps> = ({
                   key={item.id}
                   type="button"
                   data-tab-id={item.id}
+                  onPointerEnter={() => onPrefetchSection?.(item.id)}
+                  onFocus={() => onPrefetchSection?.(item.id)}
                   onClick={(e) => {
                     // Hanya untuk navigasi keyboard (Enter / Space) karena touch/mouse sudah ditangani instan saat pointerdown
                     if (e.detail === 0) {

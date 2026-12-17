@@ -44,30 +44,97 @@ export interface ManagedPhoto {
   created_at: string;
 }
 
-const photoUrlCache = new Map<string, { url: string; expiresAt: number }>();
+const PHOTO_INDEX_TTL_MS = 5 * 60_000;
+const SIGNED_URL_TTL_MS = 55 * 60_000;
 
-export function invalidateManagedPhoto(photoKey: string): void {
-  photoUrlCache.delete(photoKey);
-  if (typeof window !== 'undefined') {
+const photoUrlCache = new Map<string, { url: string; expiresAt: number }>();
+const pendingSignedUrlPromises = new Map<string, Promise<string>>();
+let photoIndexMap: Map<string, string> | null = null;
+let photoIndexLoadedAt = 0;
+let photoIndexPromise: Promise<Map<string, string>> | null = null;
+
+async function loadManagedPhotoIndex(): Promise<Map<string, string>> {
+  if (!supabase) return new Map();
+  const now = Date.now();
+  if (photoIndexMap && now - photoIndexLoadedAt < PHOTO_INDEX_TTL_MS) {
+    return photoIndexMap;
+  }
+  if (photoIndexPromise) {
+    return photoIndexPromise;
+  }
+  photoIndexPromise = (async () => {
+    try {
+      const { data, error } = await supabase
+        .from('app_photos')
+        .select('photo_key, storage_path');
+      if (error) {
+        return photoIndexMap ?? new Map<string, string>();
+      }
+      const next = new Map<string, string>();
+      for (const row of data ?? []) {
+        if (row.photo_key && row.storage_path) {
+          next.set(row.photo_key, row.storage_path);
+        }
+      }
+      photoIndexMap = next;
+      photoIndexLoadedAt = Date.now();
+      return next;
+    } finally {
+      photoIndexPromise = null;
+    }
+  })();
+  return photoIndexPromise;
+}
+
+export function getCachedManagedPhotoUrl(photoKey: string, fallback: string): string | null {
+  if (!supabase || !photoKey) return fallback;
+  const now = Date.now();
+  const cached = photoUrlCache.get(photoKey);
+  if (cached && cached.expiresAt > now) return cached.url;
+  if (photoIndexMap && now - photoIndexLoadedAt < PHOTO_INDEX_TTL_MS && !photoIndexMap.has(photoKey)) {
+    return fallback;
+  }
+  return null;
+}
+
+export function invalidateManagedPhoto(photoKey?: string): void {
+  if (photoKey) {
+    photoUrlCache.delete(photoKey);
+    pendingSignedUrlPromises.delete(photoKey);
+  } else {
+    photoUrlCache.clear();
+  }
+  photoIndexLoadedAt = 0;
+  if (photoKey && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('managed-photo-updated', { detail: { photoKey } }));
   }
 }
 
 export async function getManagedPhotoUrl(photoKey: string, fallback: string): Promise<string> {
-  if (!supabase) return fallback;
+  if (!supabase || !photoKey) return fallback;
+  const now = Date.now();
   const cached = photoUrlCache.get(photoKey);
-  if (cached && cached.expiresAt > Date.now()) return cached.url;
-  const { data } = await supabase
-    .from('app_photos')
-    .select('storage_path')
-    .eq('photo_key', photoKey)
-    .maybeSingle();
-  if (!data?.storage_path) {
-    photoUrlCache.set(photoKey, { url: fallback, expiresAt: Date.now() + 60_000 });
+  if (cached && cached.expiresAt > now) return cached.url;
+
+  const index = await loadManagedPhotoIndex();
+  const storagePath = index.get(photoKey);
+  if (!storagePath) {
     return fallback;
   }
-  const { data: signed } = await supabase.storage.from(PHOTO_BUCKET).createSignedUrl(data.storage_path, 3600);
-  const url = signed?.signedUrl || fallback;
-  photoUrlCache.set(photoKey, { url, expiresAt: Date.now() + (signed ? 55 * 60_000 : 60_000) });
-  return url;
+
+  const inflight = pendingSignedUrlPromises.get(photoKey);
+  if (inflight) return inflight;
+
+  const signPromise = (async () => {
+    try {
+      const { data: signed } = await supabase.storage.from(PHOTO_BUCKET).createSignedUrl(storagePath, 3600);
+      const url = signed?.signedUrl || fallback;
+      photoUrlCache.set(photoKey, { url, expiresAt: Date.now() + (signed ? SIGNED_URL_TTL_MS : 60_000) });
+      return url;
+    } finally {
+      pendingSignedUrlPromises.delete(photoKey);
+    }
+  })();
+  pendingSignedUrlPromises.set(photoKey, signPromise);
+  return signPromise;
 }

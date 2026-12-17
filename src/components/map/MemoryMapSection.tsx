@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ManagedImage } from '../common/ManagedImage';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -48,6 +48,56 @@ interface MemoryMapProps {
 }
 
 let lastLocationSearchAt = 0;
+
+const escapeHtml = (value: string) =>
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const TRANSPARENT_PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+const buildPinDivIcon = (category: PinCategory, isSelected: boolean) => {
+  const meta = CATEGORY_ICONS[category] || CATEGORY_ICONS.lainnya;
+  const iconHtml = `
+    <div style="position: relative; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center;">
+      <div class="pin-beacon" style="background: ${meta.color}; opacity: ${isSelected ? 0.9 : 0.4};"></div>
+      <div style="
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 40px;
+        height: 40px;
+        border-radius: 50% 50% 50% 0;
+        transform: rotate(-45deg);
+        background: ${meta.color};
+        border: 3px solid #7A1018;
+        box-shadow: 0 8px 18px rgba(122, 16, 24, 0.4);
+        cursor: pointer;
+        transition: transform 0.2s ease;
+      ">
+        <div style="
+          transform: rotate(45deg);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          user-select: none;
+        ">${CATEGORY_SVGS[category] || CATEGORY_SVGS.lainnya}</div>
+      </div>
+      ${isSelected ? `<div style="position: absolute; top: -10px; animation: heartbeat 1.5s infinite;"><svg width="20" height="20" viewBox="0 0 24 24" fill="#7A1018" stroke="#F4B6C2" stroke-width="2"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></div>` : ''}
+    </div>
+  `;
+
+  return L.divIcon({
+    html: iconHtml,
+    className: 'custom-pastel-pin-container',
+    iconSize: [44, 44],
+    iconAnchor: [22, 44],
+    popupAnchor: [0, -44]
+  });
+};
 
 // Sophisticated custom SVG glyphs for map markers (No standard emojis)
 const CATEGORY_SVGS: Record<PinCategory, string> = {
@@ -189,20 +239,27 @@ export const MemoryMapSection: React.FC<MemoryMapProps> = ({
     isSensitive: false
   });
 
-  // Filter Pins
-  const filteredPins = pins.filter((p) => {
-    if (settings.isGuestMode && p.isSensitive) return false;
-    if (activeCategoryFilter !== 'all' && p.category !== activeCategoryFilter) return false;
-    if (searchPinQuery) {
-      const q = searchPinQuery.toLowerCase();
-      return (
-        p.title.toLowerCase().includes(q) ||
-        p.description.toLowerCase().includes(q) ||
-        p.tags.some((t) => t.toLowerCase().includes(q))
-      );
-    }
-    return true;
-  });
+  // Filter Pins (memoized so unrelated re-renders never rebuild Leaflet markers)
+  const filteredPins = useMemo(() => {
+    const q = searchPinQuery.trim().toLowerCase();
+    return pins.filter((p) => {
+      if (settings.isGuestMode && p.isSensitive) return false;
+      if (activeCategoryFilter !== 'all' && p.category !== activeCategoryFilter) return false;
+      if (q) {
+        return (
+          p.title.toLowerCase().includes(q) ||
+          p.description.toLowerCase().includes(q) ||
+          p.tags.some((t) => t.toLowerCase().includes(q))
+        );
+      }
+      return true;
+    });
+  }, [pins, settings.isGuestMode, activeCategoryFilter, searchPinQuery]);
+
+  const highlightedPinIdRef = useRef<string | null>(highlightedPinId);
+  const prevHighlightedPinIdRef = useRef<string | null>(null);
+  const onUpdatePinRef = useRef(onUpdatePin);
+  onUpdatePinRef.current = onUpdatePin;
 
   // Initialize Map
   useEffect(() => {
@@ -302,7 +359,7 @@ export const MemoryMapSection: React.FC<MemoryMapProps> = ({
     }, 1250);
   };
 
-  // Update Markers when filteredPins change
+  // Update Markers only when filteredPins actually change
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
@@ -311,47 +368,23 @@ export const MemoryMapSection: React.FC<MemoryMapProps> = ({
     Object.values(markersRef.current).forEach((marker) => marker.remove());
     markersRef.current = {};
 
+    const renderHeartSvgString = (score: number) => {
+      let res = '';
+      for (let i = 1; i <= 5; i++) {
+        const filled = i <= score;
+        res += `
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="${filled ? 'var(--theme-brand)' : 'none'}" stroke="${filled ? 'var(--theme-brand)' : '#bbb'}" stroke-width="2" style="display:inline-block; margin-right:2px;">
+            <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
+          </svg>
+        `;
+      }
+      return res;
+    };
+
     filteredPins.forEach((pin) => {
       const meta = CATEGORY_ICONS[pin.category] || CATEGORY_ICONS.lainnya;
-      const isSelected = highlightedPinId === pin.id;
-
-      // Custom Pastel 3D Clay Pin with animated halo
-      const iconHtml = `
-        <div style="position: relative; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center;">
-          <div class="pin-beacon" style="background: ${meta.color}; opacity: ${isSelected ? 0.9 : 0.4};"></div>
-          <div style="
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            width: 40px;
-            height: 40px;
-            border-radius: 50% 50% 50% 0;
-            transform: rotate(-45deg);
-            background: ${meta.color};
-            border: 3px solid #7A1018;
-            box-shadow: 0 8px 18px rgba(122, 16, 24, 0.4);
-            cursor: pointer;
-            transition: transform 0.2s ease;
-          ">
-            <div style="
-              transform: rotate(45deg);
-              display: flex;
-              align-items: center;
-              justify-content: center;
-              user-select: none;
-            ">${CATEGORY_SVGS[pin.category] || CATEGORY_SVGS.lainnya}</div>
-          </div>
-          ${isSelected ? `<div style="position: absolute; -top: 10px; animation: heartbeat 1.5s infinite;"><svg width="20" height="20" viewBox="0 0 24 24" fill="#7A1018" stroke="#F4B6C2" stroke-width="2"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></div>` : ''}
-        </div>
-      `;
-
-      const customIcon = L.divIcon({
-        html: iconHtml,
-        className: 'custom-pastel-pin-container',
-        iconSize: [44, 44],
-        iconAnchor: [22, 44],
-        popupAnchor: [0, -44]
-      });
+      const isSelected = highlightedPinIdRef.current === pin.id;
+      const customIcon = buildPinDivIcon(pin.category, isSelected);
 
       const marker = L.marker([pin.lat, pin.lng], {
         icon: customIcon,
@@ -362,7 +395,7 @@ export const MemoryMapSection: React.FC<MemoryMapProps> = ({
       marker.on('dragend', (ev) => {
         const target = ev.target as L.Marker;
         const newPos = target.getLatLng();
-        void onUpdatePin({
+        void onUpdatePinRef.current({
           ...pin,
           lat: newPos.lat,
           lng: newPos.lng
@@ -375,26 +408,21 @@ export const MemoryMapSection: React.FC<MemoryMapProps> = ({
         marker.openPopup();
       });
 
-      // Pure SVG Heart Rating Generator (Zero Emojis)
-      const renderHeartSvgString = (score: number) => {
-        let res = '';
-        for (let i = 1; i <= 5; i++) {
-          const filled = i <= score;
-          res += `
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="${filled ? 'var(--theme-brand)' : 'none'}" stroke="${filled ? 'var(--theme-brand)' : '#bbb'}" stroke-width="2" style="display:inline-block; margin-right:2px;">
-              <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
-            </svg>
-          `;
-        }
-        return res;
-      };
+      const safeTitle = escapeHtml(pin.title);
+      const safeDesc = escapeHtml(pin.description || '');
+      const safeDate = escapeHtml(pin.date || '');
+      const safeTime = pin.time ? escapeHtml(pin.time) : '';
+      const safeAddedBy = escapeHtml(pin.addedBy || '');
+      const rawPhoto = pin.photos?.[0] || '';
+      const initialPhotoSrc = rawPhoto && !rawPhoto.startsWith('managed://') ? escapeHtml(rawPhoto) : TRANSPARENT_PIXEL;
+      const safeMapUrl = pin.mapUrl && /^https?:\/\//i.test(pin.mapUrl) ? escapeHtml(pin.mapUrl) : '';
 
       // Romantic Popup Design (Strictly No Emojis)
       const popupHtml = `
         <div style="font-family: 'Nunito', sans-serif; min-width: 240px; color: var(--theme-ink); background: var(--theme-card); border-radius: 14px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.18);">
-          ${pin.photos && pin.photos[0] ? `
+          ${rawPhoto ? `
             <div style="width: 100%; height: 115px; overflow: hidden; position: relative;">
-              <img class="pin-popup-photo" src="${pin.photos[0]}" alt="${pin.title}" style="width: 100%; height: 100%; object-fit: cover;" />
+              <img class="pin-popup-photo" src="${initialPhotoSrc}" alt="${safeTitle}" style="width: 100%; height: 100%; object-fit: cover;" />
               <div style="position: absolute; top: 6px; left: 6px; background: var(--theme-brand); color: var(--theme-on-brand); font-size: 9px; font-weight: bold; padding: 2px 7px; border-radius: 6px; text-transform: uppercase;">
                 ${meta.label}
               </div>
@@ -402,22 +430,22 @@ export const MemoryMapSection: React.FC<MemoryMapProps> = ({
           ` : `
             <div style="padding: 8px 12px 0 12px; display: flex; align-items: center; justify-content: space-between;">
               <span style="font-size: 10px; font-weight: bold; text-transform: uppercase; color: var(--theme-brand-strong);">${meta.label}</span>
-              <span style="font-size: 10px; color: var(--theme-muted);">${pin.date}</span>
+              <span style="font-size: 10px; color: var(--theme-muted);">${safeDate}</span>
             </div>
           `}
           
           <div style="padding: 10px 12px;">
             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 3px; font-size: 10px; color: var(--theme-muted); font-weight: 600;">
-              <span>${pin.date} ${pin.time ? `• ${pin.time}` : ''}</span>
+              <span>${safeDate} ${safeTime ? `• ${safeTime}` : ''}</span>
             </div>
-            <h4 style="font-family: 'Nunito', sans-serif; font-size: 15px; font-weight: bold; margin: 0 0 4px 0; color: var(--theme-ink);">${pin.title}</h4>
-            <p style="font-size: 11px; color: var(--theme-muted); margin: 0 0 8px 0; line-height: 1.4;">${pin.description}</p>
+            <h4 style="font-family: 'Nunito', sans-serif; font-size: 15px; font-weight: bold; margin: 0 0 4px 0; color: var(--theme-ink);">${safeTitle}</h4>
+            <p style="font-size: 11px; color: var(--theme-muted); margin: 0 0 8px 0; line-height: 1.4;">${safeDesc}</p>
             <div style="margin-bottom: 8px;">${renderHeartSvgString(pin.rating)}</div>
             
             <div style="display: flex; gap: 6px; justify-content: space-between; border-top: 1px solid var(--theme-border); padding-top: 8px;">
-              <span style="font-size: 9px; color: var(--theme-muted); align-self: center;">Oleh: <strong>${pin.addedBy}</strong></span>
-              ${pin.mapUrl ? `
-                <a href="${pin.mapUrl}" target="_blank" rel="noopener noreferrer" style="font-size: 10px; font-weight: bold; background: var(--theme-brand); color: var(--theme-on-brand); padding: 4px 10px; border-radius: 6px; text-decoration: none; display: inline-flex; align-items: center; gap: 4px;">
+              <span style="font-size: 9px; color: var(--theme-muted); align-self: center;">Oleh: <strong>${safeAddedBy}</strong></span>
+              ${safeMapUrl ? `
+                <a href="${safeMapUrl}" target="_blank" rel="noopener noreferrer" style="font-size: 10px; font-weight: bold; background: var(--theme-brand); color: var(--theme-on-brand); padding: 4px 10px; border-radius: 6px; text-decoration: none; display: inline-flex; align-items: center; gap: 4px;">
                   Buka Maps &rarr;
                 </a>
               ` : ''}
@@ -434,25 +462,44 @@ export const MemoryMapSection: React.FC<MemoryMapProps> = ({
         const image = marker.getPopup()?.getElement()?.querySelector<HTMLImageElement>('.pin-popup-photo');
         const source = pin.photos?.[0];
         if (!image || !source) return;
-        void getManagedPhotoUrl(`pin-photo:${pin.id}:0`, source)
-          .then((url) => { image.src = url; })
+        const fallback = source.startsWith('managed://') ? '' : source;
+        void getManagedPhotoUrl(`pin-photo:${pin.id}:0`, fallback)
+          .then((url) => { if (url) image.src = url; })
           .catch((error: unknown) => console.error('Map memory photo failed to load:', error));
       });
 
       markersRef.current[pin.id] = marker;
     });
+  }, [filteredPins]);
 
-    // Auto open selected pin if passed
-    if (highlightedPinId && markersRef.current[highlightedPinId]) {
-      const targetPin = pins.find((p) => p.id === highlightedPinId);
-      if (targetPin) {
-        map.flyTo([targetPin.lat, targetPin.lng], 16, { animate: true, duration: 1 });
-        setTimeout(() => {
-          markersRef.current[highlightedPinId]?.openPopup();
-        }, 1100);
+  // Update highlighted marker icon + flyTo without rebuilding all markers
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    highlightedPinIdRef.current = highlightedPinId;
+    const prevId = prevHighlightedPinIdRef.current;
+    prevHighlightedPinIdRef.current = highlightedPinId;
+
+    if (prevId && prevId !== highlightedPinId && markersRef.current[prevId]) {
+      const prevPin = filteredPins.find((p) => p.id === prevId);
+      if (prevPin) {
+        markersRef.current[prevId].setIcon(buildPinDivIcon(prevPin.category, false));
       }
     }
-  }, [filteredPins, highlightedPinId]);
+
+    if (!highlightedPinId || !markersRef.current[highlightedPinId]) return;
+    const targetPin = filteredPins.find((p) => p.id === highlightedPinId);
+    if (!targetPin) return;
+
+    markersRef.current[highlightedPinId].setIcon(buildPinDivIcon(targetPin.category, true));
+
+    if (!map) return;
+    map.flyTo([targetPin.lat, targetPin.lng], 16, { animate: true, duration: 1 });
+    const popupTimer = window.setTimeout(() => {
+      markersRef.current[highlightedPinId]?.openPopup();
+    }, 1050);
+
+    return () => window.clearTimeout(popupTimer);
+  }, [highlightedPinId, filteredPins]);
 
   // Route Replay Feature (Animated Trajectory between chronological memory pins)
   const startRouteReplay = () => {

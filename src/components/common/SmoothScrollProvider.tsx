@@ -20,9 +20,10 @@ export const SmoothScrollProvider: React.FC<SmoothScrollProviderProps> = ({
   const lenisRef = useRef<Lenis | null>(null);
 
   useEffect(() => {
-    // Respect reduced motion accessibility setting
+    // Skip Lenis on reduced-motion or coarse-pointer touch devices (use native 120Hz touch scroll with 0 rAF overhead)
     const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReducedMotion) {
+    const isCoarsePointer = window.matchMedia('(pointer: coarse)').matches;
+    if (prefersReducedMotion || isCoarsePointer) {
       return;
     }
 

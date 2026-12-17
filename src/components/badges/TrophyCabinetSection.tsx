@@ -192,6 +192,7 @@ export const TrophyCabinetSection: React.FC<TrophyCabinetProps> = ({
                   size={260}
                   interactive={true}
                   autoRotateSpeed={0.015}
+                  paused={Boolean(selectedBadge)}
                 />
                 <span className="text-[10px] text-gray-500 dark:text-gray-400 font-sans-clean block mt-1">
                   Sentuh / geser medali untuk melihat sisi depan & belakang

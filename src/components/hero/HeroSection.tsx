@@ -1,4 +1,4 @@
-import React, { CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
+import React, { CSSProperties, Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   ChevronLeft,
@@ -15,11 +15,21 @@ import {
   Trash2
 } from 'lucide-react';
 import { InteractiveHeart } from './InteractiveHeart';
-import { InstagramInstantModal } from './InstagramInstantModal';
-import { PhotoLightboxModal } from './PhotoLightboxModal';
-import { PhotoMemoriesModal } from './PhotoMemoriesModal';
-import { StreakInfoModal, StreakFlameSvg, getStreakTier } from './StreakInfoModal';
+import { StreakFlameSvg, getStreakTier } from './streakTier';
 import { CloudReplyBubble } from './CloudReplyBubble';
+
+const InstagramInstantModal = lazy(() =>
+  import('./InstagramInstantModal').then((m) => ({ default: m.InstagramInstantModal }))
+);
+const PhotoLightboxModal = lazy(() =>
+  import('./PhotoLightboxModal').then((m) => ({ default: m.PhotoLightboxModal }))
+);
+const PhotoMemoriesModal = lazy(() =>
+  import('./PhotoMemoriesModal').then((m) => ({ default: m.PhotoMemoriesModal }))
+);
+const StreakInfoModal = lazy(() =>
+  import('./StreakInfoModal').then((m) => ({ default: m.StreakInfoModal }))
+);
 import {
   getCurvedCaptionFontSize,
   getCurvedCaptionStartOffset,
@@ -347,6 +357,7 @@ export const HeroSection = React.memo<HeroSectionProps>(({
   const [isInstantModalOpen, setIsInstantModalOpen] = useState(false);
   const [isMemoriesModalOpen, setIsMemoriesModalOpen] = useState(false);
   const [isStreakModalOpen, setIsStreakModalOpen] = useState(false);
+  const [hasOpenedStreakModal, setHasOpenedStreakModal] = useState(false);
   const [editingCheckin, setEditingCheckin] = useState<DailyCheckin | null>(null);
   const [lightboxPhoto, setLightboxPhoto] = useState<{
     id?: string;
@@ -405,18 +416,30 @@ export const HeroSection = React.memo<HeroSectionProps>(({
     }, 4500);
   }, []);
 
-  // Animasi gelombang live pada Mini Heart Orb di atas masing-masing Chibi
+  const heartProgressRef = useRef(heartProgress);
+  heartProgressRef.current = heartProgress;
+
+  // Animasi gelombang live pada Mini Heart Orb di atas masing-masing Chibi (pause saat off-screen / hidden / reduced-motion)
   useEffect(() => {
     let active = true;
+    let isVisible = true;
+    let rafId = 0;
     let phase = 0;
-    let visualSoffie = heartProgress.Soffie;
-    let visualSavero = heartProgress.Savero;
+    let lastTime = performance.now();
+    let visualSoffie = heartProgressRef.current.Soffie;
+    let visualSavero = heartProgressRef.current.Savero;
 
-    const tickMiniOrbs = () => {
-      if (!active) return;
-      phase += 0.075;
-      visualSoffie += (heartProgress.Soffie - visualSoffie) * 0.12;
-      visualSavero += (heartProgress.Savero - visualSavero) * 0.12;
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const renderWaveFrame = (dt: number) => {
+      const targetSoffie = heartProgressRef.current.Soffie;
+      const targetSavero = heartProgressRef.current.Savero;
+      const lerp = Math.min(1, dt * 7.2);
+      phase += dt * 4.5;
+      visualSoffie += (targetSoffie - visualSoffie) * lerp;
+      visualSavero += (targetSavero - visualSavero) * lerp;
       miniWaveSoffieRef.current?.setAttribute(
         'd',
         buildMiniOrbWavePath(visualSoffie, phase)
@@ -425,14 +448,68 @@ export const HeroSection = React.memo<HeroSectionProps>(({
         'd',
         buildMiniOrbWavePath(visualSavero, -phase * 1.1)
       );
-      requestAnimationFrame(tickMiniOrbs);
     };
-    const id = requestAnimationFrame(tickMiniOrbs);
+
+    if (prefersReducedMotion) {
+      visualSoffie = heartProgressRef.current.Soffie;
+      visualSavero = heartProgressRef.current.Savero;
+      miniWaveSoffieRef.current?.setAttribute('d', buildMiniOrbWavePath(visualSoffie, 0));
+      miniWaveSaveroRef.current?.setAttribute('d', buildMiniOrbWavePath(visualSavero, 0));
+      return;
+    }
+
+    const tickMiniOrbs = (now: number) => {
+      if (!active || !isVisible || document.hidden) {
+        rafId = 0;
+        return;
+      }
+      const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
+      lastTime = now;
+      renderWaveFrame(dt);
+      rafId = requestAnimationFrame(tickMiniOrbs);
+    };
+
+    const startLoop = () => {
+      if (!active || !isVisible || document.hidden || rafId !== 0) return;
+      lastTime = performance.now();
+      rafId = requestAnimationFrame(tickMiniOrbs);
+    };
+
+    const stopLoop = () => {
+      if (rafId !== 0) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) stopLoop();
+      else startLoop();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined' && heartStageRef.current) {
+      observer = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          isVisible = entry ? entry.isIntersecting : true;
+          if (isVisible) startLoop();
+          else stopLoop();
+        },
+        { threshold: 0.01 }
+      );
+      observer.observe(heartStageRef.current);
+    }
+
+    startLoop();
     return () => {
       active = false;
-      cancelAnimationFrame(id);
+      stopLoop();
+      observer?.disconnect();
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [heartProgress.Soffie, heartProgress.Savero]);
+  }, []);
 
   useEffect(() => {
     if (dailyActionError) {
@@ -1798,7 +1875,7 @@ export const HeroSection = React.memo<HeroSectionProps>(({
                               : ''
                   }`}
                 >
-                  <img src={moodImage(profile, profileActiveExpression)} alt="" />
+                  <img src={moodImage(profile, profileActiveExpression)} alt="" decoding="async" />
                 </button>
               </div>
             );
@@ -1837,6 +1914,7 @@ export const HeroSection = React.memo<HeroSectionProps>(({
               type="button"
               onClick={() => {
                 soundManager.playTap();
+                setHasOpenedStreakModal(true);
                 setIsStreakModalOpen(true);
               }}
               className="hero-dock-streak-btn flex cursor-pointer items-center rounded-full transition-all hover:scale-105 active:scale-95"
@@ -1937,6 +2015,7 @@ export const HeroSection = React.memo<HeroSectionProps>(({
         );
       })}
 
+      <Suspense fallback={null}>
       {isInstantModalOpen && (
         <InstagramInstantModal
           activeProfile={editingCheckin?.profile || activeProfile}
@@ -2056,15 +2135,18 @@ export const HeroSection = React.memo<HeroSectionProps>(({
         />
       )}
 
-      <StreakInfoModal
-        isOpen={isStreakModalOpen}
-        onClose={() => setIsStreakModalOpen(false)}
-        streak={streak}
-        isDead={isStreakDead}
-        isTodayQualified={isTodayQualified}
-        restoreAvailable={restoreAvailable}
-        onRestoreStreak={handleRestore}
-      />
+      {hasOpenedStreakModal && (
+        <StreakInfoModal
+          isOpen={isStreakModalOpen}
+          onClose={() => setIsStreakModalOpen(false)}
+          streak={streak}
+          isDead={isStreakDead}
+          isTodayQualified={isTodayQualified}
+          restoreAvailable={restoreAvailable}
+          onRestoreStreak={handleRestore}
+        />
+      )}
+      </Suspense>
     </section>
   );
 });

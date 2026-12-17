@@ -11,6 +11,20 @@ interface Medal3DCanvasProps {
   size?: number;
   interactive?: boolean;
   autoRotateSpeed?: number;
+  paused?: boolean;
+}
+
+let cachedWebGLSupported: boolean | null = null;
+function detectWebGLSupport(): boolean {
+  if (cachedWebGLSupported !== null) return cachedWebGLSupported;
+  try {
+    const testCanvas = document.createElement('canvas');
+    const gl = testCanvas.getContext('webgl') || testCanvas.getContext('experimental-webgl');
+    cachedWebGLSupported = Boolean(gl);
+  } catch {
+    cachedWebGLSupported = false;
+  }
+  return cachedWebGLSupported;
 }
 
 export const Medal3DCanvas: React.FC<Medal3DCanvasProps> = ({
@@ -20,24 +34,25 @@ export const Medal3DCanvas: React.FC<Medal3DCanvasProps> = ({
   className = '',
   size = 240,
   interactive = true,
-  autoRotateSpeed = 0.012
+  autoRotateSpeed = 0.012,
+  paused = false
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [hasWebGL, setHasWebGL] = useState(true);
-  const [isFlipped, setIsFlipped] = useState(false);
+  const [hasWebGL, setHasWebGL] = useState(() => detectWebGLSupport());
+  const targetRotYRef = useRef(0);
+  const pausedRef = useRef(paused);
+  const resumeLoopRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    pausedRef.current = paused;
+    if (!paused) resumeLoopRef.current?.();
+  }, [paused]);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
-    try {
-      const testCanvas = document.createElement('canvas');
-      const gl = testCanvas.getContext('webgl') || testCanvas.getContext('experimental-webgl');
-      if (!gl) {
-        setHasWebGL(false);
-        return;
-      }
-    } catch {
+    if (!detectWebGLSupport()) {
       setHasWebGL(false);
       return;
     }
@@ -63,10 +78,14 @@ export const Medal3DCanvas: React.FC<Medal3DCanvasProps> = ({
       return;
     }
 
-    // Studio Environment lighting using PMREMGenerator & RoomEnvironment for realistic reflections
+    // Studio Environment lighting using PMREMGenerator & RoomEnvironment (properly disposed on cleanup)
+    let envRenderTarget: THREE.WebGLRenderTarget | null = null;
     try {
       const pmremGenerator = new THREE.PMREMGenerator(renderer);
-      scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+      const roomEnv = new RoomEnvironment();
+      envRenderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+      scene.environment = envRenderTarget.texture;
+      roomEnv.dispose();
       pmremGenerator.dispose();
     } catch {
       // Fallback lighting if RoomEnvironment fails
@@ -378,7 +397,7 @@ export const Medal3DCanvas: React.FC<Medal3DCanvasProps> = ({
     let isDragging = false;
     let prevMouseX = 0;
     let prevMouseY = 0;
-    let targetRotY = isFlipped ? Math.PI : 0;
+    targetRotYRef.current = 0;
     let targetRotX = 0;
 
     const onPointerDown = (e: MouseEvent | TouchEvent) => {
@@ -396,7 +415,7 @@ export const Medal3DCanvas: React.FC<Medal3DCanvasProps> = ({
       const y = 'touches' in e ? e.touches[0].clientY : e.clientY;
       const deltaX = x - prevMouseX;
       const deltaY = y - prevMouseY;
-      targetRotY += deltaX * 0.02;
+      targetRotYRef.current += deltaX * 0.02;
       targetRotX += deltaY * 0.015;
       // Clamp vertical tilt
       targetRotX = Math.max(-0.6, Math.min(0.6, targetRotX));
@@ -416,12 +435,22 @@ export const Medal3DCanvas: React.FC<Medal3DCanvasProps> = ({
     window.addEventListener('touchmove', onPointerMove, { passive: true });
     window.addEventListener('touchend', onPointerUp);
 
-    let animationFrameId: number;
+    let animationFrameId = 0;
     let isVisible = true;
     const clock = new THREE.Clock();
 
+    const stopLoop = () => {
+      if (animationFrameId) {
+        cancelAnimationFrame(animationFrameId);
+        animationFrameId = 0;
+      }
+    };
+
     const animate = () => {
-      if (!isVisible) return;
+      if (!isVisible || pausedRef.current || document.hidden) {
+        animationFrameId = 0;
+        return;
+      }
       animationFrameId = requestAnimationFrame(animate);
       const time = clock.getElapsedTime();
 
@@ -429,11 +458,11 @@ export const Medal3DCanvas: React.FC<Medal3DCanvasProps> = ({
       medalRootGroup.position.y = Math.sin(time * 2.2) * 0.08;
 
       if (!isDragging) {
-        targetRotY += autoRotateSpeed;
+        targetRotYRef.current += autoRotateSpeed;
       }
 
       // Smooth exponential damping
-      medalRootGroup.rotation.y += (targetRotY - medalRootGroup.rotation.y) * 0.08;
+      medalRootGroup.rotation.y += (targetRotYRef.current - medalRootGroup.rotation.y) * 0.08;
       medalRootGroup.rotation.x += (targetRotX + Math.sin(time * 1.8) * 0.04 - medalRootGroup.rotation.x) * 0.08;
 
       // Subtle Ribbon swaying physics
@@ -443,18 +472,28 @@ export const Medal3DCanvas: React.FC<Medal3DCanvasProps> = ({
       renderer.render(scene, camera);
     };
 
+    const startLoop = () => {
+      if (!isVisible || pausedRef.current || document.hidden || animationFrameId !== 0) return;
+      clock.start();
+      animate();
+    };
+    resumeLoopRef.current = startLoop;
+
+    const handleVisibility = () => {
+      if (document.hidden) stopLoop();
+      else startLoop();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
           if (entry.isIntersecting) {
-            if (!isVisible) {
-              isVisible = true;
-              clock.start();
-              animate();
-            }
+            isVisible = true;
+            startLoop();
           } else {
             isVisible = false;
-            cancelAnimationFrame(animationFrameId);
+            stopLoop();
           }
         });
       },
@@ -462,11 +501,15 @@ export const Medal3DCanvas: React.FC<Medal3DCanvasProps> = ({
     );
     observer.observe(container);
 
-    animate();
+    // Render 1 initial frame immediately, then run continuous loop if unpaused
+    renderer.render(scene, camera);
+    startLoop();
 
     return () => {
+      resumeLoopRef.current = null;
       observer.disconnect();
-      cancelAnimationFrame(animationFrameId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      stopLoop();
       container.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('mousemove', onPointerMove);
       window.removeEventListener('mouseup', onPointerUp);
@@ -474,23 +517,38 @@ export const Medal3DCanvas: React.FC<Medal3DCanvasProps> = ({
       window.removeEventListener('touchmove', onPointerMove);
       window.removeEventListener('touchend', onPointerUp);
 
+      // Dispose all geometries & materials cleanly to avoid WebGL GPU memory leaks
+      const disposedGeos = new Set<THREE.BufferGeometry>();
+      const disposedMats = new Set<THREE.Material>();
+      scene.traverse((obj) => {
+        if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
+          if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+            disposedGeos.add(obj.geometry);
+            obj.geometry.dispose();
+          }
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const mat of mats) {
+            if (mat && !disposedMats.has(mat)) {
+              disposedMats.add(mat);
+              mat.dispose();
+            }
+          }
+        }
+      });
+      if (particleMesh) {
+        particleMesh.dispose();
+      }
+      if (envRenderTarget) {
+        envRenderTarget.dispose();
+        scene.environment = null;
+      }
+
       if (renderer.domElement && container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement);
       }
       renderer.dispose();
-      coinGeo.dispose();
-      rimGeo.dispose();
-      innerRingGeo.dispose();
-      ribbonGeo.dispose();
-      stripeGeo.dispose();
-      eyeletGeo.dispose();
-      coinMat.dispose();
-      rimMat.dispose();
-      innerRingMat.dispose();
-      ribbonMat.dispose();
-      stripeMat.dispose();
     };
-  }, [tier, iconType, isUnlocked, size, interactive, autoRotateSpeed, isFlipped]);
+  }, [tier, iconType, isUnlocked, size, interactive, autoRotateSpeed]);
 
   if (!hasWebGL) {
     return (
@@ -513,7 +571,9 @@ export const Medal3DCanvas: React.FC<Medal3DCanvasProps> = ({
         <div className="flex items-center space-x-2 mt-1">
           <button
             type="button"
-            onClick={() => setIsFlipped((prev) => !prev)}
+            onClick={() => {
+              targetRotYRef.current += Math.PI;
+            }}
             className="text-[10px] font-sans-clean font-bold text-[#7A1018] dark:text-[#F4B6C2] bg-white/70 dark:bg-black/40 hover:bg-[#7A1018] hover:text-white dark:hover:bg-[#F4B6C2] dark:hover:text-[#7A1018] px-2.5 py-1 rounded-full border border-[#7A1018]/20 transition shadow-xs flex items-center space-x-1"
           >
             <span>Balik Sisi &rarr;</span>

@@ -18,86 +18,48 @@ export const AppSplashScreen: React.FC<AppSplashScreenProps> = ({
   profileError,
   onFinish
 }) => {
-  const [progress, setProgress] = useState(15);
+  const [progress, setProgress] = useState(20);
   const [statusText, setStatusText] = useState('Menghubungkan ke ruang kita…');
   const finishedRef = useRef(false);
+  const onFinishRef = useRef(onFinish);
+  onFinishRef.current = onFinish;
 
-  // Preload all critical assets & lazy loaded components
+  // Preload only the splash emblem (keep route chunks strictly lazy)
   useEffect(() => {
-    let alive = true;
-
-    const preloadImage = (src: string): Promise<void> =>
-      new Promise((resolve) => {
-        const img = new Image();
-        img.src = src;
-        img.onload = () => resolve();
-        img.onerror = () => resolve();
-      });
-
-    const preloadAll = async () => {
-      try {
-        await Promise.allSettled([
-          // 1. Critical visual images
-          preloadImage('/logo/logo%20couple%203d.webp'),
-          preloadImage("/characters/Savero's%20Chibi%20Character%20Sticker%20Sheet.webp"),
-          preloadImage("/characters/Soffie's%20Chibi%20Character%20Sheet.webp"),
-
-          // 2. All section chunks so sub-page navigation is 0ms instant
-          import('../map/MemoryMapSection'),
-          import('../cycle/FloCycleSection'),
-          import('../movies/MoviesSection'),
-          import('../wishlist/WishlistSection'),
-          import('../badges/TrophyCabinetSection'),
-          import('../romantic/RomanticExtrasSection'),
-          import('../settings/SettingsModal'),
-
-          // 3. Fonts ready
-          document.fonts ? document.fonts.ready : Promise.resolve()
-        ]);
-      } catch (err) {
-        console.warn('Splash preloader non-blocking error:', err);
-      }
-    };
-
-    void preloadAll();
-
-    return () => {
-      alive = false;
-    };
+    const img = new Image();
+    img.src = '/logo/logo%20couple%203d.webp';
   }, []);
 
-  // Orchestrate Progress smoothly based on application readiness
+  // Orchestrate progress smoothly based on application readiness
   useEffect(() => {
+    const isReady = Boolean(
+      profileError ||
+      (authReady && !authenticated) ||
+      (authReady && authenticated && profileReady)
+    );
+    if (isReady) {
+      setProgress(100);
+      return;
+    }
+
     const interval = window.setInterval(() => {
       setProgress((current) => {
-        let target = 30;
-
-        if (profileError) {
-          // If error, speed to 100% so user can see retry button
-          target = 100;
-        } else if (authReady && !authenticated) {
-          // Unauthenticated -> direct to login gate
-          target = 100;
-        } else if (authReady && authenticated && profileReady) {
-          // Fully ready!
-          target = 100;
-        } else if (authReady && authenticated) {
-          // Profile is hydrating
-          target = 75;
+        let target = 35;
+        if (authReady && authenticated) {
+          target = 80;
         } else if (authReady) {
-          target = 50;
+          target = 60;
         }
 
         if (current >= target) {
           return current;
         }
 
-        // Smooth step increment
         const diff = target - current;
-        const step = Math.max(1, Math.ceil(diff * 0.2));
+        const step = Math.max(2, Math.ceil(diff * 0.35));
         return Math.min(target, current + step);
       });
-    }, 45);
+    }, 50);
 
     return () => window.clearInterval(interval);
   }, [authReady, authenticated, profileReady, profileError]);
@@ -107,7 +69,7 @@ export const AppSplashScreen: React.FC<AppSplashScreenProps> = ({
     if (progress >= 100) {
       setStatusText('Dunia kita siap dibuka ✨');
     } else if (progress >= 75) {
-      setStatusText('Menyiapkan seluruh ruangan & kenangan…');
+      setStatusText('Menyiapkan ruangan & kenangan…');
     } else if (progress >= 50) {
       setStatusText('Memuat catatan cinta & profil…');
     } else if (progress >= 30) {
@@ -117,22 +79,22 @@ export const AppSplashScreen: React.FC<AppSplashScreenProps> = ({
     }
   }, [progress]);
 
-  // Handle completion when progress hits 100%
+  // Handle completion when progress hits 100% (safe against parent re-renders)
   useEffect(() => {
-    if (progress >= 100 && !finishedRef.current) {
+    if (progress < 100 || finishedRef.current) return;
+    const timer = window.setTimeout(() => {
+      if (finishedRef.current) return;
       finishedRef.current = true;
-      const timer = window.setTimeout(() => {
-        try {
-          soundManager.playPop();
-        } catch {
-          // audio context might be locked before user gesture
-        }
-        onFinish();
-      }, 220);
+      try {
+        soundManager.playPop();
+      } catch {
+        // audio context might be locked before user gesture
+      }
+      onFinishRef.current();
+    }, 120);
 
-      return () => window.clearTimeout(timer);
-    }
-  }, [progress, onFinish]);
+    return () => window.clearTimeout(timer);
+  }, [progress]);
 
   // Safety fallback: maximum 4.5s splash to never lock the user out on poor network
   useEffect(() => {
@@ -140,12 +102,12 @@ export const AppSplashScreen: React.FC<AppSplashScreenProps> = ({
       if (!finishedRef.current) {
         finishedRef.current = true;
         setProgress(100);
-        onFinish();
+        onFinishRef.current();
       }
     }, 4500);
 
     return () => window.clearTimeout(safetyTimer);
-  }, [onFinish]);
+  }, []);
 
   return (
     <motion.div
@@ -153,8 +115,8 @@ export const AppSplashScreen: React.FC<AppSplashScreenProps> = ({
       initial={{ opacity: 1 }}
       exit={{
         opacity: 0,
-        scale: 1.02,
-        transition: { duration: 0.38, ease: [0.22, 1, 0.36, 1] }
+        scale: 1.015,
+        transition: { duration: 0.2, ease: [0.22, 1, 0.36, 1] }
       }}
       className="fixed inset-0 z-[200] flex flex-col items-center justify-between overflow-hidden bg-[#fffaf0] p-6 text-[#57202c] select-none transition-colors duration-300 dark:bg-[#21151a] dark:text-rose-50"
     >
@@ -188,6 +150,10 @@ export const AppSplashScreen: React.FC<AppSplashScreenProps> = ({
             <img
               src="/logo/logo%20couple%203d.webp"
               alt="Logo Savero & Soffie"
+              width={88}
+              height={88}
+              fetchPriority="high"
+              decoding="async"
               className="h-full w-full object-contain drop-shadow-md"
             />
             {/* Heart Badge Accent */}
@@ -210,9 +176,10 @@ export const AppSplashScreen: React.FC<AppSplashScreenProps> = ({
           {/* Progress Bar Pill */}
           <div className="relative h-2 w-56 sm:w-64 overflow-hidden rounded-full border border-rose-200/70 bg-rose-100/80 p-0.5 shadow-inner dark:border-rose-900/50 dark:bg-rose-950/60">
             <motion.div
-              className="h-full rounded-full bg-gradient-to-r from-rose-400 via-pink-400 to-amber-300 shadow-[0_0_10px_rgba(244,114,182,0.8)]"
-              animate={{ width: `${progress}%` }}
-              transition={{ ease: 'easeOut', duration: 0.2 }}
+              className="h-full w-full origin-left rounded-full bg-gradient-to-r from-rose-400 via-pink-400 to-amber-300 shadow-[0_0_10px_rgba(244,114,182,0.8)]"
+              initial={{ scaleX: 0.2 }}
+              animate={{ scaleX: progress / 100 }}
+              transition={{ ease: 'easeOut', duration: 0.16 }}
             />
           </div>
 

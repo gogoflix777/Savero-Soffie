@@ -111,7 +111,6 @@ export default defineConfig(({ mode }) => {
               if (id.includes('motion')) return 'vendor-motion';
               if (id.includes('@supabase')) return 'vendor-supabase';
               if (id.includes('lucide-react')) return 'vendor-icons';
-              if (id.includes('@vis.gl') || id.includes('google')) return 'vendor-gmaps';
               if (id.includes('canvas-confetti')) return 'vendor-confetti';
               if (id.includes('react') || id.includes('react-dom')) return 'vendor-react';
             }

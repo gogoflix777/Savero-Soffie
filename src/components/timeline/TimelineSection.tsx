@@ -27,7 +27,7 @@ export const TimelineSection = React.memo<TimelineSectionProps>(({ pins, setting
   const hasMore = visiblePins.length > 3;
 
   return (
-    <section className="timeline-clay-section border-b border-[#7A1018]/15 px-3 py-6 sm:px-6 sm:py-8 transition-colors">
+    <section className="content-auto timeline-clay-section border-b border-[#7A1018]/15 px-3 py-6 sm:px-6 sm:py-8 transition-colors">
       <div className="mx-auto max-w-2xl">
         {/* Compact Header */}
         <header className="mb-4 flex items-center justify-between gap-2">

@@ -24,10 +24,26 @@ export const PhotoLibrary: React.FC = () => {
     const { data, error } = await supabase.from('app_photos').select('*').order('created_at', { ascending: false });
     if (error) throw error;
     const rows = data ?? [];
-    const signedPhotos = await Promise.all(rows.map(async (photo) => {
-      const { data: signed, error: signedError } = await supabase!.storage.from(PHOTO_BUCKET).createSignedUrl(photo.storage_path, 3600);
+    if (rows.length === 0) {
+      setPhotos([]);
+      return;
+    }
+    const paths = rows.map((photo) => photo.storage_path).filter(Boolean);
+    const signedUrlByPath = new Map<string, string>();
+    if (paths.length > 0) {
+      const { data: signedList, error: signedError } = await supabase.storage
+        .from(PHOTO_BUCKET)
+        .createSignedUrls(paths, 3600);
       if (signedError) throw signedError;
-      return { ...photo, public_url: signed.signedUrl };
+      for (const item of signedList ?? []) {
+        if (item.path && item.signedUrl) {
+          signedUrlByPath.set(item.path, item.signedUrl);
+        }
+      }
+    }
+    const signedPhotos = rows.map((photo) => ({
+      ...photo,
+      public_url: signedUrlByPath.get(photo.storage_path) || photo.public_url || ''
     }));
     setPhotos(signedPhotos);
   };

@@ -490,6 +490,7 @@ export const InteractiveHeart: React.FC<InteractiveHeartProps> = ({
   const [isHolding, setIsHolding] = useState(false);
   const [isConfirmingMeetingHold, setIsConfirmingMeetingHold] = useState(false);
   const [holdProgress, setHoldProgress] = useState(0);
+  const lastHoldUiStepRef = useRef(-1);
   const [celebrating, setCelebrating] = useState(false);
   const [tapRipples, setTapRipples] = useState<TapRippleItem[]>([]);
 
@@ -639,28 +640,41 @@ export const InteractiveHeart: React.FC<InteractiveHeartProps> = ({
   }, [meetingLocked]);
 
   // Loop 60fps: Floating, 3D Squishy Jelly, 3D Magnetic Tilt, Triple Liquid Wave & Viscous Second Layer
+  // Otomatis pause saat off-screen, tab hidden, atau prefers-reduced-motion aktif
   useEffect(() => {
     let active = true;
+    let isVisible = true;
     lastAnimationFrameRef.current = performance.now();
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const scheduleNextFrame = () => {
+      if (!active || !isVisible || document.hidden || prefersReducedMotion) {
+        physicsFrameRef.current = null;
+        return;
+      }
+      physicsFrameRef.current = window.requestAnimationFrame(animatePhysics);
+    };
 
     const animatePhysics = (now: number) => {
-      if (!active) return;
+      if (!active || !isVisible || document.hidden) {
+        physicsFrameRef.current = null;
+        return;
+      }
       const s = springRef.current;
       const dt = Math.min(0.05, Math.max(0, (now - lastAnimationFrameRef.current) / 1000));
       lastAnimationFrameRef.current = now;
       const t = now * 0.001;
 
       if (isProfileProgressHeart && buttonRef.current) {
-        const floatY = Math.sin(t * 2.15) * 9 + Math.cos(t * 1.1) * 2;
-        const floatRot = Math.sin(t * 1.35) * 2.0;
+        const floatY = prefersReducedMotion ? 0 : Math.sin(t * 2.15) * 9 + Math.cos(t * 1.1) * 2;
+        const floatRot = prefersReducedMotion ? 0 : Math.sin(t * 1.35) * 2.0;
         buttonRef.current.style.setProperty('translate', `0 ${floatY.toFixed(2)}px`);
         buttonRef.current.style.setProperty('rotate', `${floatRot.toFixed(2)}deg`);
 
-        // Pantulan cahaya di lantai (stay di tempat & bereaksi dinamis terhadap posisi dan arah hati)
+        // Pantulan cahaya di lantai (hanya transform + opacity — zero per-frame filter: blur rasterization)
         if (floorReflectionRef.current) {
-          // Rasio kedekatan dengan lantai:
-          // floatY berkisar antara ~ -11px (paling tinggi) s/d +11px (paling dekat ke lantai)
-          // proximity: 0 = melayang tinggi di atas, 1 = turun mendekati lantai
           const proximity = Math.min(1, Math.max(0, (floatY + 11) / 22));
 
           const level = visualPercentageRef.current;
@@ -668,7 +682,6 @@ export const InteractiveHeart: React.FC<InteractiveHeartProps> = ({
           const glowLevel = Math.min(1, Math.max(0, level / 100));
           const meetingGlow = Math.min(1, Math.max(0, meetingLevel / 100));
 
-          // Kecerahan pantulan: jika hati dekat ke bawah maka semakin terang
           const baseOpacity = 0.24;
           const peakOpacity = 0.88;
           const currentOpacity =
@@ -677,27 +690,21 @@ export const InteractiveHeart: React.FC<InteractiveHeartProps> = ({
             glowLevel * 0.14 +
             meetingGlow * 0.12;
 
-          // Skala pantulan: memadat saat mendekat, ikut squish saat di-tap (s.scaleX)
           const scaleX = (0.75 + proximity * 0.38) * s.scaleX;
           const scaleY = 0.70 + proximity * 0.44;
 
-          // Arah pantulan: dinamis mengikuti ke mana arah condong / pergerakan hati
           const shiftX =
             Math.sin(floatRot * (Math.PI / 180)) * 48 +
             s.velX * 22 +
             s.sloshAngle * 0.4;
           const skewX = -floatRot * 2.2;
 
-          // Ketajaman cahaya: semakin dekat ke lantai semakin fokus/terang, semakin jauh semakin diffuse/blur
-          const blurPx = Math.max(1.5, 4.5 - proximity * 2.5);
-
-          floorReflectionRef.current.style.transform = `translate(calc(-50% + ${shiftX.toFixed(
+          floorReflectionRef.current.style.transform = `translate3d(calc(-50% + ${shiftX.toFixed(
             2
-          )}px), 0) scale(${scaleX.toFixed(3)}, ${scaleY.toFixed(3)}) skewX(${skewX.toFixed(
+          )}px), 0, 0) scale(${scaleX.toFixed(3)}, ${scaleY.toFixed(3)}) skewX(${skewX.toFixed(
             2
           )}deg)`;
           floorReflectionRef.current.style.opacity = Math.min(1, currentOpacity).toFixed(3);
-          floorReflectionRef.current.style.filter = `blur(${blurPx.toFixed(1)}px)`;
         }
       }
 
@@ -964,19 +971,53 @@ export const InteractiveHeart: React.FC<InteractiveHeartProps> = ({
         svgRef.current.style.setProperty('--slosh-deg', `${s.sloshAngle.toFixed(2)}deg`);
       }
 
-      if (glassHighlightRef.current) {
-        glassHighlightRef.current.setAttribute('transform', 'translate(0, 0)');
-      }
+      scheduleNextFrame();
+    };
 
+    const startPhysicsLoop = () => {
+      if (!active || !isVisible || document.hidden || physicsFrameRef.current !== null) return;
+      lastAnimationFrameRef.current = performance.now();
       physicsFrameRef.current = window.requestAnimationFrame(animatePhysics);
     };
 
-    physicsFrameRef.current = window.requestAnimationFrame(animatePhysics);
-    return () => {
-      active = false;
+    const stopPhysicsLoop = () => {
       if (physicsFrameRef.current !== null) {
         window.cancelAnimationFrame(physicsFrameRef.current);
+        physicsFrameRef.current = null;
       }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) stopPhysicsLoop();
+      else startPhysicsLoop();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined' && buttonRef.current) {
+      observer = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          isVisible = entry ? entry.isIntersecting : true;
+          if (isVisible) startPhysicsLoop();
+          else stopPhysicsLoop();
+        },
+        { threshold: 0.01 }
+      );
+      observer.observe(buttonRef.current);
+    }
+
+    if (prefersReducedMotion) {
+      animatePhysics(performance.now());
+    } else {
+      startPhysicsLoop();
+    }
+
+    return () => {
+      active = false;
+      stopPhysicsLoop();
+      observer?.disconnect();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [celebrating, isMutualMeetingConfirmed, isProfileProgressHeart]);
 
@@ -1237,6 +1278,7 @@ export const InteractiveHeart: React.FC<InteractiveHeartProps> = ({
     };
     setIsHolding(false);
     setHoldProgress(0);
+    lastHoldUiStepRef.current = -1;
 
     const tick = (now: number) => {
       if (!holdActiveRef.current) return;
@@ -1255,7 +1297,25 @@ export const InteractiveHeart: React.FC<InteractiveHeartProps> = ({
           ? (nextPercentage - holdBasePercentageRef.current) /
             Math.max(1, 100 - holdBasePercentageRef.current)
           : Math.min(1, elapsed / HOLD_DURATION);
-      setHoldProgress(progress);
+
+      // Perbarui ref target fisika tiap frame (120fps) dan batasi setState React hanya saat persen bulat berubah
+      const liveMeetingPct =
+        holdBaseMeetingPercentageRef.current +
+        progress * (100 - holdBaseMeetingPercentageRef.current);
+      if (isProfileProgressHeart && !meetingConfirmationHoldRef.current) {
+        targetPercentageRef.current = Math.max(currentPercentage, nextPercentage);
+      } else if (meetingConfirmationHoldRef.current) {
+        targetMeetingPercentageRef.current = Math.max(currentMeetingProgress, liveMeetingPct);
+      }
+      const uiStep = meetingConfirmationHoldRef.current
+        ? Math.round(liveMeetingPct)
+        : isProfileProgressHeart
+          ? Math.round(nextPercentage)
+          : Math.round(progress * 25);
+      if (uiStep !== lastHoldUiStepRef.current || progress >= 1) {
+        lastHoldUiStepRef.current = uiStep;
+        setHoldProgress(progress);
+      }
 
       if (isProfileProgressHeart && !meetingConfirmationHoldRef.current) {
         saveProgress(nextPercentage);

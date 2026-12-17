@@ -2,12 +2,12 @@
 // Enables instant repeat loads (0ms from Cache), full offline resilience,
 // and real native Mobile / Web Push notifications even in background/closed state.
 
-const CACHE_NAME = 'savero-soffie-v3';
+const CACHE_NAME = 'savero-soffie-v4';
+const IMMUTABLE_ASSETS_CACHE = 'savero-soffie-assets-v4';
 const PRECACHE_ASSETS = [
   '/',
   '/manifest.json',
-  '/logo/logo%20couple%203d.webp',
-  '/logo/logo%20couple%203d.png'
+  '/logo/logo%20couple%203d.webp'
 ];
 
 self.addEventListener('install', (event) => {
@@ -22,7 +22,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys.map((key) => {
-          if (key !== CACHE_NAME) return caches.delete(key);
+          if (key !== CACHE_NAME && key !== IMMUTABLE_ASSETS_CACHE) return caches.delete(key);
         })
       )
     )
@@ -40,7 +40,7 @@ self.addEventListener('push', (event) => {
     title: 'Savero & Soffie ♥',
     body: 'Ada kabar cinta baru untukmu!',
     icon: '/logo/logo%20couple%203d.png',
-    badge: '/favicon.ico',
+    badge: '/logo/logo%20couple%203d.png',
     tag: 'savero-soffie-push',
     url: '/'
   };
@@ -58,7 +58,7 @@ self.addEventListener('push', (event) => {
   const options = {
     body: data.body,
     icon: data.icon || '/logo/logo%20couple%203d.png',
-    badge: data.badge || '/favicon.ico',
+    badge: data.badge || '/logo/logo%20couple%203d.png',
     tag: data.tag || `ss-push-${Date.now()}`,
     renotify: true,
     vibrate: [200, 100, 200, 100, 300],
@@ -122,14 +122,32 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         })
-        .catch(() => caches.match('/') || caches.match(request))
+        .catch(() => caches.match('/').then((cached) => cached || caches.match(request)))
     );
     return;
   }
 
-  // Static Assets (WebP, JS, CSS, Fonts): Stale-While-Revalidate
+  // Hashed Vite assets (/assets/*): Cache-First (immutable filenames)
+  if (url.origin === self.location.origin && url.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      caches.open(IMMUTABLE_ASSETS_CACHE).then((cache) =>
+        cache.match(request).then((cached) => {
+          if (cached) return cached;
+          return fetch(request).then((networkResponse) => {
+            if (networkResponse && networkResponse.status === 200) {
+              cache.put(request, networkResponse.clone());
+            }
+            return networkResponse;
+          });
+        })
+      )
+    );
+    return;
+  }
+
+  // Same-origin images & Google Fonts: Stale-While-Revalidate (skip untamed cross-origin map tiles)
   const isStatic =
-    url.pathname.match(/\.(js|css|webp|png|jpg|svg|woff2|woff|ttf)$/) ||
+    (url.origin === self.location.origin && /\.(webp|png|jpg|svg|woff2|woff|ttf)$/i.test(url.pathname)) ||
     url.hostname.includes('fonts.gstatic.com') ||
     url.hostname.includes('fonts.googleapis.com');
 

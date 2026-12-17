@@ -2,16 +2,41 @@ import { CoupleProfile, DailyCheckin, DailyHeartProgress, InstantReply, MeetingC
 import { supabase } from './supabase';
 import { convertToWebP } from '../utils/imageOptimizer';
 
-export const getJakartaDate = (date = new Date()) => new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit'
-}).format(date);
+const JAKARTA_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Jakarta',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit'
+});
 
-export async function getBoundProfile(): Promise<CoupleProfile | null> {
+const DAILY_PHOTO_URL_TTL_MS = 50 * 60_000;
+const dailyPhotoUrlCache = new Map<string, { url: string; expiresAt: number }>();
+
+export const getJakartaDate = (date = new Date()) => JAKARTA_DATE_FORMATTER.format(date);
+
+export function extractTodayHeartProgress(
+  history: DailyHeartProgress[],
+  today = getJakartaDate()
+): Record<CoupleProfile, number> {
+  const progress: Record<CoupleProfile, number> = { Savero: 0, Soffie: 0 };
+  for (const entry of history) {
+    if (entry.progress_date === today) {
+      progress[entry.profile] = Math.max(progress[entry.profile], entry.percentage);
+    }
+  }
+  return progress;
+}
+
+export async function getBoundProfile(knownUserId?: string | null): Promise<CoupleProfile | null> {
   if (!supabase) return null;
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
-  if (authError) throw authError;
-  if (!user) return null;
-  const { data, error } = await supabase.from('couple_profiles').select('profile_name').eq('user_id', user.id).maybeSingle();
+  let userId = knownUserId ?? null;
+  if (!userId) {
+    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    if (authError) throw authError;
+    userId = user?.id ?? null;
+  }
+  if (!userId) return null;
+  const { data, error } = await supabase.from('couple_profiles').select('profile_name').eq('user_id', userId).maybeSingle();
   if (error) throw error;
   return (data?.profile_name as CoupleProfile | undefined) ?? null;
 }
@@ -42,12 +67,42 @@ export async function loadCoupleDaily() {
   if (restoresResult.error) throw restoresResult.error;
   if (meetingsResult.error) throw meetingsResult.error;
   const logs = (logsResult.data ?? []) as DailyCheckin[];
-  const logsWithPhoto = await Promise.all(logs.map(async (log) => {
-    if (!log.photo_path || new Date(log.expires_at).getTime() <= Date.now() || !supabase) return { ...log, photo_url: null };
-    const { data, error } = await supabase.storage.from('daily-diary').createSignedUrl(log.photo_path, 60 * 60);
-    if (error) throw error;
-    return { ...log, photo_url: data?.signedUrl ?? null };
-  }));
+  const now = Date.now();
+  const pathsToSignSet = new Set<string>();
+  for (const log of logs) {
+    if (!log.photo_path || new Date(log.expires_at).getTime() <= now) continue;
+    const cached = dailyPhotoUrlCache.get(log.photo_path);
+    if (!cached || cached.expiresAt <= now) {
+      pathsToSignSet.add(log.photo_path);
+    }
+  }
+
+  const pathsToSign = Array.from(pathsToSignSet);
+  const BATCH_SIZE = 100;
+  for (let i = 0; i < pathsToSign.length; i += BATCH_SIZE) {
+    const batch = pathsToSign.slice(i, i + BATCH_SIZE);
+    const { data: signedList, error: signError } = await supabase.storage
+      .from('daily-diary')
+      .createSignedUrls(batch, 60 * 60);
+    if (signError) {
+      console.warn('Batch signing daily-diary photos failed:', signError.message);
+      continue;
+    }
+    const expiresAt = Date.now() + DAILY_PHOTO_URL_TTL_MS;
+    for (const item of signedList ?? []) {
+      if (item.path && item.signedUrl) {
+        dailyPhotoUrlCache.set(item.path, { url: item.signedUrl, expiresAt });
+      }
+    }
+  }
+
+  const logsWithPhoto = logs.map((log) => {
+    if (!log.photo_path || new Date(log.expires_at).getTime() <= now) {
+      return { ...log, photo_url: null };
+    }
+    const cached = dailyPhotoUrlCache.get(log.photo_path);
+    return { ...log, photo_url: cached && cached.expiresAt > now ? cached.url : null };
+  });
   return {
     logs: logsWithPhoto,
     restores: (restoresResult.data ?? []) as StreakRestore[],
@@ -102,7 +157,8 @@ export async function loadMeetingFillProgress(): Promise<Record<CoupleProfile, n
   const today = getJakartaDate();
   const { data, error } = await supabase
     .from('meeting_fill_progress')
-    .select('profile, progress_date, percentage');
+    .select('profile, progress_date, percentage')
+    .eq('progress_date', today);
   if (error) throw error;
   const progress: Record<CoupleProfile, number> = { Savero: 0, Soffie: 0 };
   for (const row of data ?? []) {
@@ -242,13 +298,22 @@ export async function saveDailyCheckin(input: {
     throw error;
   }
   if (previous?.photo_path && input.photo && previous.photo_path !== photoPath) {
+    dailyPhotoUrlCache.delete(previous.photo_path);
     await supabase.storage.from('daily-diary').remove([previous.photo_path]);
   }
   let photo_url: string | null = null;
   if (photoPath) {
-    const { data: signed, error: signedUrlError } = await supabase.storage.from('daily-diary').createSignedUrl(photoPath, 60 * 60);
-    if (signedUrlError) throw signedUrlError;
-    photo_url = signed?.signedUrl ?? null;
+    const cached = dailyPhotoUrlCache.get(photoPath);
+    if (cached && cached.expiresAt > Date.now() && !input.photo) {
+      photo_url = cached.url;
+    } else {
+      const { data: signed, error: signedUrlError } = await supabase.storage.from('daily-diary').createSignedUrl(photoPath, 60 * 60);
+      if (signedUrlError) throw signedUrlError;
+      photo_url = signed?.signedUrl ?? null;
+      if (photo_url) {
+        dailyPhotoUrlCache.set(photoPath, { url: photo_url, expiresAt: Date.now() + DAILY_PHOTO_URL_TTL_MS });
+      }
+    }
   }
   return { ...(data as DailyCheckin), photo_url };
 }
@@ -317,6 +382,7 @@ export async function updateDailyCheckin(input: {
   }
 
   if (previous.photo_path && photoPath !== previous.photo_path) {
+    dailyPhotoUrlCache.delete(previous.photo_path);
     try {
       await supabase.storage.from('daily-diary').remove([previous.photo_path]);
     } catch (removeErr) {
@@ -326,11 +392,19 @@ export async function updateDailyCheckin(input: {
 
   let photo_url: string | null = null;
   if (photoPath) {
-    const { data: signed, error: signedUrlError } = await supabase.storage
-      .from('daily-diary')
-      .createSignedUrl(photoPath, 60 * 60);
-    if (signedUrlError) throw signedUrlError;
-    photo_url = signed?.signedUrl ?? null;
+    const cached = dailyPhotoUrlCache.get(photoPath);
+    if (cached && cached.expiresAt > Date.now() && !input.photo) {
+      photo_url = cached.url;
+    } else {
+      const { data: signed, error: signedUrlError } = await supabase.storage
+        .from('daily-diary')
+        .createSignedUrl(photoPath, 60 * 60);
+      if (signedUrlError) throw signedUrlError;
+      photo_url = signed?.signedUrl ?? null;
+      if (photo_url) {
+        dailyPhotoUrlCache.set(photoPath, { url: photo_url, expiresAt: Date.now() + DAILY_PHOTO_URL_TTL_MS });
+      }
+    }
   }
 
   return { ...(data as DailyCheckin), photo_url };
@@ -374,6 +448,7 @@ export async function deleteDailyCheckin(input: {
   }
 
   if (photoToDelete) {
+    dailyPhotoUrlCache.delete(photoToDelete);
     try {
       await supabase.storage.from('daily-diary').remove([photoToDelete]);
     } catch (storageErr) {

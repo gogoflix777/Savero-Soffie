@@ -17,12 +17,18 @@
     <link rel="manifest" href="/manifest.json" />
 
     <!-- Google Fonts from the Gemini reference: Nunito and Pacifico -->
-    <link rel="dns-prefetch" href="https://fonts.googleapis.com" />
-    <link rel="dns-prefetch" href="https://fonts.gstatic.com" />
     <link rel="preload" as="image" href="/logo/logo%20couple%203d.webp" type="image/webp" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;500;600;700;800;900&family=Pacifico&display=swap" rel="stylesheet" />
+    <link rel="preconnect" href="https://image.tmdb.org" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&family=Pacifico&display=swap" rel="stylesheet" />
+
+    <script>
+      try {
+        var s = JSON.parse(localStorage.getItem('ss_app_settings') || 'null');
+        if (s && s.darkMode) document.documentElement.classList.add('dark');
+      } catch (e) {}
+    </script>
 
 
     <!-- Leaflet CSS loaded on-demand via MemoryMapSection -->

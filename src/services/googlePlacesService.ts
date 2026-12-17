@@ -45,16 +45,62 @@ export interface GooglePlacesApiPlace {
 }
 
 const GOOGLE_MAPS_API_KEY = getGoogleMapsApiKey();
+const PLACES_CACHE_PREFIX = 'ss_places_cache_v1_';
+const PLACES_CACHE_TTL_MS = 30 * 60_000;
+const placesMemoryCache = new Map<string, { data: GooglePlacesApiPlace[]; expiresAt: number }>();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
-export async function searchGooglePlaces(requestBody: {
+function buildPlacesCacheKey(requestBody: {
   textQuery: string;
   maxResultCount: number;
   locationBias?: unknown;
-}): Promise<GooglePlacesApiPlace[]> {
+}): string {
+  let biasKey = 'default';
+  if (isRecord(requestBody.locationBias) && isRecord(requestBody.locationBias.circle)) {
+    const center = requestBody.locationBias.circle.center;
+    if (isRecord(center) && typeof center.latitude === 'number' && typeof center.longitude === 'number') {
+      biasKey = `${center.latitude.toFixed(2)},${center.longitude.toFixed(2)}`;
+    }
+  }
+  return `${requestBody.textQuery.trim().toLowerCase()}|${requestBody.maxResultCount}|${biasKey}`;
+}
+
+export async function searchGooglePlaces(
+  requestBody: {
+    textQuery: string;
+    maxResultCount: number;
+    locationBias?: unknown;
+  },
+  options?: { forceRefresh?: boolean }
+): Promise<GooglePlacesApiPlace[]> {
+  const cacheKey = buildPlacesCacheKey(requestBody);
+  const now = Date.now();
+
+  if (!options?.forceRefresh) {
+    const mem = placesMemoryCache.get(cacheKey);
+    if (mem && mem.expiresAt > now) {
+      return mem.data;
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(PLACES_CACHE_PREFIX + cacheKey);
+        if (raw) {
+          const parsed = JSON.parse(raw) as { data: GooglePlacesApiPlace[]; expiresAt: number };
+          if (parsed.expiresAt > now && Array.isArray(parsed.data)) {
+            placesMemoryCache.set(cacheKey, parsed);
+            return parsed.data;
+          }
+          localStorage.removeItem(PLACES_CACHE_PREFIX + cacheKey);
+        }
+      } catch {
+        // Ignore cache read error
+      }
+    }
+  }
+
   let result: unknown;
   if (import.meta.env.DEV) {
     const response = await fetch('/api/places/search', {
@@ -74,14 +120,29 @@ export async function searchGooglePlaces(requestBody: {
   if (!isRecord(result) || !Array.isArray(result.places)) {
     throw new Error('Respons Google Places tidak valid.');
   }
-  return result.places.filter(isRecord) as GooglePlacesApiPlace[];
+  const places = result.places.filter(isRecord) as GooglePlacesApiPlace[];
+  const entry = { data: places, expiresAt: Date.now() + PLACES_CACHE_TTL_MS };
+  placesMemoryCache.set(cacheKey, entry);
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(PLACES_CACHE_PREFIX + cacheKey, JSON.stringify(entry));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  return places;
 }
 
-export function googlePlacePhotoUrl(photoName: string): string {
+export function googlePlacePhotoUrl(
+  photoName: string,
+  size: { maxWidthPx?: number; maxHeightPx?: number } = {}
+): string {
+  const maxWidthPx = String(size.maxWidthPx ?? 640);
+  const maxHeightPx = String(size.maxHeightPx ?? 420);
   if (import.meta.env.DEV) return `/api/places/photo?name=${encodeURIComponent(photoName)}`;
   const params = new URLSearchParams({
-    maxHeightPx: '800',
-    maxWidthPx: '1200',
+    maxHeightPx,
+    maxWidthPx,
     key: GOOGLE_MAPS_API_KEY
   });
   return `https://places.googleapis.com/v1/${photoName}/media?${params.toString()}`;
