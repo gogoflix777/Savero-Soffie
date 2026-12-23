@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Savero &amp; Soffie</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.19.2</string>
+	<key>CFBundleVersion</key>
+	<string>47</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>DTSDKName</key>
+	<string>iphoneos26.0</string>
+	<key>DTPlatformVersion</key>
+	<string>26.0</string>
+	<key>UIDesignRequiresCompatibility</key>
+	<false/>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string></string>
+	</dict>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Gunakan Face ID untuk membuka ruang privat Savero &amp; Soffie dengan cepat.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Ambil foto momen Instant harian untuk dibagikan bersama pasangan.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Pilih foto kenangan dari galeri untuk disimpan di ruang privat kita.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Rekam pesan suara (Voice Note) dan panggilan suara bersama pasangan.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Dengarkan perintah suara saat mengobrol langsung dengan Mimo di dalam panggilan.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Sinkronkan jadwal shift Soffie, rencana bertemu, jadwal nonton, pengingat, dan perkiraan siklus ke kalender khusus Savero &amp; Soffie.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Sinkronkan jadwal shift Soffie, rencana bertemu, jadwal nonton, pengingat, dan perkiraan siklus ke kalender khusus Savero &amp; Soffie.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Tampilkan posisi kalian saat menjelajahi Peta Kenangan Semarang.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Izinkan akses "Selalu" agar lokasi live, Love Aura, kabut Fog-of-War, dan kabar sudah sampai tetap aktif di latar belakang.</string>
+	<key>NSLocationAlwaysUsageDescription</key>
+	<string>Izinkan akses "Selalu" agar lokasi live, Love Aura, kabut Fog-of-War, dan kabar sudah sampai tetap aktif di latar belakang.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+		<string>audio</string>
+		<string>fetch</string>
+	</array>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>comgooglemaps</string>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>com.saverosoffie.auth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>saverosoffie</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

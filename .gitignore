@@ -6,3 +6,19 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Native iOS (xtool / SwiftPM)
+ios/.build/
+ios/.xtool/
+ios/.bsp/
+ios/.swiftpm/
+ios/xtool/
+ios/*.ipa
+ios/sidestore-source/.ota-slug
+ios/sidestore-source/source.json
+ios/sidestore-source/releases/*.ipa
+ios/Sources/SaveroSoffie/Config/LocalSecrets.swift
+
+# Local Pure Rust Ops CLI & Cockpit
+tools/savero-ops/target/
+tools/savero-ops/.ops-config.json
