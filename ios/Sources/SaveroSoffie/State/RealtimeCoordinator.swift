@@ -635,8 +635,9 @@ final class RealtimeCoordinator {
                         if Task.isCancelled { break }
                         if let payloadObj = message["payload"],
                            let data = try? JSONEncoder().encode(payloadObj),
-                           let checkin = try? decoder.decode(DailyCheckin.self, from: data) {
-                            await MainActor.run { self?.coupleHub.receiveBroadcastInstant(checkin) }
+                           let checkin = try? decoder.decode(DailyCheckin.self, from: data),
+                           let coordinator = self {
+                            await coordinator.handleBroadcastInstant(checkin)
                         }
                     }
                 }
@@ -646,8 +647,9 @@ final class RealtimeCoordinator {
                         if Task.isCancelled { break }
                         if let payloadObj = message["payload"],
                            let data = try? JSONEncoder().encode(payloadObj),
-                           let item = try? decoder.decode(EphemeralChatItem.self, from: data) {
-                            await MainActor.run { self?.chat.receiveBroadcastEphemeral(item) }
+                           let item = try? decoder.decode(EphemeralChatItem.self, from: data),
+                           let coordinator = self {
+                            await coordinator.handleBroadcastEphemeral(item)
                         }
                     }
                 }
@@ -671,22 +673,11 @@ final class RealtimeCoordinator {
                         if let payloadObj = message["payload"],
                            let data = try? JSONEncoder().encode(payloadObj),
                            let packet = try? decoder.decode(ListeningPresencePacket.self, from: data) {
-                            await MainActor.run {
-                                MusicPlayerEngine.shared.handleIncomingPresence(packet)
-                                if let self, let tr = packet.track {
-                                    self.musicLibrary.musicListeningStates[packet.profile] = MusicListeningStateRow(
-                                        profile: packet.profile,
-                                        youtubeVideoId: tr.youtubeVideoId ?? tr.id,
-                                        title: tr.title,
-                                        artist: tr.artist,
-                                        album: tr.album,
-                                        artworkUrl: tr.artworkUrl,
-                                        durationSeconds: tr.durationSeconds,
-                                        isPlaying: packet.isPlaying,
-                                        isInJam: packet.isInJam,
-                                        sessionId: packet.sessionId,
-                                        updatedAt: ISO8601Cache.nowString()
-                                    )
+                            if let coordinator = self {
+                                await coordinator.handleBroadcastPresence(packet)
+                            } else {
+                                await MainActor.run {
+                                    MusicPlayerEngine.shared.handleIncomingPresence(packet)
                                 }
                             }
                         }
@@ -698,8 +689,9 @@ final class RealtimeCoordinator {
                         if Task.isCancelled { break }
                         if let payloadObj = message["payload"],
                            let data = try? JSONEncoder().encode(payloadObj),
-                           let note = try? decoder.decode(MusicSongNoteRow.self, from: data) {
-                            await MainActor.run { self?.musicLibrary.receiveSongNote(note) }
+                           let note = try? decoder.decode(MusicSongNoteRow.self, from: data),
+                           let coordinator = self {
+                            await coordinator.handleBroadcastSongNote(note)
                         }
                     }
                 }
@@ -733,6 +725,37 @@ final class RealtimeCoordinator {
         }
 
         startNetworkRecoveryMonitorIfNeeded()
+    }
+
+    private func handleBroadcastInstant(_ checkin: DailyCheckin) {
+        coupleHub.receiveBroadcastInstant(checkin)
+    }
+
+    private func handleBroadcastEphemeral(_ item: EphemeralChatItem) {
+        chat.receiveBroadcastEphemeral(item)
+    }
+
+    private func handleBroadcastPresence(_ packet: ListeningPresencePacket) {
+        MusicPlayerEngine.shared.handleIncomingPresence(packet)
+        if let tr = packet.track {
+            musicLibrary.musicListeningStates[packet.profile] = MusicListeningStateRow(
+                profile: packet.profile,
+                youtubeVideoId: tr.youtubeVideoId ?? tr.id,
+                title: tr.title,
+                artist: tr.artist,
+                album: tr.album,
+                artworkUrl: tr.artworkUrl,
+                durationSeconds: tr.durationSeconds,
+                isPlaying: packet.isPlaying,
+                isInJam: packet.isInJam,
+                sessionId: packet.sessionId,
+                updatedAt: ISO8601Cache.nowString()
+            )
+        }
+    }
+
+    private func handleBroadcastSongNote(_ note: MusicSongNoteRow) {
+        musicLibrary.receiveSongNote(note)
     }
 
     private nonisolated static func extractTableName(from action: AnyAction) -> String? {
