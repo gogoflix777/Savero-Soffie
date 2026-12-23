@@ -124,21 +124,28 @@ final class WidgetSyncService {
             updatedAt: now
         )
 
-        let sig = [
+        let distSig: String = snapshot.formattedDistance ?? ""
+        let areaSig: String = areaLabel ?? ""
+        let latestMsgSig: String = latestMsg?.id ?? ""
+        let instantIdSig: String = pickedInstant?.id ?? ""
+        let lightHexSig: String = themeTokens.lightCanvasHex ?? ""
+        let darkHexSig: String = themeTokens.darkCanvasHex ?? ""
+        let sigParts: [String] = [
             snapshot.partnerName,
             "\(streak)",
             "\(saveroPct):\(soffiePct)",
-            snapshot.formattedDistance ?? "",
-            areaLabel ?? "",
-            latestMsg?.id ?? "",
-            pickedInstant?.id ?? "",
+            distSig,
+            areaSig,
+            latestMsgSig,
+            instantIdSig,
             "\(instantHasPhoto)",
             themeTokens.modeRaw,
             themeTokens.canvasHex,
             themeTokens.accentHex,
-            themeTokens.lightCanvasHex ?? "",
-            themeTokens.darkCanvasHex ?? ""
-        ].joined(separator: "|")
+            lightHexSig,
+            darkHexSig
+        ]
+        let sig = sigParts.joined(separator: "|")
 
         guard sig != lastSnapshotSignature else { return }
         lastSnapshotSignature = sig

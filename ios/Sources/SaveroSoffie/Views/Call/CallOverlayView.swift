@@ -59,313 +59,60 @@ struct CallOverlayView: View {
     }
 
     var body: some View {
+        callBaseOverlayWithLifecycle
+            .onChange(of: store.partnerDisplayName) { _, next in
+                ActiveCallHUDState.shared.partnerDisplayName = next
+            }
+            .onChange(of: isActiveVideoVisual) { _, active in
+                if active {
+                    scheduleHudAutoHide()
+                } else {
+                    hudHideTask?.cancel()
+                    hudVisible = true
+                }
+            }
+            .onChange(of: store.activeCallSession?.mimoJoined) { _, remoteJoined in
+                if let remoteJoined, remoteJoined != isMimoJoined {
+                    withAnimation(GraviMotion.pop) {
+                        isMimoJoined = remoteJoined
+                    }
+                    if remoteJoined {
+                        mimoVoice.configure(
+                            profile: store.activeProfile,
+                            partnerDisplayName: store.partnerDisplayName,
+                            continuousLoop: false,
+                            isThreeWayCall: true
+                        )
+                    } else {
+                        mimoVoice.stopAll()
+                    }
+                }
+            }
+            .onChange(of: bridge.remoteJoined) { _, joined in
+                if joined {
+                    didConnectOnce = true
+                }
+                ActiveCallHUDState.shared.isConnected = (peer == .mimo) || didConnectOnce || joined
+            }
+            .task {
+                await bootstrapCallEngine()
+            }
+            .task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1))
+                    if peer == .mimo || bridge.remoteJoined || store.activeCallSession?.status == "active" {
+                        didConnectOnce = true
+                        elapsedSeconds += 1
+                    }
+                }
+            }
+    }
+
+    private var callBaseOverlayWithLifecycle: some View {
         ZStack {
-            // 1. Base Ambient Backdrop
-            LinearGradient(
-                colors: peer == .mimo
-                    ? [SemanticPalette.solarNightGlow, SemanticPalette.mediaDarkBackdrop]
-                    : [SemanticPalette.solarNightTop, SemanticPalette.mediaDarkBackdrop],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-
-            // 2. LiveKit WebRTC Real-Time Audio/Video Layer (Partner Calls — ALWAYS mounted while Call is alive!)
-            if peer == .partner {
-                LiveKitWebRTCBridgeView(controller: bridge)
-                    .ignoresSafeArea()
-            }
-
-            // 2B. Tap-Anywhere Scrim on Video Call -> Auto-Hide / Reveal Clean HUD!
-            if isActiveVideoVisual {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        toggleHudVisibility()
-                    }
-            }
-
-            // 3. Top & Bottom Legibility Vignettes when Video is Active & HUD Visible
-            if isActiveVideoVisual && showCleanHud {
-                VStack(spacing: 0) {
-                    LinearGradient(
-                        colors: [.black.opacity(0.62), .clear],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 170)
-                    Spacer()
-                    LinearGradient(
-                        colors: [.clear, .black.opacity(0.72)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 220)
-                }
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-                .transition(.opacity)
-            }
-
-            // 4. Native SwiftUI Liquid Glass Call HUD (Auto-Hides Cleanly During Video Call!)
-            VStack(spacing: 0) {
-                // Header Peer Name + Live Connection Status + Timer + Top-Left Minimize Button
-                ZStack(alignment: .topLeading) {
-                    VStack(alignment: (bridge.localVideoActive || bridge.remoteVideoActive) ? .leading : .center, spacing: 5) {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(statusDotColor)
-                                .frame(width: 7, height: 7)
-                            Text(callStatusLabel)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.84))
-                        }
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5)
-                        .background(.ultraThinMaterial, in: Capsule())
-
-                        Text(peer == .mimo ? "Mimo" : store.partnerDisplayName)
-                            .font(.system(size: 30, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.78)
-                            .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
-
-                        if didConnectOnce || peer == .mimo {
-                            HStack(spacing: 10) {
-                                Text(formattedTime)
-                                    .font(.system(size: 14.5, weight: .medium).monospacedDigit())
-                                    .foregroundStyle(.white.opacity(0.78))
-
-                                if peer == .mimo {
-                                    Button {
-                                        mimoVoice.toggleVoiceLanguage()
-                                    } label: {
-                                        Text(mimoVoice.preferIndonesian ? "ID" : "EN")
-                                            .font(.system(size: 11.5, weight: .bold))
-                                            .foregroundStyle(.white)
-                                            .padding(.horizontal, 9)
-                                            .padding(.vertical, 4)
-                                            .background(.white.opacity(0.16), in: Capsule())
-                                    }
-                                    .buttonStyle(GelatinousPressStyle(scale: 0.90))
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: (bridge.localVideoActive || bridge.remoteVideoActive) ? .leading : .center)
-                    .padding(.leading, (bridge.localVideoActive || bridge.remoteVideoActive) ? 68 : 66)
-                    .padding(.trailing, (bridge.localVideoActive || bridge.remoteVideoActive) ? 132 : 66)
-
-                    if peer == .partner {
-                        Button {
-                            triggerMinimize()
-                        } label: {
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 40, height: 40)
-                                .background(.ultraThinMaterial, in: Circle())
-                                .overlay(Circle().strokeBorder(.white.opacity(0.24), lineWidth: 0.8))
-                        }
-                        .buttonStyle(GelatinousPressStyle(scale: 0.90))
-                        .padding(.leading, 18)
-                        .accessibilityLabel(AppStrings.t("Kecilkan layar panggilan", en: "Minimize call screen"))
-                    }
-                }
-                .padding(.top, 60)
-                .opacity(showCleanHud ? 1 : 0)
-                .allowsHitTesting(showCleanHud)
-
-                if let err = bridge.errorMessage ?? mimoVoice.statusError {
-                    Text(err)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(SemanticPalette.callEndRed.opacity(0.32), in: Capsule())
-                        .overlay(Capsule().strokeBorder(SemanticPalette.callEndRed.opacity(0.55), lineWidth: 0.8))
-                        .padding(.horizontal, 24)
-                        .padding(.top, 12)
-                }
-
-                Spacer()
-
-                // Main Avatar Stage (Hidden smoothly when Partner Video or Swapped Local Video is Fullscreen)
-                if peer == .mimo {
-                    directMimoVoiceStage
-                } else if !bridge.remoteVideoActive && !bridge.isLocalMain {
-                    partnerVoiceAvatarStage
-                }
-
-                // 3-Way "+ Undang Mimo ikut Call" Floating Voice Card
-                if peer == .partner && isMimoJoined {
-                    threeWayMimoCard
-                        .padding(.horizontal, 18)
-                        .padding(.top, 16)
-                        .transition(.scale(scale: 0.88).combined(with: .opacity))
-                }
-
-                Spacer()
-
-                // Bottom In-Call Quick Activities + Invite Mimo + Liquid Glass Call Controls Dock
-                VStack(spacing: 14) {
-                    if peer == .partner {
-                        HStack(spacing: 8) {
-                            callActivityPill(
-                                icon: "film.fill",
-                                label: AppStrings.t("Nonton", en: "Watch"),
-                                isHighlighted: false
-                            ) {
-                                scheduleHudAutoHide()
-                                onOpenCinemaPicker?()
-                            }
-
-                            callActivityPill(
-                                icon: "music.note",
-                                label: AppStrings.t("Musik", en: "Music"),
-                                isHighlighted: MusicPlayerEngine.shared.isPlaying
-                            ) {
-                                scheduleHudAutoHide()
-                                onOpenMusicPicker?()
-                            }
-
-                            Button {
-                                scheduleHudAutoHide()
-                                toggleInviteMimo()
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: isMimoJoined ? "sparkles" : "person.crop.circle.badge.plus")
-                                        .font(.system(size: 12.5, weight: .semibold))
-                                    Text(isMimoJoined
-                                         ? AppStrings.t("Keluarkan Mimo", en: "Remove Mimo")
-                                         : AppStrings.t("+ Undang Mimo ikut Call", en: "+ Invite Mimo"))
-                                        .font(.system(size: 12.5, weight: .semibold))
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.82)
-                                }
-                                .foregroundStyle(isMimoJoined ? ThemeEngine.shared.accentInk : .white)
-                                .padding(.horizontal, 13)
-                                .padding(.vertical, 9.5)
-                                .background {
-                                    if isMimoJoined {
-                                        Capsule().fill(ThemeEngine.shared.accent)
-                                    } else {
-                                        Capsule().fill(.ultraThinMaterial)
-                                    }
-                                }
-                                .overlay(Capsule().strokeBorder(.white.opacity(0.22), lineWidth: 0.8))
-                            }
-                            .buttonStyle(GelatinousPressStyle(scale: 0.94))
-                        }
-                        .padding(.horizontal, 12)
-                    }
-
-                    HStack(spacing: 14) {
-                        if peer == .mimo {
-                            callCircle(
-                                icon: mimoVoice.phase == .listening ? "waveform" : "mic.fill",
-                                isActive: mimoVoice.phase == .listening
-                            ) {
-                                Task {
-                                    if mimoVoice.phase == .listening {
-                                        await mimoVoice.finishListeningNow()
-                                    } else {
-                                        await mimoVoice.startListening()
-                                    }
-                                }
-                            }
-                        } else {
-                            callCircle(icon: bridge.isMuted ? "mic.slash.fill" : "mic.fill", isActive: bridge.isMuted) {
-                                scheduleHudAutoHide()
-                                bridge.setMuted(!bridge.isMuted)
-                            }
-                            callCircle(icon: isVideo ? "video.fill" : "video.slash.fill", isActive: isVideo) {
-                                scheduleHudAutoHide()
-                                withAnimation(GraviMotion.ui) { isVideo.toggle() }
-                                bridge.setVideoEnabled(isVideo)
-                                if let sid = store.activeCallSession?.id {
-                                    Task { await CallService.shared.updateSession(id: sid, isVideo: isVideo) }
-                                }
-                            }
-                            if bridge.localVideoActive {
-                                callCircle(icon: "arrow.triangle.2.circlepath.camera.fill", isActive: false) {
-                                    scheduleHudAutoHide()
-                                    bridge.flipCamera()
-                                }
-                                .transition(.scale(scale: 0.75).combined(with: .opacity))
-                            }
-                        }
-
-                        callCircle(
-                            icon: bridge.isSpeakerOn ? "speaker.wave.2.fill" : "speaker.fill",
-                            isActive: bridge.isSpeakerOn
-                        ) {
-                            scheduleHudAutoHide()
-                            bridge.setSpeaker(!bridge.isSpeakerOn)
-                        }
-
-                        Button {
-                            Haptics.warning()
-                            teardownAndEnd()
-                        } label: {
-                            Image(systemName: "phone.down.fill")
-                                .font(.system(size: 22, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 60, height: 60)
-                                .background(SemanticPalette.callEndRed, in: Circle())
-                                .shadow(color: SemanticPalette.callEndRed.opacity(0.45), radius: 12, y: 4)
-                        }
-                        .buttonStyle(GelatinousPressStyle(scale: 0.90))
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.8))
-                }
-                .padding(.bottom, 38)
-                .opacity(showCleanHud ? 1 : 0)
-                .offset(y: showCleanHud ? 0 : 24)
-                .allowsHitTesting(showCleanHud)
-            }
-            .animation(.easeInOut(duration: 0.24), value: showCleanHud)
-
-            // 5. Interactive PiP Tap-to-Swap Hitbox (Matches #local-pip / #remote-stage .stage-pip Rect 1:1!)
-            if canSwapVideo {
-                VStack {
-                    HStack {
-                        Spacer()
-                        Button {
-                            Haptics.medium()
-                            bridge.toggleSwapVideos()
-                            if hudVisible { scheduleHudAutoHide() }
-                        } label: {
-                            ZStack(alignment: .bottomTrailing) {
-                                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                    .fill(Color.clear)
-                                    .frame(width: 106, height: 150)
-
-                                if showCleanHud {
-                                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                        .font(.system(size: 10.5, weight: .bold))
-                                        .foregroundStyle(.white)
-                                        .padding(6)
-                                        .background(.black.opacity(0.55), in: Circle())
-                                        .padding(7)
-                                        .transition(.opacity)
-                                }
-                            }
-                            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.top, 14)
-                        .padding(.trailing, 16)
-                    }
-                    Spacer()
-                }
-            }
+            callBackdropAndVideoLayer
+            callHudContentLayer
+            callPipSwapHitboxLayer
         }
         .opacity(effectiveIsMinimized ? 0 : 1)
         .allowsHitTesting(!effectiveIsMinimized)
@@ -418,50 +165,346 @@ struct CallOverlayView: View {
         .onChange(of: didConnectOnce) { _, _ in
             ActiveCallHUDState.shared.isConnected = (peer == .mimo) || didConnectOnce || bridge.remoteJoined
         }
-        .onChange(of: store.partnerDisplayName) { _, next in
-            ActiveCallHUDState.shared.partnerDisplayName = next
+    }
+
+    @ViewBuilder
+    private var callBackdropAndVideoLayer: some View {
+        // 1. Base Ambient Backdrop
+        LinearGradient(
+            colors: peer == .mimo
+                ? [SemanticPalette.solarNightGlow, SemanticPalette.mediaDarkBackdrop]
+                : [SemanticPalette.solarNightTop, SemanticPalette.mediaDarkBackdrop],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .ignoresSafeArea()
+
+        // 2. LiveKit WebRTC Real-Time Audio/Video Layer (Partner Calls — ALWAYS mounted while Call is alive!)
+        if peer == .partner {
+            LiveKitWebRTCBridgeView(controller: bridge)
+                .ignoresSafeArea()
         }
-        .onChange(of: isActiveVideoVisual) { _, active in
-            if active {
+
+        // 2B. Tap-Anywhere Scrim on Video Call -> Auto-Hide / Reveal Clean HUD!
+        if isActiveVideoVisual {
+            Color.clear
+                .contentShape(Rectangle())
+                .ignoresSafeArea()
+                .onTapGesture {
+                    toggleHudVisibility()
+                }
+        }
+
+        // 3. Top & Bottom Legibility Vignettes when Video is Active & HUD Visible
+        if isActiveVideoVisual && showCleanHud {
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [.black.opacity(0.62), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 170)
+                Spacer()
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.72)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 220)
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder
+    private var callHudContentLayer: some View {
+        // 4. Native SwiftUI Liquid Glass Call HUD (Auto-Hides Cleanly During Video Call!)
+        VStack(spacing: 0) {
+            callHeaderHudSection
+            callErrorBannerSection
+
+            Spacer()
+
+            // Main Avatar Stage (Hidden smoothly when Partner Video or Swapped Local Video is Fullscreen)
+            if peer == .mimo {
+                directMimoVoiceStage
+            } else if !bridge.remoteVideoActive && !bridge.isLocalMain {
+                partnerVoiceAvatarStage
+            }
+
+            // 3-Way "+ Undang Mimo ikut Call" Floating Voice Card
+            if peer == .partner && isMimoJoined {
+                threeWayMimoCard
+                    .padding(.horizontal, 18)
+                    .padding(.top, 16)
+                    .transition(.scale(scale: 0.88).combined(with: .opacity))
+            }
+
+            Spacer()
+
+            callBottomControlsDock
+        }
+        .animation(.easeInOut(duration: 0.24), value: showCleanHud)
+    }
+
+    @ViewBuilder
+    private var callHeaderHudSection: some View {
+        let hasActiveVideo = bridge.localVideoActive || bridge.remoteVideoActive
+        let headerHAlign: HorizontalAlignment = hasActiveVideo ? .leading : .center
+        let headerFrameAlign: Alignment = hasActiveVideo ? .leading : .center
+        // Header Peer Name + Live Connection Status + Timer + Top-Left Minimize Button
+        ZStack(alignment: .topLeading) {
+            VStack(alignment: headerHAlign, spacing: 5) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(statusDotColor)
+                        .frame(width: 7, height: 7)
+                    Text(callStatusLabel)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.84))
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .background(.ultraThinMaterial, in: Capsule())
+
+                Text(peer == .mimo ? "Mimo" : store.partnerDisplayName)
+                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+                    .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
+
+                if didConnectOnce || peer == .mimo {
+                    HStack(spacing: 10) {
+                        Text(formattedTime)
+                            .font(.system(size: 14.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.78))
+
+                        if peer == .mimo {
+                            Button {
+                                mimoVoice.toggleVoiceLanguage()
+                            } label: {
+                                Text(mimoVoice.preferIndonesian ? "ID" : "EN")
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(.white.opacity(0.16), in: Capsule())
+                            }
+                            .buttonStyle(GelatinousPressStyle(scale: 0.90))
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: headerFrameAlign)
+            .padding(.leading, hasActiveVideo ? 68 : 66)
+            .padding(.trailing, hasActiveVideo ? 132 : 66)
+
+            if peer == .partner {
+                Button {
+                    triggerMinimize()
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(Circle().strokeBorder(.white.opacity(0.24), lineWidth: 0.8))
+                }
+                .buttonStyle(GelatinousPressStyle(scale: 0.90))
+                .padding(.leading, 18)
+                .accessibilityLabel(AppStrings.t("Kecilkan layar panggilan", en: "Minimize call screen"))
+            }
+        }
+        .padding(.top, 60)
+        .opacity(showCleanHud ? 1 : 0)
+        .allowsHitTesting(showCleanHud)
+    }
+
+    @ViewBuilder
+    private var callErrorBannerSection: some View {
+        if let err = bridge.errorMessage ?? mimoVoice.statusError {
+            Text(err)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.92))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(SemanticPalette.callEndRed.opacity(0.32), in: Capsule())
+                .overlay(Capsule().strokeBorder(SemanticPalette.callEndRed.opacity(0.55), lineWidth: 0.8))
+                .padding(.horizontal, 24)
+                .padding(.top, 12)
+        }
+    }
+
+    @ViewBuilder
+    private var callBottomControlsDock: some View {
+        // Bottom In-Call Quick Activities + Invite Mimo + Liquid Glass Call Controls Dock
+        VStack(spacing: 14) {
+            if peer == .partner {
+                callPartnerQuickActivitiesRow
+            }
+            callMainButtonsRow
+        }
+        .padding(.bottom, 38)
+        .opacity(showCleanHud ? 1 : 0)
+        .offset(y: showCleanHud ? 0 : 24)
+        .allowsHitTesting(showCleanHud)
+    }
+
+    @ViewBuilder
+    private var callPartnerQuickActivitiesRow: some View {
+        HStack(spacing: 8) {
+            callActivityPill(
+                icon: "film.fill",
+                label: AppStrings.t("Nonton", en: "Watch"),
+                isHighlighted: false
+            ) {
                 scheduleHudAutoHide()
+                onOpenCinemaPicker?()
+            }
+
+            callActivityPill(
+                icon: "music.note",
+                label: AppStrings.t("Musik", en: "Music"),
+                isHighlighted: MusicPlayerEngine.shared.isPlaying
+            ) {
+                scheduleHudAutoHide()
+                onOpenMusicPicker?()
+            }
+
+            Button {
+                scheduleHudAutoHide()
+                toggleInviteMimo()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: isMimoJoined ? "sparkles" : "person.crop.circle.badge.plus")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text(isMimoJoined
+                         ? AppStrings.t("Keluarkan Mimo", en: "Remove Mimo")
+                         : AppStrings.t("+ Undang Mimo ikut Call", en: "+ Invite Mimo"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                }
+                .foregroundStyle(isMimoJoined ? ThemeEngine.shared.accentInk : .white)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 9.5)
+                .background {
+                    if isMimoJoined {
+                        Capsule().fill(ThemeEngine.shared.accent)
+                    } else {
+                        Capsule().fill(.ultraThinMaterial)
+                    }
+                }
+                .overlay(Capsule().strokeBorder(.white.opacity(0.22), lineWidth: 0.8))
+            }
+            .buttonStyle(GelatinousPressStyle(scale: 0.94))
+        }
+        .padding(.horizontal, 12)
+    }
+
+    @ViewBuilder
+    private var callMainButtonsRow: some View {
+        HStack(spacing: 14) {
+            if peer == .mimo {
+                callCircle(
+                    icon: mimoVoice.phase == .listening ? "waveform" : "mic.fill",
+                    isActive: mimoVoice.phase == .listening
+                ) {
+                    Task {
+                        if mimoVoice.phase == .listening {
+                            await mimoVoice.finishListeningNow()
+                        } else {
+                            await mimoVoice.startListening()
+                        }
+                    }
+                }
             } else {
-                hudHideTask?.cancel()
-                hudVisible = true
-            }
-        }
-        .onChange(of: store.activeCallSession?.mimoJoined) { _, remoteJoined in
-            if let remoteJoined, remoteJoined != isMimoJoined {
-                withAnimation(GraviMotion.pop) {
-                    isMimoJoined = remoteJoined
+                callCircle(icon: bridge.isMuted ? "mic.slash.fill" : "mic.fill", isActive: bridge.isMuted) {
+                    scheduleHudAutoHide()
+                    bridge.setMuted(!bridge.isMuted)
                 }
-                if remoteJoined {
-                    mimoVoice.configure(
-                        profile: store.activeProfile,
-                        partnerDisplayName: store.partnerDisplayName,
-                        continuousLoop: false,
-                        isThreeWayCall: true
-                    )
-                } else {
-                    mimoVoice.stopAll()
+                callCircle(icon: isVideo ? "video.fill" : "video.slash.fill", isActive: isVideo) {
+                    scheduleHudAutoHide()
+                    withAnimation(GraviMotion.ui) { isVideo.toggle() }
+                    bridge.setVideoEnabled(isVideo)
+                    if let sid = store.activeCallSession?.id {
+                        Task { await CallService.shared.updateSession(id: sid, isVideo: isVideo) }
+                    }
+                }
+                if bridge.localVideoActive {
+                    callCircle(icon: "arrow.triangle.2.circlepath.camera.fill", isActive: false) {
+                        scheduleHudAutoHide()
+                        bridge.flipCamera()
+                    }
+                    .transition(.scale(scale: 0.75).combined(with: .opacity))
                 }
             }
-        }
-        .onChange(of: bridge.remoteJoined) { _, joined in
-            if joined {
-                didConnectOnce = true
+
+            callCircle(
+                icon: bridge.isSpeakerOn ? "speaker.wave.2.fill" : "speaker.fill",
+                isActive: bridge.isSpeakerOn
+            ) {
+                scheduleHudAutoHide()
+                bridge.setSpeaker(!bridge.isSpeakerOn)
             }
-            ActiveCallHUDState.shared.isConnected = (peer == .mimo) || didConnectOnce || joined
+
+            Button {
+                Haptics.warning()
+                teardownAndEnd()
+            } label: {
+                Image(systemName: "phone.down.fill")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 60, height: 60)
+                    .background(SemanticPalette.callEndRed, in: Circle())
+                    .shadow(color: SemanticPalette.callEndRed.opacity(0.45), radius: 12, y: 4)
+            }
+            .buttonStyle(GelatinousPressStyle(scale: 0.90))
         }
-        .task {
-            await bootstrapCallEngine()
-        }
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                if peer == .mimo || bridge.remoteJoined || store.activeCallSession?.status == "active" {
-                    didConnectOnce = true
-                    elapsedSeconds += 1
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.8))
+    }
+
+    @ViewBuilder
+    private var callPipSwapHitboxLayer: some View {
+        // 5. Interactive PiP Tap-to-Swap Hitbox (Matches #local-pip / #remote-stage .stage-pip Rect 1:1!)
+        if canSwapVideo {
+            VStack {
+                HStack {
+                    Spacer()
+                    Button {
+                        Haptics.medium()
+                        bridge.toggleSwapVideos()
+                        if hudVisible { scheduleHudAutoHide() }
+                    } label: {
+                        ZStack(alignment: .bottomTrailing) {
+                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                .fill(Color.clear)
+                                .frame(width: 106, height: 150)
+
+                            if showCleanHud {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(6)
+                                    .background(.black.opacity(0.55), in: Circle())
+                                    .padding(7)
+                                    .transition(.opacity)
+                            }
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 14)
+                    .padding(.trailing, 16)
                 }
+                Spacer()
             }
         }
     }
