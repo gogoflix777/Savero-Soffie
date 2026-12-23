@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       configuration:
-        description: "Build configuration (Release direkomendasikan untuk animasi Liquid Glass mulus)"
+        description: "Build configuration (Debug ~2-3 menit compile & Liquid Glass tetap 60fps di Simulator)"
         required: true
-        default: "Release"
+        default: "Debug"
         type: choice
         options:
-          - Release
           - Debug
+          - Release
       runner:
         description: "Runner macOS (macos-15-intel antrean terpisah dari arm64 & tetap punya Xcode 26.3)"
         required: true
@@ -37,7 +37,7 @@ jobs:
   build-and-upload:
     name: Build iOS 26 Simulator (.app) & Upload Appetize
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
-    timeout-minutes: 25
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -97,10 +97,24 @@ jobs:
           print("Temporary LocalSecrets.swift berhasil dibuat.")
           PY
 
-      - name: Install XcodeGen
+      - name: Cache SwiftPM SourcePackages
+        uses: actions/cache@v4
+        with:
+          path: /tmp/SimDerivedData/SourcePackages
+          key: spm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ios/Package.resolved') }}
+          restore-keys: |
+            spm-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install XcodeGen (prebuilt universal binary)
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
+            curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip" -o /tmp/xcodegen.zip
+            unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen-pkg
+            mkdir -p /tmp/xcodegen-install
+            /tmp/xcodegen-pkg/xcodegen/install.sh /tmp/xcodegen-install
+            chmod +x /tmp/xcodegen-install/bin/xcodegen
+            export PATH="/tmp/xcodegen-install/bin:$PATH"
+            echo "/tmp/xcodegen-install/bin" >> "$GITHUB_PATH"
           fi
           xcodegen --version
 
@@ -214,6 +228,8 @@ jobs:
             -derivedDataPath /tmp/SimDerivedData \
             ARCHS=arm64 \
             ONLY_ACTIVE_ARCH=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             build
@@ -292,4 +308,4 @@ jobs:
         if: always()
         run: |
           rm -f ios/Sources/SaveroSoffie/Config/LocalSecrets.swift
-          rm -rf /tmp/SimWrapper /tmp/SimDerivedData /tmp/SaveroSoffie-Simulator.zip
+          rm -rf /tmp/SimWrapper /tmp/SimDerivedData/Build /tmp/SimDerivedData/ModuleCache.noindex /tmp/SaveroSoffie-Simulator.zip /tmp/xcodegen.zip /tmp/xcodegen-pkg /tmp/xcodegen-install
