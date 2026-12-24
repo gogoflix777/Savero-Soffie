@@ -523,6 +523,17 @@ impl EmbedProviderId {
             _ => Self::Vidfast,
         }
     }
+
+    /// Providers that already render accurate, synced built-in subtitles inside their player.
+    /// External OpenSubtitles stays OFF by default on these (unless user explicitly picks one)
+    /// to prevent overlapping double subtitles.
+    #[must_use]
+    pub const fn has_builtin_subtitles(self) -> bool {
+        matches!(
+            self,
+            Self::Vidfast | Self::Vidlink | Self::Vidcore | Self::VidsrcSh
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

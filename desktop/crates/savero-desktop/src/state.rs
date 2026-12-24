@@ -81,6 +81,7 @@ pub struct AppState {
     pub is_jam_active: Signal<bool>,
     pub jam_session_id: Signal<Option<String>>,
     pub music_right_open: Signal<bool>,
+    pub music_bar_dismissed: Signal<bool>,
 
     // Cinema (7Movies x GogoFlix + Full-Canvas Detail + Netflix Pause + Chibi Danmaku + Smart Subtitles)
     pub trending_movies: Signal<Vec<CinemaCatalogItem>>,
@@ -201,6 +202,7 @@ impl AppState {
             is_jam_active: Signal::new(false),
             jam_session_id: Signal::new(None),
             music_right_open: Signal::new(true),
+            music_bar_dismissed: Signal::new(false),
 
             trending_movies: Signal::new(Vec::new()),
             trending_tv: Signal::new(Vec::new()),
@@ -277,6 +279,19 @@ impl AppState {
         format!("http://127.0.0.1:{port}/audio/{video_id}")
     }
 
+    pub fn yt_trailer_url(&self, video_id: &str, muted: bool, start_sec: u64) -> String {
+        let port = (self.local_port)();
+        let m = if muted { 1 } else { 0 };
+        format!("http://127.0.0.1:{port}/yt-trailer/{video_id}?mute={m}&start={start_sec}")
+    }
+
+    pub fn dismiss_music_bar(mut self) {
+        self.is_playing.set(false);
+        self.current_track.set(None);
+        self.music_bar_dismissed.set(true);
+        let _ = document::eval("window.__saveroSetAudio && window.__saveroSetAudio('', false, 0);");
+    }
+
     pub fn show_toast(mut self, msg: impl Into<String>) {
         let text = msg.into();
         self.toast.set(Some(text.clone()));
@@ -323,28 +338,11 @@ impl AppState {
         }
     }
 
-    pub fn toggle_cinema_play_pause(mut self) {
-        let next_paused = !(self.cinema_is_paused)();
-        self.cinema_is_paused.set(next_paused);
-        let cmd = if next_paused { "pause" } else { "play" };
-        let _ = document::eval(&format!(
-            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('{cmd}');"
-        ));
-    }
-
     pub fn set_cinema_paused(mut self, paused: bool) {
         self.cinema_is_paused.set(paused);
         let cmd = if paused { "pause" } else { "play" };
         let _ = document::eval(&format!(
             "window.__saveroCinemaCmd && window.__saveroCinemaCmd('{cmd}');"
-        ));
-    }
-
-    pub fn seek_cinema_delta(mut self, delta_sec: f64) {
-        let next = ((self.cinema_current_sec)() + delta_sec).max(0.0);
-        self.cinema_current_sec.set(next);
-        let _ = document::eval(&format!(
-            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('seekDelta', {delta_sec:.2});"
         ));
     }
 
@@ -676,10 +674,31 @@ impl AppState {
         let s2 = supa.clone();
         let tmdb = (self.tmdb)();
         spawn(async move {
+            let mut enrich_batch: Vec<CinemaCatalogItem> = Vec::new();
             if let Ok(cw) = s2.load_cinema_watch_progress(40).await {
+                for row in cw.iter().take(12) {
+                    if let Some(tid) = row.tmdb_id.filter(|id| *id > 0) {
+                        enrich_batch.push(CinemaCatalogItem {
+                            tmdb_id: tid,
+                            media_type: CinemaMediaType::from_db(&row.media_type),
+                            title: row.title.clone(),
+                            overview: String::new(),
+                            poster_path: row.poster_path.clone(),
+                            backdrop_path: row.poster_path.clone(),
+                            release_year: None,
+                            vote_average: 0.0,
+                            genre_ids: Vec::new(),
+                            reason_tag: None,
+                            titled_backdrop_url: None,
+                            logo_url: None,
+                            trailer_youtube_key: None,
+                        });
+                    }
+                }
                 self.continue_watching.set(cw);
             }
             if let Ok(ml) = s2.load_cinema_my_list().await {
+                enrich_batch.extend(ml.iter().take(8).cloned());
                 self.my_list.set(ml);
             }
             if let Ok(cm) = s2.load_latest_cinema_comments(24).await {
@@ -690,22 +709,21 @@ impl AppState {
                 tmdb.fetch_trending(CinemaMediaType::Tv),
                 tmdb.fetch_popular_anime(),
             );
-            let mut enrich_batch: Vec<CinemaCatalogItem> = Vec::new();
             if let Ok(movies) = m_res {
-                enrich_batch.extend(movies.iter().take(12).cloned());
+                enrich_batch.extend(movies.iter().take(14).cloned());
                 self.trending_movies.set(movies);
             }
             if let Ok(tv) = tv_res {
-                enrich_batch.extend(tv.iter().take(10).cloned());
+                enrich_batch.extend(tv.iter().take(12).cloned());
                 self.trending_tv.set(tv);
             }
             if let Ok(anime) = an_res {
-                enrich_batch.extend(anime.iter().take(6).cloned());
+                enrich_batch.extend(anime.iter().take(8).cloned());
                 self.popular_anime.set(anime);
             }
             // Concurrently enrich TMDB Titled 16:9 Backdrops, official PNG Logos & YouTube Trailers!
             if !enrich_batch.is_empty() {
-                let enriched = tmdb.enrich_catalog_artworks(&enrich_batch, 28).await;
+                let enriched = tmdb.enrich_catalog_artworks(&enrich_batch, 44).await;
                 if !enriched.is_empty() {
                     self.card_artworks.write().extend(enriched);
                 }
@@ -886,6 +904,7 @@ impl AppState {
         let dur = track.duration_seconds;
 
         self.current_track.set(Some(track.clone()));
+        self.music_bar_dismissed.set(false);
         self.is_playing.set(true);
         self.music_time.set(0.0);
         self.music_duration.set(dur);
@@ -962,12 +981,20 @@ impl AppState {
             .copied()
             .unwrap_or(0.0);
 
+        // Pause background music so movie audio never clashes with music
+        if (self.is_playing)() {
+            self.is_playing.set(false);
+            let _ =
+                document::eval("window.__saveroSetAudio && window.__saveroSetAudio('', false, 0);");
+        }
+
         self.active_provider.set(provider);
         self.cinema_pip_mode.set(false);
         self.cinema_fullscreen.set(false);
         self.cinema_is_paused.set(false);
         self.cinema_buffering.set(false);
-        self.cinema_provider_has_sub.set(false);
+        self.cinema_provider_has_sub
+            .set(provider.has_builtin_subtitles());
         self.cinema_sub_offset_sec.set(saved_offset);
         self.cinema_watch_season.set(item.season.max(1));
         self.cinema_current_sec.set(item.start_at_seconds);
@@ -1029,14 +1056,19 @@ impl AppState {
                 }
             }
 
-            // OpenSubtitles v3 -> v2 external auto-subtitle cascade
+            // OpenSubtitles v3 -> v2 external auto-subtitle cascade.
+            // CRITICAL: Only auto-enable external overlay when provider lacks built-in subtitles
+            // OR user disabled `prefer_provider_subtitles` — prevents double overlapping subtitles!
             let tracks = tmdb.fetch_external_subtitles(&item_sub).await;
-            if let Some(best) = tracks
-                .iter()
-                .find(|t| t.language_code == pref_lang)
-                .or_else(|| tracks.iter().find(|t| t.language_code == "en"))
-                .or_else(|| tracks.first())
-                .cloned()
+            let should_auto_enable_ext =
+                !provider.has_builtin_subtitles() || !prefs.prefer_provider_subtitles;
+            if should_auto_enable_ext
+                && let Some(best) = tracks
+                    .iter()
+                    .find(|t| t.language_code == pref_lang)
+                    .or_else(|| tracks.iter().find(|t| t.language_code == "en"))
+                    .or_else(|| tracks.first())
+                    .cloned()
             {
                 let cues = tmdb.download_subtitle_cues(&best.url).await;
                 if saved_offset.abs() < 0.05 {

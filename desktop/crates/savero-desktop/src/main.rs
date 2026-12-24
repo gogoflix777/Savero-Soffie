@@ -175,6 +175,7 @@ fn main() {
     d: 0,
     playing: true,
     paused: false,
+    pausedSinceMs: 0,
     buffering: false,
     providerHasSub: false,
     lastTickMs: 0,
@@ -187,11 +188,19 @@ fn main() {
       d: 0,
       playing: true,
       paused: false,
+      pausedSinceMs: 0,
       buffering: false,
       providerHasSub: false,
       lastTickMs: Date.now(),
       lastProgressMs: Date.now()
     }};
+  }};
+
+  window.__saveroYtToggleMute = function(iframeId, muted) {{
+    var el = document.getElementById(iframeId);
+    if (el && el.contentWindow) {{
+      try {{ el.contentWindow.postMessage({{ saveroYt: muted ? 'mute' : 'unMute' }}, '*'); }} catch (e) {{}}
+    }}
   }};
 
   function broadcastToCinemaFrames(payloads) {{
@@ -272,11 +281,13 @@ fn main() {
       var evName = String(inner.event || inner.player_status || data.event || '').toLowerCase();
       if (evName === 'pause' || evName === 'paused') {{
         st.playing = false;
+        if (!st.paused) st.pausedSinceMs = now;
         st.paused = true;
         st.buffering = false;
       }} else if (evName === 'play' || evName === 'playing') {{
         st.playing = true;
         st.paused = false;
+        st.pausedSinceMs = 0;
         st.buffering = false;
       }} else if (evName === 'waiting' || evName === 'buffering') {{
         st.buffering = true;
@@ -284,9 +295,13 @@ fn main() {
 
       if (typeof inner.playing === 'boolean') {{
         st.playing = inner.playing;
+        if (!inner.playing && !st.paused) st.pausedSinceMs = now;
+        if (inner.playing) st.pausedSinceMs = 0;
         st.paused = !inner.playing;
       }}
       if (typeof inner.paused === 'boolean') {{
+        if (inner.paused && !st.paused) st.pausedSinceMs = now;
+        if (!inner.paused) st.pausedSinceMs = 0;
         st.paused = inner.paused;
         st.playing = !inner.paused;
       }}

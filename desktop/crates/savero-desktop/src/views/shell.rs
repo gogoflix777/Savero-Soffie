@@ -7,9 +7,9 @@
 
 use crate::icons::{
     ICON_CHAT, ICON_CINEMA, ICON_CLOSE, ICON_DOWNLOAD, ICON_LYRICS, ICON_MAXIMIZE, ICON_MINIMIZE,
-    ICON_MOON, ICON_MUSIC, ICON_PANEL_RIGHT, ICON_PHONE, ICON_REPEAT, ICON_SEARCH, ICON_SHUFFLE,
-    ICON_SKIP_NEXT, ICON_SKIP_PREV, ICON_SUN, ICON_USERS, ICON_VOLUME, ICON_VOLUME_MUTE,
-    MorphPlayPauseSvg, SvgIcon,
+    ICON_MUSIC, ICON_PANEL_RIGHT, ICON_PHONE, ICON_REPEAT, ICON_SEARCH, ICON_SHUFFLE,
+    ICON_SKIP_NEXT, ICON_SKIP_PREV, ICON_USERS, MorphPlayPauseSvg, MorphThemeSvg, MorphVolumeSvg,
+    SvgIcon,
 };
 use crate::state::AppState;
 use crate::views::chat::ChatCompanionDrawer;
@@ -51,6 +51,10 @@ pub fn DesktopShell() -> Element {
 
     let is_true_fullscreen = cinema_fullscreen && active_cinema.is_some() && !cinema_pip;
     let detail_open = (state.detail_modal)().is_some();
+    let overlay_hero_topbar = active_tab == DesktopTab::Cinema
+        && active_cinema.is_none()
+        && !search_open
+        && !settings_open;
 
     // Keep global HTML5 <audio> synced with reactive Music state
     use_effect(move || {
@@ -146,8 +150,10 @@ pub fn DesktopShell() -> Element {
     };
     let vol_pct = (effective_vol * 100.0).clamp(0.0, 100.0);
 
-    let show_music_bar =
-        !is_true_fullscreen && (current_track.is_some() || active_tab == DesktopTab::Music);
+    let show_music_bar = !is_true_fullscreen
+        && !(active_tab == DesktopTab::Cinema && active_cinema.is_some() && !cinema_pip)
+        && current_track.is_some()
+        && !(state.music_bar_dismissed)();
 
     rsx! {
         // Hidden persistent audio engine (stays alive across every tab & fullscreen)
@@ -188,10 +194,10 @@ pub fn DesktopShell() -> Element {
             },
         }
 
-        // Apple TV macOS / 7Movies Floating Top Navigation Bar (hidden completely in True Fullscreen!)
+        // Apple TV macOS / Netflix Floating Top Navigation Bar (transparent over full-bleed Hero, hidden in True Fullscreen!)
         if !is_true_fullscreen {
             header {
-                class: if detail_open { "atv-topbar overlay-mode" } else { "atv-topbar" },
+                class: if detail_open || overlay_hero_topbar { "atv-topbar overlay-mode" } else { "atv-topbar" },
                 onmousedown: move |_| {
                     dioxus_desktop::window().drag();
                 },
@@ -271,15 +277,12 @@ pub fn DesktopShell() -> Element {
                         }
                     }
 
-                    // Quick Light/Dark Toggle
+                    // Quick Light/Dark Morphing Toggle
                     button {
                         class: "atv-circle-btn",
                         title: if palette.is_light { "Mode Gelap" } else { "Mode Terang" },
                         onclick: toggle_light_dark,
-                        SvgIcon {
-                            path: if palette.is_light { ICON_MOON } else { ICON_SUN },
-                            size: 16,
-                        }
+                        MorphThemeSvg { is_light: palette.is_light, size: 16 }
                     }
 
                     // Profile Avatar Chibi -> Opens macOS Glass Settings Sheet
@@ -573,8 +576,8 @@ pub fn DesktopShell() -> Element {
                         class: "icon-btn",
                         title: if muted { "Nyalakan suara" } else { "Bisukan" },
                         onclick: move |_| state.music_muted.set(!muted),
-                        SvgIcon {
-                            path: if muted || effective_vol <= 0.01 { ICON_VOLUME_MUTE } else { ICON_VOLUME },
+                        MorphVolumeSvg {
+                            muted: muted || effective_vol <= 0.01,
                             size: 15,
                         }
                     }
@@ -605,6 +608,13 @@ pub fn DesktopShell() -> Element {
                             },
                             SvgIcon { path: ICON_PANEL_RIGHT, size: 16 }
                         }
+                    }
+
+                    button {
+                        class: "icon-btn sp-close-btn",
+                        title: "Tutup pemutar musik",
+                        onclick: move |_| state.dismiss_music_bar(),
+                        SvgIcon { path: ICON_CLOSE, size: 15 }
                     }
                 }
             }

@@ -723,9 +723,11 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             state.music_right_open.set(true);
         }
         "cinema" => state.active_tab.set(DesktopTab::Cinema),
-        "cinema-watch" | "cinema-watch-paused" => {
+        "cinema-watch" | "cinema-watch-paused" | "cinema-watch-fullscreen" => {
             state.active_tab.set(DesktopTab::Cinema);
-            state.cinema_fullscreen.set(false);
+            state
+                .cinema_fullscreen
+                .set(screen == "cinema-watch-fullscreen");
             state.cinema_pip_mode.set(false);
             state.cinema_current_sec.set(1620.0);
             state.cinema_duration_sec.set(3180.0);

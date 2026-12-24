@@ -351,6 +351,43 @@ async fn handle_local_http(
         }
     }
 
+    if let Some(vid_raw) = path_only.strip_prefix("/yt-trailer/") {
+        let vid = vid_raw.trim_matches('/');
+        let valid_id = !vid.is_empty()
+            && vid.len() <= 20
+            && vid
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        if !valid_id {
+            let _ = stream
+                .write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+                .await;
+            return Ok(());
+        }
+        let query = path_raw.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let mut muted = "1";
+        let mut start = "0";
+        for pair in query.split('&') {
+            if let Some((k, v)) = pair.split_once('=') {
+                if k == "mute" && (v == "0" || v == "1") {
+                    muted = v;
+                } else if k == "start" && v.bytes().all(|b| b.is_ascii_digit()) && !v.is_empty() {
+                    start = v;
+                }
+            }
+        }
+        let html = format!(
+            "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"strict-origin-when-cross-origin\"><style>html,body{{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#000;}}#yt{{position:fixed;width:124%;height:124%;left:-12%;top:-12%;border:0;pointer-events:none;opacity:0;transition:opacity 520ms cubic-bezier(0.22,1,0.36,1);}}#yt.ready{{opacity:1;}}</style></head><body><iframe id=\"yt\" src=\"https://www.youtube.com/embed/{vid}?autoplay=1&mute={muted}&controls=0&modestbranding=1&rel=0&iv_load_policy=3&loop=1&playlist={vid}&playsinline=1&disablekb=1&fs=0&cc_load_policy=0&enablejsapi=1&start={start}\" referrerpolicy=\"strict-origin-when-cross-origin\" allow=\"autoplay; encrypted-media\"></iframe><script>var f=document.getElementById('yt');f.addEventListener('load',function(){{setTimeout(function(){{f.classList.add('ready');}},700);}});window.addEventListener('message',function(e){{var d=e.data;if(!d||!f.contentWindow)return;if(d.saveroYt==='mute'||d.saveroYt==='unMute'){{try{{f.contentWindow.postMessage(JSON.stringify({{event:'command',func:d.saveroYt,args:[]}}),'*');}}catch(_){{}}}}}});</script></body></html>"
+        );
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+            html.len()
+        );
+        let _ = stream.write_all(header.as_bytes()).await;
+        let _ = stream.write_all(html.as_bytes()).await;
+        return Ok(());
+    }
+
     if let Some(rel) = path_only.strip_prefix("/asset/") {
         let clean_rel = rel.trim_start_matches('/');
         if clean_rel.contains("..") {

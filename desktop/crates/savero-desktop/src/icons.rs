@@ -96,10 +96,6 @@ pub const ICON_ROTATE_CCW: &str =
     r#"<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>"#;
 pub const ICON_CHEVRON_LEFT: &str = r#"<polyline points="15 18 9 12 15 6"/>"#;
 pub const ICON_CHEVRON_RIGHT: &str = r#"<polyline points="9 18 15 12 9 6"/>"#;
-pub const ICON_REWIND_10: &str =
-    r#"<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 8v5l3 2"/>"#;
-pub const ICON_FORWARD_10: &str =
-    r#"<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M12 8v5l-3 2"/>"#;
 pub const ICON_DANMAKU: &str = r#"<rect x="2" y="4" width="20" height="16" rx="3"/><line x1="6" y1="9" x2="13" y2="9"/><line x1="11" y1="14" x2="18" y2="14"/>"#;
 pub const ICON_QUALITY: &str = r#"<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 9v6M11 9v6M7 12h4M15 9h2a2 2 0 0 1 0 6h-2V9z"/>"#;
 pub const ICON_EXPAND: &str = r#"<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>"#;
@@ -169,6 +165,120 @@ pub fn MorphPlayPauseSvg(is_playing: bool, #[props(default = 15)] size: u32) -> 
                 fill: "currentColor",
                 rect { x: "5", y: "4", width: "4.8", height: "16", rx: "1.4" }
                 rect { x: "14.2", y: "4", width: "4.8", height: "16", rx: "1.4" }
+            }
+        }
+    }
+}
+
+/// Morphing Plus (+) ↔ Check (✓) icon with Gravi spring rotation & scale overshoot.
+#[component]
+pub fn MorphPlusCheckSvg(checked: bool, #[props(default = 15)] size: u32) -> Element {
+    let cls = if checked {
+        "morph-pp is-playing"
+    } else {
+        "morph-pp"
+    };
+    rsx! {
+        span { class: "{cls}", style: "width:{size}px;height:{size}px;",
+            svg {
+                class: "morph-pp-play",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "2.0",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                dangerous_inner_html: "{ICON_PLUS}",
+            }
+            svg {
+                class: "morph-pp-pause",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "2.2",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                dangerous_inner_html: "{ICON_CHECK}",
+            }
+        }
+    }
+}
+
+/// Morphing Volume (🔊) ↔ Muted (🔇) icon with smooth Gravi spring crossfade.
+#[component]
+pub fn MorphVolumeSvg(muted: bool, #[props(default = 15)] size: u32) -> Element {
+    let cls = if muted {
+        "morph-pp is-playing"
+    } else {
+        "morph-pp"
+    };
+    rsx! {
+        span { class: "{cls}", style: "width:{size}px;height:{size}px;",
+            svg {
+                class: "morph-pp-play",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.8",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                dangerous_inner_html: "{ICON_VOLUME}",
+            }
+            svg {
+                class: "morph-pp-pause",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.8",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                dangerous_inner_html: "{ICON_VOLUME_MUTE}",
+            }
+        }
+    }
+}
+
+/// Morphing Sun ↔ Moon theme toggle icon with Gravi spring rotation.
+#[component]
+pub fn MorphThemeSvg(is_light: bool, #[props(default = 16)] size: u32) -> Element {
+    let cls = if is_light {
+        "morph-pp is-playing"
+    } else {
+        "morph-pp"
+    };
+    rsx! {
+        span { class: "{cls}", style: "width:{size}px;height:{size}px;",
+            svg {
+                class: "morph-pp-play",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.7",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                dangerous_inner_html: "{ICON_SUN}",
+            }
+            svg {
+                class: "morph-pp-pause",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.7",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                dangerous_inner_html: "{ICON_MOON}",
             }
         }
     }
