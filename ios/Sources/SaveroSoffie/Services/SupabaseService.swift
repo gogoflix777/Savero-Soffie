@@ -94,6 +94,28 @@ private struct ExistingPhotoRow: Decodable, Sendable {
     let thumb_hash: String?
 }
 
+#if targetEnvironment(simulator)
+/// Unsigned iOS Simulator builds (e.g. Appetize.io) cannot persist sessions in Keychain without
+/// code-signing entitlements (`errSecMissingEntitlement` / -34018), causing `supabase-swift` to
+/// fall back to the `anon` role right after `signIn`. Using `UserDefaults` strictly on Simulator
+/// preserves the authenticated JWT session for RLS & RPCs with zero impact on physical iPhones.
+private struct SimulatorAuthLocalStorage: AuthLocalStorage {
+    private let keyPrefix = "ss.sim.auth."
+
+    func store(key: String, value: Data) throws {
+        UserDefaults.standard.set(value, forKey: keyPrefix + key)
+    }
+
+    func retrieve(key: String) throws -> Data? {
+        UserDefaults.standard.data(forKey: keyPrefix + key)
+    }
+
+    func remove(key: String) throws {
+        UserDefaults.standard.removeObject(forKey: keyPrefix + key)
+    }
+}
+#endif
+
 actor SupabaseService {
     static let shared = SupabaseService()
 
@@ -102,10 +124,23 @@ actor SupabaseService {
 
     private init() {
         if let url = AppConfig.supabaseURL, !AppConfig.supabaseAnonKey.isEmpty {
+            #if targetEnvironment(simulator)
+            self.client = SupabaseClient(
+                supabaseURL: url,
+                supabaseKey: AppConfig.supabaseAnonKey,
+                options: SupabaseClientOptions(
+                    auth: .init(
+                        storage: SimulatorAuthLocalStorage(),
+                        emitLocalSessionAsInitialSession: true
+                    )
+                )
+            )
+            #else
             self.client = SupabaseClient(
                 supabaseURL: url,
                 supabaseKey: AppConfig.supabaseAnonKey
             )
+            #endif
         } else {
             self.client = nil
         }

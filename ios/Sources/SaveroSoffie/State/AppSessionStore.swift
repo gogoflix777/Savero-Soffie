@@ -192,7 +192,16 @@ final class AppSessionStore {
 
             accountProfile = profile
             isAdminAccount = isAdmin
+            #if targetEnvironment(simulator)
+            if isAdmin && profile == nil {
+                adminModeEnabled = true
+                UserDefaults.standard.set(true, forKey: adminModeKey)
+            } else {
+                adminModeEnabled = isAdmin && UserDefaults.standard.bool(forKey: adminModeKey)
+            }
+            #else
             adminModeEnabled = isAdmin && UserDefaults.standard.bool(forKey: adminModeKey)
+            #endif
             if let profile {
                 activeProfile = profile
             }
