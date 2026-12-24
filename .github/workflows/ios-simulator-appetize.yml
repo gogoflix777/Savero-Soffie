@@ -12,13 +12,13 @@ on:
           - Debug
           - Release
       runner:
-        description: "Runner macOS (macos-15-intel antrean terpisah dari arm64 & tetap punya Xcode 26.3)"
+        description: "Runner macOS (macos-15 Apple Silicon cepat ~2-3 menit di pagi-sore WIB; macos-15-intel cadangan)"
         required: true
-        default: "macos-15-intel"
+        default: "macos-15"
         type: choice
         options:
-          - macos-15-intel
           - macos-15
+          - macos-15-intel
           - macos-26
       appetize_public_key:
         description: "Opsional: Public Key Appetize eksisting untuk menimpa app yang sama (kosongkan untuk membuat baru)"
@@ -36,7 +36,7 @@ concurrency:
 jobs:
   build-and-upload:
     name: Build iOS 26 Simulator (.app) & Upload Appetize
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 45
 
     steps:
@@ -173,6 +173,8 @@ jobs:
           )
 
           # 4. Generate XcodeGen project.yml menautkan local Swift Package ios/
+          # PENTING: nama target/scheme HARUS beda dari product SwiftPM "SaveroSoffie"
+          # agar xcodebuild tidak salah memilih scheme library SwiftPM.
           ios_pkg_path = (workspace / "ios").as_posix()
           project_yml = f"""name: SaveroSoffieSim
           options:
@@ -183,7 +185,7 @@ jobs:
             SaveroSoffiePkg:
               path: "{ios_pkg_path}"
           targets:
-            SaveroSoffie:
+            SaveroSoffieApp:
               type: application
               platform: iOS
               deploymentTarget: "17.0"
@@ -198,16 +200,27 @@ jobs:
                   PRODUCT_BUNDLE_IDENTIFIER: com.saverosoffie.app
                   PRODUCT_NAME: SaveroSoffie
                   EXECUTABLE_NAME: SaveroSoffie
+                  TARGETED_DEVICE_FAMILY: "1"
                   INFOPLIST_FILE: Info.plist
                   GENERATE_INFOPLIST_FILE: "NO"
                   ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
                   SWIFT_VERSION: "6.0"
                   IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+                  ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES: "YES"
+                  LIBRARY_SEARCH_PATHS:
+                    - "$(inherited)"
+                    - "$(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME)"
+                    - "$(SDKROOT)/usr/lib/swift"
                   CODE_SIGNING_ALLOWED: "NO"
                   CODE_SIGNING_REQUIRED: "NO"
                   CODE_SIGN_IDENTITY: ""
                   OTHER_LDFLAGS: "$(inherited) -Wl,-u,_main"
                   LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+          schemes:
+            SaveroSoffieApp:
+              build:
+                targets:
+                  SaveroSoffieApp: all
           """
           (sim_dir / "project.yml").write_text(project_yml, encoding="utf-8")
           print("SimWrapper berhasil disiapkan di /tmp/SimWrapper")
@@ -215,13 +228,14 @@ jobs:
 
           cd /tmp/SimWrapper
           xcodegen generate
+          xcodebuild -project /tmp/SimWrapper/SaveroSoffieSim.xcodeproj -list
 
       - name: Build SaveroSoffie.app for iOS Simulator (arm64 / iOS 26 SDK)
         run: |
           set -o pipefail
           xcodebuild \
             -project /tmp/SimWrapper/SaveroSoffieSim.xcodeproj \
-            -scheme SaveroSoffie \
+            -scheme SaveroSoffieApp \
             -configuration "${{ inputs.configuration }}" \
             -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' \
@@ -236,10 +250,17 @@ jobs:
 
       - name: Verify Simulator Bundle & Package .zip
         run: |
-          APP_PATH="/tmp/SimDerivedData/Build/Products/${{ inputs.configuration }}-iphonesimulator/SaveroSoffie.app"
+          PRODUCTS_DIR="/tmp/SimDerivedData/Build/Products/${{ inputs.configuration }}-iphonesimulator"
+          APP_PATH="$PRODUCTS_DIR/SaveroSoffie.app"
           if [ ! -d "$APP_PATH" ]; then
             echo "::error::SaveroSoffie.app tidak ditemukan di $APP_PATH"
+            ls -la "$PRODUCTS_DIR" || true
             exit 1
+          fi
+
+          # Pastikan SwiftPM resource bundle ikut berada di dalam .app agar Bundle.module tidak crash
+          if [ ! -d "$APP_PATH/SaveroSoffie_SaveroSoffie.bundle" ] && [ -d "$PRODUCTS_DIR/SaveroSoffie_SaveroSoffie.bundle" ]; then
+            cp -R "$PRODUCTS_DIR/SaveroSoffie_SaveroSoffie.bundle" "$APP_PATH/"
           fi
 
           echo "=== Verifikasi Binary & SDK ==="
