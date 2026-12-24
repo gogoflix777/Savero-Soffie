@@ -11,7 +11,7 @@ use savero_backend::youtube_music::YouTubeMusicClient;
 use savero_core::config::AppConfig;
 use savero_core::models::{
     AuthSession, CallSessionRecord, ChatMessageRecord, ChatThreadKind, CinemaCatalogItem,
-    CinemaCommentRow, CinemaMediaType, CinemaPlaybackItem, CinemaTitleDetail,
+    CinemaCommentRow, CinemaEpisodeItem, CinemaMediaType, CinemaPlaybackItem, CinemaTitleDetail,
     CinemaWatchProgressRow, CoupleMusicTrackRow, CoupleProfile, CoupleReminderItem, CycleRecord,
     DailyCheckin, DailyHeartProgressRow, DesktopTab, EmbedProviderId, GalleryMemoryItem,
     ListenTogetherPacket, MusicListeningStateRow, MusicPlayHistoryRow, MusicPlayerSkin,
@@ -25,6 +25,7 @@ pub struct AppState {
     pub config: Signal<AppConfig>,
     pub local_port: Signal<u16>,
     pub prefs: Signal<DesktopPreferences>,
+    pub theme_cloud_synced: Signal<bool>,
 
     // Auth & Session
     pub bootstrapping: Signal<bool>,
@@ -73,7 +74,7 @@ pub struct AppState {
     pub jam_session_id: Signal<Option<String>>,
     pub music_right_open: Signal<bool>,
 
-    // Cinema (Netflix Desktop)
+    // Cinema (Netflix Desktop + Dedicated Laman Player)
     pub trending_movies: Signal<Vec<CinemaCatalogItem>>,
     pub trending_tv: Signal<Vec<CinemaCatalogItem>>,
     pub popular_anime: Signal<Vec<CinemaCatalogItem>>,
@@ -88,6 +89,13 @@ pub struct AppState {
     pub active_playback: Signal<Option<CinemaPlaybackItem>>,
     pub active_provider: Signal<EmbedProviderId>,
     pub cinema_pip_mode: Signal<bool>,
+    pub cinema_fullscreen: Signal<bool>,
+    pub cinema_watch_detail: Signal<Option<CinemaTitleDetail>>,
+    pub cinema_watch_episodes: Signal<Vec<CinemaEpisodeItem>>,
+    pub cinema_watch_season: Signal<i32>,
+    pub cinema_watch_related: Signal<Vec<CinemaCatalogItem>>,
+    pub cinema_watch_comments: Signal<Vec<CinemaCommentRow>>,
+    pub cinema_floating_reactions: Signal<Vec<(u64, String)>>,
     pub cinema_current_sec: Signal<f64>,
     pub cinema_duration_sec: Signal<f64>,
     pub external_subs: Signal<Vec<CinemaExternalSubtitleTrack>>,
@@ -95,7 +103,9 @@ pub struct AppState {
     pub selected_sub_id: Signal<Option<String>>,
     pub watch_together_session_id: Signal<Option<String>>,
 
-    // Us & Agenda
+    // Us & Agenda (Kita Hub Parity)
+    pub anniversary_date: Signal<String>,
+    pub my_mood: Signal<String>,
     pub daily_checkins: Signal<Vec<DailyCheckin>>,
     pub gallery_memories: Signal<Vec<GalleryMemoryItem>>,
     pub heart_progress: Signal<Vec<DailyHeartProgressRow>>,
@@ -123,6 +133,7 @@ impl AppState {
             config: Signal::new(config),
             local_port: Signal::new(local_port),
             prefs: Signal::new(prefs),
+            theme_cloud_synced: Signal::new(false),
 
             bootstrapping: Signal::new(true),
             session: Signal::new(None),
@@ -182,6 +193,13 @@ impl AppState {
             active_playback: Signal::new(None),
             active_provider: Signal::new(default_provider),
             cinema_pip_mode: Signal::new(false),
+            cinema_fullscreen: Signal::new(false),
+            cinema_watch_detail: Signal::new(None),
+            cinema_watch_episodes: Signal::new(Vec::new()),
+            cinema_watch_season: Signal::new(1),
+            cinema_watch_related: Signal::new(Vec::new()),
+            cinema_watch_comments: Signal::new(Vec::new()),
+            cinema_floating_reactions: Signal::new(Vec::new()),
             cinema_current_sec: Signal::new(0.0),
             cinema_duration_sec: Signal::new(0.0),
             external_subs: Signal::new(Vec::new()),
@@ -189,6 +207,8 @@ impl AppState {
             selected_sub_id: Signal::new(None),
             watch_together_session_id: Signal::new(None),
 
+            anniversary_date: Signal::new("2026-08-26".to_owned()),
+            my_mood: Signal::new("bahagia".to_owned()),
             daily_checkins: Signal::new(Vec::new()),
             gallery_memories: Signal::new(Vec::new()),
             heart_progress: Signal::new(Vec::new()),
@@ -235,9 +255,72 @@ impl AppState {
         });
     }
 
+    pub fn trigger_cinema_reaction(mut self, emoji: &str, broadcast: bool) {
+        let id = chrono::Utc::now().timestamp_millis().unsigned_abs();
+        let em = emoji.to_owned();
+        self.cinema_floating_reactions
+            .write()
+            .push((id, em.clone()));
+        spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(1900)).await;
+            self.cinema_floating_reactions
+                .write()
+                .retain(|(rid, _)| *rid != id);
+        });
+
+        if broadcast
+            && let (Some(item), Some(prof), Some(rt)) = (
+                (self.active_playback)(),
+                (self.profile)(),
+                (self.realtime_handle)(),
+            )
+        {
+            let sid =
+                (self.watch_together_session_id)().unwrap_or_else(|| "couple-watch".to_owned());
+            let pkt = WatchTogetherPacket {
+                session_id: sid,
+                action: "reaction".to_owned(),
+                media_type: item.media_type.as_str().to_owned(),
+                external_id: item.external_id(),
+                tmdb_id: item.tmdb_id,
+                imdb_id: item.imdb_id,
+                mal_id: item.mal_id,
+                title: item.title,
+                poster_path: item.poster_path,
+                season: item.season,
+                episode: item.episode,
+                provider_id: (self.active_provider)().as_str().to_owned(),
+                position_sec: (self.cinema_current_sec)(),
+                anchor_ms: chrono::Utc::now().timestamp_millis() as f64,
+                is_playing: true,
+                reaction_emoji: Some(em),
+                updated_by: prof.as_str().to_owned(),
+                sent_at_ms: chrono::Utc::now().timestamp_millis() as f64,
+            };
+            if let Ok(val) = serde_json::to_value(pkt) {
+                rt.send_broadcast("cinema_watch_sync", val);
+            }
+        }
+    }
+
+    /// Saves preferences per active couple profile locally AND syncs theme + chat wallpaper to Supabase.
     pub fn save_prefs(mut self, next: DesktopPreferences) {
-        let _ = storage::save_preferences(&next);
+        let prof = (self.profile)();
+        if let Some(p) = prof {
+            let _ = storage::save_preferences_for(p, &next);
+        } else {
+            let _ = storage::save_preferences(&next);
+        }
+        let theme_snapshot = next.theme.clone();
         self.prefs.set(next);
+
+        if let (Some(supa), Some(p)) = ((self.supabase)(), prof) {
+            spawn(async move {
+                if supa.upsert_profile_theme(p, &theme_snapshot).await.is_ok() {
+                    self.theme_cloud_synced.set(true);
+                }
+            });
+        }
     }
 
     pub fn hydrate_after_auth(mut self, sess: AuthSession) {
@@ -250,6 +333,11 @@ impl AppState {
         spawn(async move {
             match auth.fetch_bound_profile(&sess).await {
                 Ok(Some(prof)) => {
+                    // Instant per-account local theme restore before network completes
+                    let local_prof_prefs = storage::load_preferences_for(prof);
+                    self.active_provider
+                        .set(local_prof_prefs.preferred_provider);
+                    self.prefs.set(local_prof_prefs);
                     self.profile.set(Some(prof));
                     self.needs_profile_claim.set(false);
                     self.start_realtime_and_load_all(supa, prof).await;
@@ -268,6 +356,31 @@ impl AppState {
     pub async fn start_realtime_and_load_all(mut self, supa: SupabaseClient, prof: CoupleProfile) {
         let cfg = (self.config)();
         let token = (self.session)().map(|s| s.access_token).unwrap_or_default();
+
+        // 0. Per-account Supabase cloud theme sync (each account keeps its own theme & wallpaper!)
+        let supa_theme = supa.clone();
+        spawn(async move {
+            match supa_theme.load_profile_theme(prof).await {
+                Ok(Some(cloud_theme)) => {
+                    let mut next = storage::load_preferences_for(prof);
+                    next.theme = cloud_theme;
+                    let _ = storage::save_preferences_for(prof, &next);
+                    self.prefs.set(next);
+                    self.theme_cloud_synced.set(true);
+                }
+                Ok(None) => {
+                    let current_theme = (self.prefs)().theme;
+                    if supa_theme
+                        .upsert_profile_theme(prof, &current_theme)
+                        .await
+                        .is_ok()
+                    {
+                        self.theme_cloud_synced.set(true);
+                    }
+                }
+                Err(_) => {}
+            }
+        });
 
         // 1. Start resilient Phoenix Realtime WebSocket (shares `couple-ephemeral-chat` with iOS!)
         let rt = spawn_realtime(cfg.clone(), token);
@@ -298,6 +411,16 @@ impl AppState {
                             if let Ok(rows) = supa_rt.load_latest_cinema_comments(24).await {
                                 self.latest_comments.set(rows);
                             }
+                            if let Some(item) = (self.active_playback)()
+                                && let Ok(wc) = supa_rt
+                                    .load_cinema_comments_for(
+                                        item.media_type.as_str(),
+                                        &item.external_id(),
+                                    )
+                                    .await
+                            {
+                                self.cinema_watch_comments.set(wc);
+                            }
                         }
                         "music_listening_state" => {
                             self.reload_partner_listening(&supa_rt, prof).await;
@@ -305,6 +428,17 @@ impl AppState {
                         "daily_checkins" => {
                             if let Ok(rows) = supa_rt.load_daily_checkins(24).await {
                                 self.daily_checkins.set(rows);
+                            }
+                        }
+                        "profile_theme_preferences" => {
+                            if let Ok(Some(cloud_theme)) = supa_rt.load_profile_theme(prof).await {
+                                let mut next = (self.prefs)();
+                                if next.theme != cloud_theme {
+                                    next.theme = cloud_theme;
+                                    let _ = storage::save_preferences_for(prof, &next);
+                                    self.prefs.set(next);
+                                    self.theme_cloud_synced.set(true);
+                                }
                             }
                         }
                         _ => {}
@@ -363,6 +497,10 @@ impl AppState {
         spawn(async move {
             let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
             if let Ok(ch) = s3.load_daily_checkins(24).await {
+                if let Some(my_last) = ch.iter().find(|c| c.profile == prof) {
+                    self.my_mood
+                        .set(mood_to_slug(&my_last.expression).to_owned());
+                }
                 self.daily_checkins.set(ch);
             }
             if let Ok(gal) = s3.load_gallery_memories(40).await {
@@ -469,6 +607,7 @@ impl AppState {
                     && !pkt.updated_by.eq_ignore_ascii_case(my_profile.as_str())
                 {
                     if let Some(emoji) = pkt.reaction_emoji {
+                        self.trigger_cinema_reaction(&emoji, false);
                         self.show_toast(format!("{}: {emoji}", pkt.updated_by));
                     } else if pkt.action == "open" || pkt.action == "auto_open_call" {
                         let item = CinemaPlaybackItem {
@@ -558,6 +697,7 @@ impl AppState {
         }
     }
 
+    /// Opens the dedicated Cinema Watch Page ("Laman Player") first — NEVER jumps directly to bare fullscreen.
     pub fn open_cinema_player(mut self, item: CinemaPlaybackItem, broadcast_if_together: bool) {
         let is_together = (self.watch_together_session_id)().is_some()
             || (self.active_call)()
@@ -578,6 +718,8 @@ impl AppState {
 
         self.active_provider.set(provider);
         self.cinema_pip_mode.set(false);
+        self.cinema_fullscreen.set(false);
+        self.cinema_watch_season.set(item.season.max(1));
         self.cinema_current_sec.set(item.start_at_seconds);
         self.external_subs.set(Vec::new());
         self.active_sub_cues.set(Vec::new());
@@ -585,11 +727,40 @@ impl AppState {
         self.active_playback.set(Some(item.clone()));
         self.detail_modal.set(None);
 
-        // Background fetch OpenSubtitles v3 -> v2 fallback and auto-select ID/EN
+        // Background hydrate Watch Page metadata: full detail, active season episodes, related, comments & OpenSubtitles
         let tmdb = (self.tmdb)();
         let pref_lang = (self.prefs)().auto_subtitle_lang.clone();
         let item_sub = item.clone();
+        let supa_opt = (self.supabase)();
         spawn(async move {
+            // 1. Title detail + episodes + More Like This for Laman Player tabs
+            if let Some(tid) = item_sub.tmdb_id.filter(|id| *id > 0)
+                && let Ok((detail, related)) =
+                    tmdb.fetch_title_detail(item_sub.media_type, tid).await
+            {
+                let season_eps =
+                    if item_sub.media_type != CinemaMediaType::Movie && item_sub.season > 1 {
+                        tmdb.fetch_season_episodes(tid, item_sub.season)
+                            .await
+                            .unwrap_or_else(|_| detail.episodes.clone())
+                    } else {
+                        detail.episodes.clone()
+                    };
+                self.cinema_watch_episodes.set(season_eps);
+                self.cinema_watch_detail.set(Some(detail));
+                self.cinema_watch_related.set(related);
+            }
+
+            // 2. Live couple comments for this title
+            if let Some(supa_c) = supa_opt
+                && let Ok(cm) = supa_c
+                    .load_cinema_comments_for(item_sub.media_type.as_str(), &item_sub.external_id())
+                    .await
+            {
+                self.cinema_watch_comments.set(cm);
+            }
+
+            // 3. OpenSubtitles v3 -> v2 external auto-subtitle cascade
             let tracks = tmdb.fetch_external_subtitles(&item_sub).await;
             if let Some(best) = tracks
                 .iter()
@@ -653,5 +824,16 @@ impl AppState {
                 }
             }
         }
+    }
+}
+
+pub fn mood_to_slug(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "rindu" | "gemas-sayang" => "gemas-sayang",
+        "tenang" | "serius" => "serius",
+        "semangat" => "semangat",
+        "lelah" | "mengantuk" => "mengantuk",
+        "sedih" => "sedih",
+        _ => "bahagia",
     }
 }

@@ -368,19 +368,109 @@ impl DerivedPalette {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WallpaperOption {
+    pub id: &'static str,
+    pub label: &'static str,
+}
+
+/// Exact Chat Wallpaper presets matching iOS `ChatWallpaperPreset` in `ThemeEngine.swift`.
+pub const CHAT_WALLPAPERS: [WallpaperOption; 7] = [
+    WallpaperOption {
+        id: "none",
+        label: "Polos",
+    },
+    WallpaperOption {
+        id: "softDoodle",
+        label: "Pola Halus",
+    },
+    WallpaperOption {
+        id: "twilight",
+        label: "Twilight",
+    },
+    WallpaperOption {
+        id: "sakuraSilk",
+        label: "Sakura",
+    },
+    WallpaperOption {
+        id: "oceanMist",
+        label: "Ocean",
+    },
+    WallpaperOption {
+        id: "forestCalm",
+        label: "Forest",
+    },
+    WallpaperOption {
+        id: "warmSand",
+        label: "Sand",
+    },
+];
+
+/// Exact 1:1 iOS `ThemeEngine.accentSwatches`.
+pub const ACCENT_SWATCHES: [(&str, RgbColor); 7] = [
+    ("iOS Blue", RgbColor::new(0, 122, 255)),
+    ("Sakura", RgbColor::new(235, 92, 114)),
+    ("Emerald", RgbColor::new(48, 209, 88)),
+    ("Violet", RgbColor::new(191, 90, 242)),
+    ("Cyan", RgbColor::new(50, 210, 242)),
+    ("Coral", RgbColor::new(255, 107, 91)),
+    ("Amber", RgbColor::new(255, 179, 0)),
+];
+
+/// Exact 1:1 iOS `ThemeEngine.primarySwatches`.
+pub const PRIMARY_SWATCHES: [(&str, RgbColor); 7] = [
+    ("Charcoal", RgbColor::new(20, 19, 18)),
+    ("OLED", RgbColor::new(10, 10, 12)),
+    ("Midnight", RgbColor::new(13, 27, 42)),
+    ("Forest", RgbColor::new(16, 26, 22)),
+    ("Espresso", RgbColor::new(31, 23, 20)),
+    ("Linen", RgbColor::new(250, 247, 242)),
+    ("Porcelain", RgbColor::new(255, 255, 255)),
+];
+
+fn default_theme_mode() -> String {
+    "dark".to_owned()
+}
+
+fn default_chat_wallpaper() -> String {
+    "none".to_owned()
+}
+
+const fn default_wallpaper_dimming() -> u8 {
+    20
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesktopThemeSettings {
     pub preset_id: String,
+    #[serde(default = "default_theme_mode")]
+    pub theme_mode: String,
     pub custom_primary_hex: Option<String>,
     pub custom_accent_hex: Option<String>,
+    #[serde(default)]
+    pub custom_secondary_hex: Option<String>,
+    #[serde(default)]
+    pub use_custom_surface: bool,
+    #[serde(default)]
+    pub custom_surface_hex: Option<String>,
+    #[serde(default = "default_chat_wallpaper")]
+    pub chat_wallpaper: String,
+    #[serde(default = "default_wallpaper_dimming")]
+    pub wallpaper_dimming: u8,
 }
 
 impl Default for DesktopThemeSettings {
     fn default() -> Self {
         Self {
             preset_id: "warm-charcoal".to_owned(),
+            theme_mode: "dark".to_owned(),
             custom_primary_hex: None,
             custom_accent_hex: None,
+            custom_secondary_hex: None,
+            use_custom_surface: false,
+            custom_surface_hex: None,
+            chat_wallpaper: "none".to_owned(),
+            wallpaper_dimming: 20,
         }
     }
 }
@@ -403,7 +493,70 @@ impl DesktopThemeSettings {
             .as_deref()
             .and_then(RgbColor::from_hex)
             .unwrap_or(base.accent);
-        DerivedPalette::derive(primary, accent, Some(base.secondary), None)
+        let secondary = self
+            .custom_secondary_hex
+            .as_deref()
+            .and_then(RgbColor::from_hex)
+            .unwrap_or(base.secondary);
+        let surface_override = if self.use_custom_surface {
+            self.custom_surface_hex
+                .as_deref()
+                .and_then(RgbColor::from_hex)
+        } else {
+            None
+        };
+        DerivedPalette::derive(primary, accent, Some(secondary), surface_override)
+    }
+
+    /// Generates CSS background style for the selected iOS Chat Wallpaper preset.
+    #[must_use]
+    pub fn chat_wallpaper_css(&self) -> String {
+        let is_light = self.resolve().is_light;
+        match self.chat_wallpaper.as_str() {
+            "twilight" => {
+                if is_light {
+                    "linear-gradient(135deg, #EBF0FF 0%, #F5E8FC 100%)".to_owned()
+                } else {
+                    "linear-gradient(135deg, #0F1429 0%, #241438 100%)".to_owned()
+                }
+            }
+            "sakuraSilk" => {
+                if is_light {
+                    "linear-gradient(135deg, #FFF0F5 0%, #FFF7ED 100%)".to_owned()
+                } else {
+                    "linear-gradient(135deg, #2B121F 0%, #170F1C 100%)".to_owned()
+                }
+            }
+            "oceanMist" => {
+                if is_light {
+                    "linear-gradient(180deg, #E6F7FF 0%, #EDF2FC 100%)".to_owned()
+                } else {
+                    "linear-gradient(180deg, #0A1F30 0%, #0F1221 100%)".to_owned()
+                }
+            }
+            "forestCalm" => {
+                if is_light {
+                    "linear-gradient(135deg, #E8F7ED 0%, #F5FAF2 100%)".to_owned()
+                } else {
+                    "linear-gradient(135deg, #0D211A 0%, #0A1412 100%)".to_owned()
+                }
+            }
+            "warmSand" => {
+                if is_light {
+                    "linear-gradient(135deg, #F7F0E3 0%, #FCF7ED 100%)".to_owned()
+                } else {
+                    "linear-gradient(135deg, #261C14 0%, #17120F 100%)".to_owned()
+                }
+            }
+            "softDoodle" => {
+                if is_light {
+                    "radial-gradient(rgba(20, 19, 18, 0.065) 1px, transparent 1px)".to_owned()
+                } else {
+                    "radial-gradient(rgba(245, 244, 242, 0.07) 1px, transparent 1px)".to_owned()
+                }
+            }
+            _ => "var(--canvas)".to_owned(),
+        }
     }
 }
 

@@ -1,4 +1,6 @@
-//! Uniform 1.6px-stroke SVG icon set + animated vector Streak Flame + Equalizer + Vinyl Tonearm.
+//! Uniform 1.6px-stroke SVG icon set with animated Streak Flame, Equalizer,
+//! Morphing Play/Pause, Vinyl Tonearm, and Interactive Triple-Wave Liquid Heart.
+//!
 //! Strictly zero emoji icons in UI chrome (`unslop` + `impeccable` craft floor + Apple HIG).
 
 use dioxus::prelude::*;
@@ -44,7 +46,6 @@ pub const ICON_PHONE: &str = r#"<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.7
 pub const ICON_VIDEO: &str =
     r#"<polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/>"#;
 pub const ICON_PLAY: &str = r#"<polygon points="6 4 20 12 6 20 6 4"/>"#;
-pub const ICON_PAUSE: &str = r#"<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>"#;
 pub const ICON_SKIP_PREV: &str =
     r#"<polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/>"#;
 pub const ICON_SKIP_NEXT: &str =
@@ -67,6 +68,7 @@ pub const ICON_DOWNLOAD: &str = r#"<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2
 pub const ICON_SUBTITLES: &str = r#"<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 15h4M15 15h2M7 11h2M13 11h4"/>"#;
 pub const ICON_PIP: &str = r#"<rect x="2" y="4" width="20" height="16" rx="2"/><rect x="11" y="11" width="8" height="6" rx="1"/>"#;
 pub const ICON_FULLSCREEN: &str = r#"<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>"#;
+pub const ICON_EXIT_FULLSCREEN: &str = r#"<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/>"#;
 pub const ICON_SHARE: &str = r#"<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>"#;
 pub const ICON_BACK: &str = r#"<polyline points="15 18 9 12 15 6"/>"#;
 pub const ICON_REPLY: &str =
@@ -91,6 +93,142 @@ pub const ICON_SLASH: &str =
     r#"<rect x="3" y="3" width="18" height="18" rx="3"/><line x1="15" y1="8" x2="9" y2="16"/>"#;
 pub const ICON_SERVER: &str = r#"<rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/>"#;
 pub const ICON_STAR: &str = r#"<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>"#;
+pub const ICON_SMILE: &str = r#"<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/>"#;
+pub const ICON_CLOUD_CHECK: &str = r#"<path d="M20 16.58A5 5 0 0 0 18 7h-1.26A8 8 0 1 0 4 15.25"/><polyline points="9 15 11.5 17.5 16 12.5"/>"#;
+pub const ICON_PALETTE: &str = r#"<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>"#;
+pub const ICON_WALLPAPER: &str = r#"<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>"#;
+pub const ICON_ROTATE_CCW: &str =
+    r#"<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>"#;
+
+/// Smooth morphing Play ↔ Pause icon (dual layered crossfade + scale + slight spring rotate).
+#[component]
+pub fn MorphPlayPauseSvg(is_playing: bool, #[props(default = 15)] size: u32) -> Element {
+    let cls = if is_playing {
+        "morph-pp is-playing"
+    } else {
+        "morph-pp"
+    };
+    rsx! {
+        span { class: "{cls}", style: "width:{size}px;height:{size}px;",
+            svg {
+                class: "morph-pp-play",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 24 24",
+                fill: "currentColor",
+                polygon { points: "6,4 20,12 6,20" }
+            }
+            svg {
+                class: "morph-pp-pause",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 24 24",
+                fill: "currentColor",
+                rect { x: "5", y: "4", width: "4.8", height: "16", rx: "1.4" }
+                rect { x: "14.2", y: "4", width: "4.8", height: "16", rx: "1.4" }
+            }
+        }
+    }
+}
+
+/// Interactive Triple-Wave Glass Liquid Heart SVG (1:1 visual spirit of iOS `InteractiveLiquidHeartView.swift`).
+#[component]
+pub fn InteractiveLiquidHeartSvg(
+    percentage: f64,
+    #[props(default = false)] is_full_glow: bool,
+    #[props(default = 0)] pulse_token: u32,
+) -> Element {
+    let pct = percentage.clamp(0.0, 100.0);
+    // Heart interior spans y = 14 (top) to y = 104 (tip) in 120x114 viewBox
+    let liquid_y = 104.0 - (pct / 100.0) * 88.0;
+    let stage_cls = if is_full_glow {
+        "liquid-heart-wrap full-glow"
+    } else {
+        "liquid-heart-wrap"
+    };
+    let heart_path = "M60 103 C57 100 12 72 12 38 C12 20 25 10 41 10 C50 10 56 15 60 22 C64 15 70 10 79 10 C95 10 108 20 108 38 C108 72 63 100 60 103 Z";
+
+    rsx! {
+        div {
+            class: "{stage_cls}",
+            svg {
+                key: "lh-pulse-{pulse_token}",
+                class: if pulse_token > 0 { "liquid-heart-svg jelly-pop" } else { "liquid-heart-svg" },
+                view_box: "0 0 120 114",
+                width: "108",
+                height: "102",
+                defs {
+                    clipPath { id: "savero-heart-clip",
+                        path { d: "{heart_path}" }
+                    }
+                    linearGradient { id: "savero-heart-fill", x1: "0%", y1: "0%", x2: "0%", y2: "100%",
+                        stop { offset: "0%", stop_color: "var(--accent)", stop_opacity: "0.95" }
+                        stop { offset: "100%", stop_color: "color-mix(in srgb, var(--accent) 72%, #5A1224)", stop_opacity: "1" }
+                    }
+                    linearGradient { id: "savero-heart-glass", x1: "0%", y1: "0%", x2: "100%", y2: "100%",
+                        stop { offset: "0%", stop_color: "#FFFFFF", stop_opacity: "0.34" }
+                        stop { offset: "45%", stop_color: "#FFFFFF", stop_opacity: "0.05" }
+                        stop { offset: "100%", stop_color: "#FFFFFF", stop_opacity: "0.14" }
+                    }
+                }
+                // Frosted Glass Heart Vessel Base
+                path {
+                    d: "{heart_path}",
+                    fill: "color-mix(in srgb, var(--ink) 7%, var(--canvas))",
+                }
+                // Clipped Triple-Wave Animated Liquid
+                g { clip_path: "url(#savero-heart-clip)",
+                    g {
+                        style: "transform:translateY({liquid_y:.1}px);transition:transform 460ms var(--ease-apple);",
+                        // Back Wave
+                        path {
+                            class: "lh-wave lh-wave-back",
+                            d: "M-120 4 Q-90 -4 -60 4 T0 4 T60 4 T120 4 T180 4 T240 4 L240 130 L-120 130 Z",
+                            fill: "color-mix(in srgb, var(--accent) 44%, transparent)",
+                        }
+                        // Mid Wave
+                        path {
+                            class: "lh-wave lh-wave-mid",
+                            d: "M-120 6 Q-90 12 -60 6 T0 6 T60 6 T120 6 T180 6 T240 6 L240 130 L-120 130 Z",
+                            fill: "color-mix(in srgb, var(--accent) 68%, transparent)",
+                        }
+                        // Front Primary Wave
+                        path {
+                            class: "lh-wave lh-wave-front",
+                            d: "M-120 5 Q-90 -3 -60 5 T0 5 T60 5 T120 5 T180 5 T240 5 L240 130 L-120 130 Z",
+                            fill: "url(#savero-heart-fill)",
+                        }
+                    }
+                    // Top Specular Gloss Arc
+                    path {
+                        d: "M24 35 C24 22 34 17 44 18 C36 22 30 29 29 39 Z",
+                        fill: "#FFFFFF",
+                        opacity: "0.38",
+                    }
+                }
+                // Outer Glass Rim Specular Stroke
+                path {
+                    d: "{heart_path}",
+                    fill: "url(#savero-heart-glass)",
+                    stroke: if is_full_glow { "var(--secondary-accent)" } else { "var(--glass-border)" },
+                    stroke_width: "1.8",
+                }
+                // Centered Monospace Percentage Readout
+                text {
+                    x: "60",
+                    y: "62",
+                    text_anchor: "middle",
+                    fill: if pct >= 46.0 { "#FFFFFF" } else { "var(--ink)" },
+                    font_size: "17",
+                    font_weight: "700",
+                    font_family: "var(--font-sans)",
+                    style: "font-variant-numeric:tabular-nums;text-shadow:0 1px 6px rgba(0,0,0,0.45);",
+                    "{pct:.0}%"
+                }
+            }
+        }
+    }
+}
 
 /// Animated TikTok-style multi-layer vector Streak Flame SVG.
 #[component]

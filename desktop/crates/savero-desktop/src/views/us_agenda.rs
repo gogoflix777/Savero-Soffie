@@ -1,21 +1,60 @@
-//! macOS Grouped Workspaces for Kita (Us), Agenda, and System Settings (Color Studio + Auto-Updater).
-//! Zero nested cards — uses macOS inset grouped list dividers & custom themed controls.
+//! macOS Grouped Workspaces for Kita (Us), Agenda, and System Settings (1:1 iOS Color + Wallpaper Studio).
+//! Zero nested cards — macOS inset grouped dividers, animated triple-wave Liquid Heart,
+//! live ticking Anniversary Counter, 3x2 Chibi Mood Selector, and per-account cloud theme sync.
 
 use crate::icons::{
-    ICON_CALENDAR, ICON_CLOSE, ICON_DOWNLOAD, ICON_HEART, ICON_LOGOUT, ICON_PLUS, ICON_REFRESH,
+    ICON_CALENDAR, ICON_CLOSE, ICON_CLOUD_CHECK, ICON_DOWNLOAD, ICON_LOGOUT, ICON_PALETTE,
+    ICON_PLUS, ICON_REFRESH, ICON_ROTATE_CCW, ICON_WALLPAPER, InteractiveLiquidHeartSvg,
     StreakFlameSvg, SvgIcon,
 };
-use crate::state::AppState;
+use crate::state::{AppState, mood_to_slug};
 use dioxus::prelude::*;
 use savero_backend::auth::AuthClient;
 use savero_backend::updater::{self, UpdateCheckOutcome};
-use savero_core::models::{CoupleProfile, GalleryMemoryItem, WishlistPlace};
-use savero_core::theme::CURATED_PRESETS;
+use savero_core::models::{CoupleProfile, WishlistPlace};
+use savero_core::theme::{ACCENT_SWATCHES, CHAT_WALLPAPERS, CURATED_PRESETS, PRIMARY_SWATCHES};
+
+const MOOD_OPTIONS: [(&str, &str); 6] = [
+    ("bahagia", "Senang"),
+    ("gemas-sayang", "Rindu"),
+    ("serius", "Tenang"),
+    ("semangat", "Semangat"),
+    ("mengantuk", "Lelah"),
+    ("sedih", "Sedih"),
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MemoryFilter {
+    All,
+    Instant,
+    Chat,
+}
+
+#[derive(Clone, PartialEq)]
+struct MemoryLightboxData {
+    url: String,
+    caption: String,
+    subtitle: String,
+    badge: &'static str,
+}
 
 #[component]
 pub fn UsWorkspaceView() -> Element {
     let mut state = use_context::<AppState>();
-    let mut lightbox_memory = use_signal(|| Option::<GalleryMemoryItem>::None);
+    let mut lightbox = use_signal(|| Option::<MemoryLightboxData>::None);
+    let mut memory_filter = use_signal(|| MemoryFilter::All);
+    let mut heart_pulse = use_signal(|| 0u32);
+    let mut now_secs = use_signal(|| chrono::Utc::now().timestamp());
+
+    // Live 1-second Anniversary Timer (matches iOS KitaHubView.swift TimelineView)
+    use_effect(move || {
+        spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                now_secs.set(chrono::Utc::now().timestamp());
+            }
+        });
+    });
 
     let checkins = (state.daily_checkins)();
     let memories = (state.gallery_memories)();
@@ -23,6 +62,15 @@ pub fn UsWorkspaceView() -> Element {
     let briefing = (state.morning_briefing)();
     let briefing_dismissed = (state.briefing_dismissed)();
     let me = (state.profile)().unwrap_or(CoupleProfile::Savero);
+    let partner = me.partner();
+    let my_mood = (state.my_mood)();
+    let anniv_str = (state.anniversary_date)();
+
+    let partner_mood = checkins
+        .iter()
+        .find(|c| c.profile == partner)
+        .map(|c| mood_to_slug(&c.expression))
+        .unwrap_or("bahagia");
 
     let my_heart_pct = hearts
         .iter()
@@ -31,27 +79,69 @@ pub fn UsWorkspaceView() -> Element {
         .unwrap_or(0.0);
     let partner_heart_pct = hearts
         .iter()
-        .find(|h| h.profile.eq_ignore_ascii_case(me.partner().as_str()))
+        .find(|h| h.profile.eq_ignore_ascii_case(partner.as_str()))
         .map(|h| h.percentage)
         .unwrap_or(0.0);
 
+    let (days, hours, mins, secs) = compute_together_elapsed(&anniv_str, now_secs());
+
     let fill_my_heart = move |_| {
-        let Some(supa) = (state.supabase)() else {
-            return;
-        };
+        heart_pulse.set(heart_pulse().wrapping_add(1));
         let next = (my_heart_pct + 20.0).min(100.0);
         let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
-        spawn(async move {
-            if supa.upsert_heart_progress(me, &today, next).await.is_ok()
-                && let Ok(rows) = supa.load_heart_progress(&today).await
-            {
-                state.heart_progress.set(rows);
-            }
-        });
+        // Optimistic immediate liquid wave rise
+        let mut updated = (state.heart_progress)();
+        if let Some(row) = updated
+            .iter_mut()
+            .find(|h| h.profile.eq_ignore_ascii_case(me.as_str()))
+        {
+            row.percentage = next;
+        } else {
+            updated.push(savero_core::models::DailyHeartProgressRow {
+                profile: me.as_str().to_owned(),
+                progress_date: today.clone(),
+                percentage: next,
+            });
+        }
+        state.heart_progress.set(updated);
+
+        if let Some(supa) = (state.supabase)() {
+            spawn(async move {
+                if supa.upsert_heart_progress(me, &today, next).await.is_ok()
+                    && let Ok(rows) = supa.load_heart_progress(&today).await
+                {
+                    state.heart_progress.set(rows);
+                }
+            });
+        }
     };
 
+    let reset_my_heart = move |_| {
+        heart_pulse.set(heart_pulse().wrapping_add(1));
+        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+        let mut updated = (state.heart_progress)();
+        if let Some(row) = updated
+            .iter_mut()
+            .find(|h| h.profile.eq_ignore_ascii_case(me.as_str()))
+        {
+            row.percentage = 0.0;
+        }
+        state.heart_progress.set(updated);
+        if let Some(supa) = (state.supabase)() {
+            spawn(async move {
+                let _ = supa.upsert_heart_progress(me, &today, 0.0).await;
+            });
+        }
+    };
+
+    let instant_with_photos: Vec<_> = checkins
+        .iter()
+        .filter(|c| c.signed_photo_url.is_some())
+        .collect();
+    let total_photos = instant_with_photos.len() + memories.len();
+
     rsx! {
-        div { class: "mac-page-scroll",
+        div { class: "mac-page-scroll stage-fade",
             div { class: "mac-page-header",
                 h1 { class: "mac-page-title", "Kita" }
                 span { class: "streak-chip tnum",
@@ -61,49 +151,126 @@ pub fn UsWorkspaceView() -> Element {
             }
 
             div { class: "split-workspace",
-                // LEFT COLUMN: Liquid Heart + Instant-Dismiss Morning Briefing
+                // LEFT COLUMN: Live Time Together Counter + 2.5D Chibi & Liquid Heart Stage + Briefing
                 div { style: "display:flex;flex-direction:column;gap:20px;min-width:0;",
+                    // 1. Live Ticking Anniversary Counter (Exact iOS KitaHubView Parity)
                     div { class: "panel-card",
-                        h2 { style: "font-size:16px;font-weight:600;", "Progres Hati Hari Ini" }
-
-                        div { class: "mac-inset-list",
-                            div { class: "mac-list-row", style: "flex-direction:column;align-items:stretch;gap:8px;",
-                                div { style: "display:flex;justify-content:space-between;align-items:baseline;",
-                                    span { style: "font-size:13px;color:var(--secondary-ink);", "{me.as_str()}" }
-                                    span { class: "tnum", style: "font-size:20px;font-weight:600;color:var(--accent);",
-                                        "{my_heart_pct:.0}%"
-                                    }
-                                }
-                                div { class: "nf-cw-bar-track", style: "height:5px;border-radius:99px;overflow:hidden;",
-                                    div { class: "nf-cw-bar-fill", style: "width:{my_heart_pct:.0}%;" }
-                                }
+                        div { style: "display:flex;align-items:baseline;justify-content:space-between;gap:8px;",
+                            span { style: "font-size:13px;font-weight:500;color:var(--secondary-ink);",
+                                "Waktu Bersama"
                             }
-                            div { class: "mac-list-row", style: "flex-direction:column;align-items:stretch;gap:8px;",
-                                div { style: "display:flex;justify-content:space-between;align-items:baseline;",
-                                    span { style: "font-size:13px;color:var(--secondary-ink);", "{me.partner().as_str()}" }
-                                    span { class: "tnum", style: "font-size:20px;font-weight:600;",
-                                        "{partner_heart_pct:.0}%"
-                                    }
-                                }
-                                div { class: "nf-cw-bar-track", style: "height:5px;border-radius:99px;overflow:hidden;",
-                                    div {
-                                        class: "nf-cw-bar-fill",
-                                        style: "width:{partner_heart_pct:.0}%;background:var(--secondary-accent);",
-                                    }
-                                }
+                            span { class: "tnum", style: "font-size:11px;color:var(--muted-ink);",
+                                "{format_indonesian_date(&anniv_str)}"
                             }
                         }
 
-                        button {
-                            class: "btn-primary",
-                            style: "width:100%;",
-                            onclick: fill_my_heart,
-                            SvgIcon { path: ICON_HEART, size: 15, filled: true }
-                            if my_heart_pct >= 100.0 { "Hati hari ini penuh" } else { "Isi Hati +20%" }
+                        div { class: "kita-counter-row",
+                            div { class: "kita-counter-col",
+                                span { class: "kita-counter-val accent tnum", "{days}" }
+                                span { class: "kita-counter-lbl", "Hari" }
+                            }
+                            div { class: "kita-counter-div" }
+                            div { class: "kita-counter-col",
+                                span { class: "kita-counter-val tnum", "{hours:02}" }
+                                span { class: "kita-counter-lbl", "Jam" }
+                            }
+                            div { class: "kita-counter-div" }
+                            div { class: "kita-counter-col",
+                                span { class: "kita-counter-val tnum", "{mins:02}" }
+                                span { class: "kita-counter-lbl", "Menit" }
+                            }
+                            div { class: "kita-counter-div" }
+                            div { class: "kita-counter-col",
+                                span { class: "kita-counter-val tnum", "{secs:02}" }
+                                span { class: "kita-counter-lbl", "Detik" }
+                            }
                         }
                     }
 
-                    // Morning Briefing Card (Instant dismiss without modal warning)
+                    // 2. Hybrid 2.5D Chibi Stage + Interactive Triple-Wave Liquid Heart + 3x2 Mood Grid
+                    div { class: "panel-card",
+                        div { class: "kita-chibi-stage",
+                            div { class: "kita-chibi-col",
+                                img {
+                                    class: "kita-chibi-img partner",
+                                    src: state.chibi_url(partner, partner_mood),
+                                }
+                                span { class: "truncate tnum", style: "font-size:12px;font-weight:500;text-align:center;",
+                                    "{partner.as_str()} · {partner_heart_pct:.0}%"
+                                }
+                            }
+
+                            button {
+                                class: "kita-heart-btn",
+                                title: if my_heart_pct >= 100.0 {
+                                    "Hati hari ini penuh!"
+                                } else {
+                                    "Klik untuk isi hati +20%"
+                                },
+                                onclick: fill_my_heart,
+                                InteractiveLiquidHeartSvg {
+                                    percentage: my_heart_pct,
+                                    is_full_glow: my_heart_pct >= 100.0 && partner_heart_pct >= 100.0,
+                                    pulse_token: heart_pulse(),
+                                }
+                            }
+
+                            div { class: "kita-chibi-col",
+                                img {
+                                    class: "kita-chibi-img mine",
+                                    src: state.chibi_url(me, &my_mood),
+                                }
+                                span { class: "truncate tnum", style: "font-size:12px;font-weight:500;text-align:center;",
+                                    "{me.as_str()} · {my_heart_pct:.0}%"
+                                }
+                            }
+                        }
+
+                        div { style: "display:flex;align-items:center;justify-content:center;gap:8px;font-size:12px;color:var(--secondary-ink);",
+                            span {
+                                if my_heart_pct >= 100.0 {
+                                    "Hati hari ini penuh · tersinkron dengan iPhone"
+                                } else {
+                                    "Klik hati cair di tengah untuk mengisi (+20%)"
+                                }
+                            }
+                            if my_heart_pct > 0.0 {
+                                button {
+                                    class: "icon-btn",
+                                    style: "width:24px;height:24px;",
+                                    title: "Reset hati hari ini",
+                                    onclick: reset_my_heart,
+                                    SvgIcon { path: ICON_ROTATE_CCW, size: 12 }
+                                }
+                            }
+                        }
+
+                        div { style: "height:1px;background:var(--separator);" }
+
+                        // Calm 3x2 Quick Mood Grid (live-updates My Chibi expression!)
+                        div { style: "display:flex;flex-direction:column;gap:8px;",
+                            span { style: "font-size:12px;font-weight:500;color:var(--secondary-ink);",
+                                "Suasana Hati {me.as_str()}"
+                            }
+                            div { class: "kita-mood-grid",
+                                for (slug, label) in MOOD_OPTIONS {
+                                    {
+                                        let selected = my_mood == slug;
+                                        rsx! {
+                                            button {
+                                                key: "mood-{slug}",
+                                                class: if selected { "kita-mood-btn active" } else { "kita-mood-btn" },
+                                                onclick: move |_| state.my_mood.set(slug.to_owned()),
+                                                "{label}"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. Morning Briefing Card (Instant dismiss without modal warning)
                     if !briefing_dismissed {
                         if let Some(br) = &briefing {
                             div { class: "panel-card anim-enter",
@@ -127,64 +294,102 @@ pub fn UsWorkspaceView() -> Element {
                     }
                 }
 
-                // RIGHT COLUMN: Instant Feed + Memories Gallery
+                // RIGHT COLUMN: Apple Photos-Style Unified Memories Gallery (Filter Pills: Semua | Instant | Chat)
                 div { style: "display:flex;flex-direction:column;gap:20px;min-width:0;",
                     div { class: "panel-card",
-                        h3 { style: "font-size:16px;font-weight:600;", "Instant Terbaru" }
-                        if checkins.is_empty() {
-                            span { style: "font-size:13px;color:var(--muted-ink);", "Belum ada Instant hari ini." }
-                        } else {
-                            div { style: "display:grid;grid-template-columns:repeat(auto-fill,minmax(196px,1fr));gap:12px;",
-                                for ch in checkins.iter().take(6) {
-                                    div {
-                                        key: "ch-{ch.id}",
-                                        style: "border-radius:10px;overflow:hidden;background:var(--canvas);border:1px solid var(--separator);min-width:0;",
-                                        if let Some(url) = &ch.signed_photo_url {
-                                            img {
-                                                src: "{url}",
-                                                style: "width:100%;height:172px;object-fit:cover;",
-                                            }
-                                        }
-                                        div { style: "padding:10px 12px;display:flex;flex-direction:column;gap:4px;",
-                                            div { style: "display:flex;justify-content:space-between;gap:8px;font-size:12px;",
-                                                span { style: "font-weight:600;", "{ch.profile.as_str()}" }
-                                                span { class: "tnum", style: "color:var(--muted-ink);", "{ch.log_date}" }
-                                            }
-                                            if let Some(txt) = &ch.diary_text {
-                                                span { class: "clamp-2", style: "font-size:12px;color:var(--secondary-ink);", "{txt}" }
-                                            }
-                                        }
+                        div { style: "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;",
+                            div { style: "display:flex;align-items:baseline;gap:8px;",
+                                h2 { style: "font-size:16px;font-weight:600;", "Galeri Kenangan" }
+                                span { class: "tnum", style: "font-size:12px;color:var(--muted-ink);",
+                                    "{total_photos} foto"
+                                }
+                            }
+                            div { style: "display:flex;gap:6px;",
+                                for (flt, lbl) in [
+                                    (MemoryFilter::All, "Semua"),
+                                    (MemoryFilter::Instant, "Instant"),
+                                    (MemoryFilter::Chat, "Chat"),
+                                ] {
+                                    button {
+                                        class: if memory_filter() == flt { "sp-pill active" } else { "sp-pill" },
+                                        onclick: move |_| memory_filter.set(flt),
+                                        "{lbl}"
                                     }
                                 }
                             }
                         }
-                    }
 
-                    div { class: "panel-card",
-                        h3 { style: "font-size:16px;font-weight:600;", "Galeri Kenangan" }
-                        if memories.is_empty() {
-                            span { style: "font-size:13px;color:var(--muted-ink);", "Belum ada foto kenangan tersimpan." }
+                        if total_photos == 0 {
+                            span { style: "font-size:13px;color:var(--muted-ink);padding:20px 0;",
+                                "Belum ada foto kenangan atau Instant tersimpan."
+                            }
                         } else {
-                            div { style: "display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:10px;",
-                                for mem in memories.iter().take(18) {
-                                    {
-                                        let mem_open = mem.clone();
-                                        rsx! {
-                                            button {
-                                                key: "mem-{mem.id}",
-                                                style: "border-radius:10px;overflow:hidden;border:1px solid var(--separator);background:var(--canvas);text-align:left;display:flex;flex-direction:column;",
-                                                onclick: move |_| lightbox_memory.set(Some(mem_open.clone())),
-                                                if let Some(url) = &mem.signed_photo_url {
-                                                    img {
-                                                        src: "{url}",
-                                                        style: "width:100%;height:132px;object-fit:cover;",
+                            div { class: "kita-memory-grid",
+                                if memory_filter() == MemoryFilter::All || memory_filter() == MemoryFilter::Instant {
+                                    for ch in instant_with_photos.iter().take(12) {
+                                        {
+                                            let url = ch.signed_photo_url.clone().unwrap_or_default();
+                                            let cap = ch.diary_text.clone().unwrap_or_else(|| format!("Instant {}", ch.profile.as_str()));
+                                            let sub = format!("{} · {}", ch.profile.as_str(), ch.log_date);
+                                            let lb_data = MemoryLightboxData {
+                                                url: url.clone(),
+                                                caption: cap.clone(),
+                                                subtitle: sub,
+                                                badge: "Instant",
+                                            };
+                                            rsx! {
+                                                button {
+                                                    key: "inst-{ch.id}",
+                                                    class: "kita-memory-tile",
+                                                    onclick: move |_| lightbox.set(Some(lb_data.clone())),
+                                                    div { class: "kita-memory-img-wrap",
+                                                        img { src: "{url}", loading: "lazy" }
+                                                        span { class: "kita-tile-badge", "Instant" }
+                                                    }
+                                                    div { class: "kita-tile-meta",
+                                                        span { class: "truncate", style: "font-size:12px;font-weight:500;", "{cap}" }
+                                                        span { class: "truncate tnum", style: "font-size:11px;color:var(--muted-ink);",
+                                                            "{ch.profile.as_str()} · {ch.log_date}"
+                                                        }
                                                     }
                                                 }
-                                                div { class: "truncate", style: "padding:8px;font-size:11px;color:var(--secondary-ink);",
-                                                    if mem.caption.is_empty() {
-                                                        "{mem.created_at.get(..10).unwrap_or(\"\")}"
-                                                    } else {
-                                                        "{mem.caption}"
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if memory_filter() == MemoryFilter::All || memory_filter() == MemoryFilter::Chat {
+                                    for mem in memories.iter().take(18) {
+                                        {
+                                            let url = mem.signed_photo_url.clone().unwrap_or_default();
+                                            let date_short = mem.created_at.get(..10).unwrap_or("").to_owned();
+                                            let cap = if mem.caption.is_empty() {
+                                                "Kenangan Berdua".to_owned()
+                                            } else {
+                                                mem.caption.clone()
+                                            };
+                                            let sub = format!("Disimpan oleh {} · {date_short}", mem.saved_by);
+                                            let lb_data = MemoryLightboxData {
+                                                url: url.clone(),
+                                                caption: cap.clone(),
+                                                subtitle: sub,
+                                                badge: "Chat",
+                                            };
+                                            rsx! {
+                                                button {
+                                                    key: "mem-{mem.id}",
+                                                    class: "kita-memory-tile",
+                                                    onclick: move |_| lightbox.set(Some(lb_data.clone())),
+                                                    div { class: "kita-memory-img-wrap",
+                                                        if !url.is_empty() {
+                                                            img { src: "{url}", loading: "lazy" }
+                                                        }
+                                                    }
+                                                    div { class: "kita-tile-meta",
+                                                        span { class: "truncate", style: "font-size:12px;font-weight:500;", "{cap}" }
+                                                        span { class: "truncate tnum", style: "font-size:11px;color:var(--muted-ink);",
+                                                            "{mem.saved_by} · {date_short}"
+                                                        }
                                                     }
                                                 }
                                             }
@@ -198,30 +403,33 @@ pub fn UsWorkspaceView() -> Element {
             }
         }
 
-        if let Some(mem) = &lightbox_memory() {
+        if let Some(lb) = &lightbox() {
             div {
                 class: "modal-backdrop",
-                onclick: move |_| lightbox_memory.set(None),
+                onclick: move |_| lightbox.set(None),
                 div {
                     class: "modal-sheet",
                     style: "max-width:680px;padding:20px;display:flex;flex-direction:column;gap:14px;",
                     onclick: move |ev| ev.stop_propagation(),
-                    if let Some(url) = &mem.signed_photo_url {
+                    if !lb.url.is_empty() {
                         img {
-                            src: "{url}",
+                            src: "{lb.url}",
                             style: "width:100%;max-height:520px;object-fit:contain;border-radius:12px;background:#000;",
                         }
                     }
                     div { style: "display:flex;justify-content:space-between;align-items:center;gap:12px;",
                         div { style: "min-width:0;",
-                            div { class: "truncate", style: "font-weight:600;font-size:15px;", "{mem.caption}" }
-                            div { class: "tnum", style: "font-size:12px;color:var(--muted-ink);",
-                                "Disimpan oleh {mem.saved_by} · {mem.created_at.get(..10).unwrap_or(\"\")}"
+                            div { style: "display:flex;align-items:center;gap:8px;",
+                                span { class: "cw-badge", "{lb.badge}" }
+                                span { class: "truncate", style: "font-weight:600;font-size:15px;", "{lb.caption}" }
+                            }
+                            div { class: "tnum", style: "font-size:12px;color:var(--muted-ink);margin-top:3px;",
+                                "{lb.subtitle}"
                             }
                         }
                         button {
                             class: "btn-secondary",
-                            onclick: move |_| lightbox_memory.set(None),
+                            onclick: move |_| lightbox.set(None),
                             "Tutup"
                         }
                     }
@@ -275,7 +483,7 @@ pub fn AgendaWorkspaceView() -> Element {
     };
 
     rsx! {
-        div { class: "mac-page-scroll",
+        div { class: "mac-page-scroll stage-fade",
             div { class: "mac-page-header",
                 h1 { class: "mac-page-title", "Agenda" }
                 span { class: "tnum", style: "font-size:12px;color:var(--muted-ink);",
@@ -418,11 +626,13 @@ pub fn SettingsWorkspaceView() -> Element {
     let mut checking_upd = use_signal(|| false);
 
     let prefs = (state.prefs)();
+    let palette = prefs.theme.resolve();
     let cfg = (state.config)();
     let profile = (state.profile)();
     let available = (state.available_update)();
     let upd_pct = (state.update_progress)();
     let upd_status = (state.update_status)();
+    let cloud_synced = (state.theme_cloud_synced)();
 
     let check_now = move |_| {
         checking_upd.set(true);
@@ -490,117 +700,319 @@ pub fn SettingsWorkspaceView() -> Element {
         .clamp(0.0, 100.0);
     let bg_pct =
         (f64::from(prefs.subtitle_appearance.bg_opacity_pct) / 90.0 * 100.0).clamp(0.0, 100.0);
+    let dim_pct = (f64::from(prefs.theme.wallpaper_dimming) / 72.0 * 100.0).clamp(0.0, 100.0);
+
+    let wp_bg = prefs.theme.chat_wallpaper_css();
+    let wp_is_doodle = prefs.theme.chat_wallpaper == "softDoodle";
+    let wp_dim_alpha = if prefs.theme.chat_wallpaper == "none" {
+        0.0
+    } else {
+        f64::from(prefs.theme.wallpaper_dimming) / 100.0
+    };
+    let wp_dim_color = if palette.is_light {
+        format!(
+            "rgba(255,255,255,{:.2})",
+            (0.45 - wp_dim_alpha * 0.55).clamp(0.0, 0.55)
+        )
+    } else {
+        format!("rgba(0,0,0,{wp_dim_alpha:.2})")
+    };
+
+    let active_accent_hex = palette.accent.hex_string();
+    let active_primary_hex = palette.canvas.hex_string();
+    let profile_label = profile.map(|p| p.as_str()).unwrap_or("Akun");
 
     rsx! {
-        div { class: "mac-page-scroll",
+        div { class: "mac-page-scroll stage-fade",
             div { class: "mac-page-header",
-                h1 { class: "mac-page-title", "Pengaturan" }
-                span { class: "tnum", style: "font-size:12px;color:var(--muted-ink);",
-                    "Desktop v{cfg.app_version}"
+                div { style: "display:flex;flex-direction:column;gap:4px;",
+                    h1 { class: "mac-page-title", "Pengaturan" }
+                    span { style: "font-size:12px;color:var(--secondary-ink);",
+                        "Tema, wallpaper chat, dan preferensi tersimpan khusus per akun {profile_label}."
+                    }
+                }
+                span { class: "presence-pill",
+                    SvgIcon {
+                        path: ICON_CLOUD_CHECK,
+                        size: 13,
+                        color: if cloud_synced { "var(--sem-success)".to_owned() } else { "var(--secondary-ink)".to_owned() },
+                    }
+                    span {
+                        if cloud_synced {
+                            "Tersimpan di Cloud · {profile_label}"
+                        } else {
+                            "Akun {profile_label} · v{cfg.app_version}"
+                        }
+                    }
                 }
             }
 
             div { class: "split-workspace",
-                // LEFT: 1:1 iOS ThemeEngine Color Studio + Subtitle Settings
-                div { class: "panel-card",
-                    div { style: "display:flex;flex-direction:column;gap:4px;",
-                        h2 { style: "font-size:16px;font-weight:600;", "Tampilan & Palet Tema" }
-                        p { style: "font-size:13px;color:var(--secondary-ink);",
-                            "Enam palet resmi yang sama persis dengan aplikasi iPhone."
+                // LEFT: 1:1 iOS Color Studio (Live Preview + 6 Presets + Custom Accent & Canvas + Chat Wallpaper Studio)
+                div { style: "display:flex;flex-direction:column;gap:20px;min-width:0;",
+                    div { class: "panel-card",
+                        div { style: "display:flex;align-items:center;gap:8px;",
+                            SvgIcon { path: ICON_PALETTE, size: 16 }
+                            h2 { style: "font-size:16px;font-weight:600;", "Studio Warna & Tampilan" }
                         }
-                    }
 
-                    div { style: "display:grid;grid-template-columns:1fr 1fr;gap:10px;",
-                        for preset in CURATED_PRESETS {
-                            {
-                                let is_active = prefs.theme.preset_id == preset.id;
-                                rsx! {
-                                    button {
-                                        key: "{preset.id}",
-                                        style: format!(
-                                            "padding:12px 14px;border-radius:10px;border:2px solid {};background:{};color:{};display:flex;align-items:center;justify-content:space-between;text-align:left;transition:transform 140ms var(--ease-apple);",
-                                            if is_active { preset.accent.hex_string() } else { "var(--separator)".to_owned() },
-                                            preset.primary.hex_string(),
-                                            if preset.primary.relative_luminance() > 0.34 { "#141312" } else { "#F5F4F2" }
-                                        ),
-                                        onclick: move |_| {
-                                            let mut next = (state.prefs)();
-                                            next.theme.preset_id = preset.id.to_owned();
-                                            next.theme.custom_primary_hex = None;
-                                            next.theme.custom_accent_hex = None;
-                                            state.save_prefs(next);
-                                        },
-                                        span { style: "font-size:13px;font-weight:500;", "{preset.name}" }
-                                        span {
-                                            style: "width:14px;height:14px;border-radius:50%;background:{preset.accent.hex_string()};flex-shrink:0;",
+                        // Live Interactive Chat Bubble Preview (mirrors iOS ColorStudioSheetView)
+                        div {
+                            class: "studio-chat-preview",
+                            style: if wp_is_doodle {
+                                format!("background-color:var(--canvas);background-image:{wp_bg};background-size:22px 22px;")
+                            } else {
+                                format!("background:{wp_bg};")
+                            },
+                            div {
+                                style: "position:absolute;inset:0;background:{wp_dim_color};pointer-events:none;",
+                            }
+                            div { style: "position:relative;z-index:1;display:flex;flex-direction:column;gap:8px;",
+                                div {
+                                    style: "align-self:flex-start;max-width:78%;padding:8px 12px;border-radius:14px;border-bottom-left-radius:4px;background:var(--incoming-bubble);color:var(--incoming-ink);border:1px solid var(--separator);font-size:12px;",
+                                    "Tema barunya nyaman banget dilihat"
+                                }
+                                div {
+                                    style: "align-self:flex-end;max-width:78%;padding:8px 12px;border-radius:14px;border-bottom-right-radius:4px;background:var(--accent);color:var(--accent-ink);font-size:12px;font-weight:500;",
+                                    "Tersimpan otomatis khusus akun {profile_label}"
+                                }
+                            }
+                        }
+
+                        // 6 Curated iOS Presets
+                        div { style: "display:flex;flex-direction:column;gap:8px;",
+                            span { style: "font-size:12px;font-weight:500;color:var(--secondary-ink);",
+                                "Preset Resmi iPhone"
+                            }
+                            div { style: "display:grid;grid-template-columns:1fr 1fr;gap:8px;",
+                                for preset in CURATED_PRESETS {
+                                    {
+                                        let is_active = prefs.theme.preset_id == preset.id
+                                            && prefs.theme.custom_primary_hex.is_none()
+                                            && prefs.theme.custom_accent_hex.is_none();
+                                        rsx! {
+                                            button {
+                                                key: "{preset.id}",
+                                                class: if is_active { "studio-preset-btn active" } else { "studio-preset-btn" },
+                                                onclick: move |_| {
+                                                    let mut next = (state.prefs)();
+                                                    next.theme.preset_id = preset.id.to_owned();
+                                                    next.theme.theme_mode = if preset.primary.relative_luminance() >= 0.34 {
+                                                        "light".to_owned()
+                                                    } else {
+                                                        "dark".to_owned()
+                                                    };
+                                                    next.theme.custom_primary_hex = None;
+                                                    next.theme.custom_accent_hex = None;
+                                                    next.theme.custom_secondary_hex = None;
+                                                    state.save_prefs(next);
+                                                },
+                                                span {
+                                                    class: "studio-dual-dot",
+                                                    style: "background:{preset.primary.hex_string()};",
+                                                    span {
+                                                        class: "studio-dual-inner",
+                                                        style: "background:{preset.accent.hex_string()};",
+                                                    }
+                                                }
+                                                span { class: "truncate", style: "font-size:13px;font-weight:500;", "{preset.name}" }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Custom Accent Color Swatches (1:1 iOS `accentSwatches`)
+                        div { style: "display:flex;flex-direction:column;gap:8px;",
+                            span { style: "font-size:12px;font-weight:500;color:var(--secondary-ink);",
+                                "Warna Aksen"
+                            }
+                            div { class: "studio-swatch-row",
+                                for (name, color) in ACCENT_SWATCHES {
+                                    {
+                                        let hex = color.hex_string();
+                                        let is_sel = active_accent_hex.eq_ignore_ascii_case(&hex);
+                                        rsx! {
+                                            button {
+                                                key: "acc-{name}",
+                                                class: if is_sel { "studio-swatch active" } else { "studio-swatch" },
+                                                style: "background:{hex};",
+                                                title: "{name}",
+                                                onclick: move |_| {
+                                                    let mut next = (state.prefs)();
+                                                    next.theme.custom_accent_hex = Some(hex.clone());
+                                                    state.save_prefs(next);
+                                                },
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Custom Canvas Swatches (1:1 iOS `primarySwatches`)
+                        div { style: "display:flex;flex-direction:column;gap:8px;",
+                            span { style: "font-size:12px;font-weight:500;color:var(--secondary-ink);",
+                                "Warna Kanvas"
+                            }
+                            div { class: "studio-swatch-row",
+                                for (name, color) in PRIMARY_SWATCHES {
+                                    {
+                                        let hex = color.hex_string();
+                                        let is_sel = active_primary_hex.eq_ignore_ascii_case(&hex);
+                                        rsx! {
+                                            button {
+                                                key: "pri-{name}",
+                                                class: if is_sel { "studio-swatch active" } else { "studio-swatch" },
+                                                style: "background:{hex};",
+                                                title: "{name}",
+                                                onclick: move |_| {
+                                                    let mut next = (state.prefs)();
+                                                    next.theme.custom_primary_hex = Some(hex.clone());
+                                                    next.theme.theme_mode = if color.relative_luminance() >= 0.34 {
+                                                        "light".to_owned()
+                                                    } else {
+                                                        "dark".to_owned()
+                                                    };
+                                                    state.save_prefs(next);
+                                                },
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
+                }
 
-                    div { class: "mac-inset-list", style: "margin-top:4px;",
-                        div { class: "mac-list-row", style: "flex-direction:column;align-items:stretch;gap:8px;",
-                            div { style: "display:flex;justify-content:space-between;font-size:13px;",
-                                span { "Ukuran subtitle Cinema" }
-                                span { class: "tnum", style: "color:var(--secondary-ink);", "{prefs.subtitle_appearance.font_size_px}px" }
-                            }
-                            input {
-                                class: "range-slider",
-                                style: "background:linear-gradient(90deg, var(--accent) {font_pct:.1}%, color-mix(in srgb, var(--ink) 16%, transparent) {font_pct:.1}%);",
-                                r#type: "range",
-                                min: "16",
-                                max: "34",
-                                value: "{prefs.subtitle_appearance.font_size_px}",
-                                oninput: move |ev| {
-                                    if let Ok(v) = ev.value().parse::<u8>() {
-                                        let mut next = (state.prefs)();
-                                        next.subtitle_appearance.font_size_px = v;
-                                        state.save_prefs(next);
+                // RIGHT: Chat Wallpaper Studio + Cinema Subtitle Studio + Auto-Update + Account
+                div { style: "display:flex;flex-direction:column;gap:20px;min-width:0;",
+                    // Chat Wallpaper Studio (1:1 iOS `ChatWallpaperPreset`)
+                    div { class: "panel-card",
+                        div { style: "display:flex;align-items:center;gap:8px;",
+                            SvgIcon { path: ICON_WALLPAPER, size: 16 }
+                            h2 { style: "font-size:16px;font-weight:600;", "Wallpaper Ruang Chat" }
+                        }
+
+                        div { class: "studio-wp-grid",
+                            for wp in CHAT_WALLPAPERS {
+                                {
+                                    let is_sel = prefs.theme.chat_wallpaper == wp.id;
+                                    let mut preview_theme = prefs.theme.clone();
+                                    preview_theme.chat_wallpaper = wp.id.to_owned();
+                                    let bg_css = preview_theme.chat_wallpaper_css();
+                                    let is_dot = wp.id == "softDoodle";
+                                    rsx! {
+                                        button {
+                                            key: "wp-{wp.id}",
+                                            class: if is_sel { "studio-wp-tile active" } else { "studio-wp-tile" },
+                                            onclick: move |_| {
+                                                let mut next = (state.prefs)();
+                                                next.theme.chat_wallpaper = wp.id.to_owned();
+                                                state.save_prefs(next);
+                                            },
+                                            div {
+                                                class: "studio-wp-swatch",
+                                                style: if is_dot {
+                                                    format!("background-color:var(--canvas);background-image:{bg_css};background-size:14px 14px;")
+                                                } else {
+                                                    format!("background:{bg_css};")
+                                                },
+                                            }
+                                            span { class: "truncate", style: "font-size:11px;font-weight:500;", "{wp.label}" }
+                                        }
                                     }
-                                },
+                                }
                             }
                         }
-                        div { class: "mac-list-row", style: "flex-direction:column;align-items:stretch;gap:8px;",
-                            div { style: "display:flex;justify-content:space-between;font-size:13px;",
-                                span { "Opasitas latar subtitle" }
-                                span { class: "tnum", style: "color:var(--secondary-ink);", "{prefs.subtitle_appearance.bg_opacity_pct}%" }
-                            }
-                            input {
-                                class: "range-slider",
-                                style: "background:linear-gradient(90deg, var(--accent) {bg_pct:.1}%, color-mix(in srgb, var(--ink) 16%, transparent) {bg_pct:.1}%);",
-                                r#type: "range",
-                                min: "0",
-                                max: "90",
-                                value: "{prefs.subtitle_appearance.bg_opacity_pct}",
-                                oninput: move |ev| {
-                                    if let Ok(v) = ev.value().parse::<u8>() {
-                                        let mut next = (state.prefs)();
-                                        next.subtitle_appearance.bg_opacity_pct = v;
-                                        state.save_prefs(next);
+
+                        if prefs.theme.chat_wallpaper != "none" {
+                            div { class: "mac-inset-list",
+                                div { class: "mac-list-row", style: "flex-direction:column;align-items:stretch;gap:8px;",
+                                    div { style: "display:flex;justify-content:space-between;font-size:13px;",
+                                        span { "Redup latar wallpaper" }
+                                        span { class: "tnum", style: "color:var(--secondary-ink);", "{prefs.theme.wallpaper_dimming}%" }
                                     }
-                                },
+                                    input {
+                                        class: "range-slider",
+                                        style: "background:linear-gradient(90deg, var(--accent) {dim_pct:.1}%, color-mix(in srgb, var(--ink) 16%, transparent) {dim_pct:.1}%);",
+                                        r#type: "range",
+                                        min: "0",
+                                        max: "72",
+                                        value: "{prefs.theme.wallpaper_dimming}",
+                                        oninput: move |ev| {
+                                            if let Ok(v) = ev.value().parse::<u8>() {
+                                                let mut next = (state.prefs)();
+                                                next.theme.wallpaper_dimming = v;
+                                                state.save_prefs(next);
+                                            }
+                                        },
+                                    }
+                                }
                             }
                         }
                     }
-                }
 
-                // RIGHT: Auto-Update & Account
-                div { style: "display:flex;flex-direction:column;gap:20px;min-width:0;",
+                    // Cinema Subtitle Studio
                     div { class: "panel-card",
-                        h2 { style: "font-size:16px;font-weight:600;", "Pembaruan Otomatis" }
+                        h3 { style: "font-size:16px;font-weight:600;", "Subtitle Cinema" }
+                        div { class: "mac-inset-list",
+                            div { class: "mac-list-row", style: "flex-direction:column;align-items:stretch;gap:8px;",
+                                div { style: "display:flex;justify-content:space-between;font-size:13px;",
+                                    span { "Ukuran teks" }
+                                    span { class: "tnum", style: "color:var(--secondary-ink);", "{prefs.subtitle_appearance.font_size_px}px" }
+                                }
+                                input {
+                                    class: "range-slider",
+                                    style: "background:linear-gradient(90deg, var(--accent) {font_pct:.1}%, color-mix(in srgb, var(--ink) 16%, transparent) {font_pct:.1}%);",
+                                    r#type: "range",
+                                    min: "16",
+                                    max: "34",
+                                    value: "{prefs.subtitle_appearance.font_size_px}",
+                                    oninput: move |ev| {
+                                        if let Ok(v) = ev.value().parse::<u8>() {
+                                            let mut next = (state.prefs)();
+                                            next.subtitle_appearance.font_size_px = v;
+                                            state.save_prefs(next);
+                                        }
+                                    },
+                                }
+                            }
+                            div { class: "mac-list-row", style: "flex-direction:column;align-items:stretch;gap:8px;",
+                                div { style: "display:flex;justify-content:space-between;font-size:13px;",
+                                    span { "Opasitas latar" }
+                                    span { class: "tnum", style: "color:var(--secondary-ink);", "{prefs.subtitle_appearance.bg_opacity_pct}%" }
+                                }
+                                input {
+                                    class: "range-slider",
+                                    style: "background:linear-gradient(90deg, var(--accent) {bg_pct:.1}%, color-mix(in srgb, var(--ink) 16%, transparent) {bg_pct:.1}%);",
+                                    r#type: "range",
+                                    min: "0",
+                                    max: "90",
+                                    value: "{prefs.subtitle_appearance.bg_opacity_pct}",
+                                    oninput: move |ev| {
+                                        if let Ok(v) = ev.value().parse::<u8>() {
+                                            let mut next = (state.prefs)();
+                                            next.subtitle_appearance.bg_opacity_pct = v;
+                                            state.save_prefs(next);
+                                        }
+                                    },
+                                }
+                            }
+                        }
+                    }
+
+                    // Auto-Update & Connected Account
+                    div { class: "panel-card",
+                        h3 { style: "font-size:16px;font-weight:600;", "Pembaruan & Akun" }
                         div { class: "mac-inset-list",
                             div { class: "mac-list-row",
                                 span { style: "font-size:13px;color:var(--secondary-ink);", "Versi terpasang" }
                                 span { class: "tnum", style: "font-size:13px;font-weight:500;", "v{cfg.app_version}" }
                             }
                             div { class: "mac-list-row",
-                                span { style: "font-size:13px;color:var(--secondary-ink);", "Sumber rilis" }
-                                span { class: "truncate", style: "font-family:var(--font-mono);font-size:12px;max-width:220px;text-align:right;", "{cfg.github_repo}" }
-                            }
-                            div { class: "mac-list-row",
-                                span { style: "font-size:13px;color:var(--secondary-ink);", "Status" }
+                                span { style: "font-size:13px;color:var(--secondary-ink);", "Status rilis" }
                                 span { style: "font-size:13px;", "{upd_status}" }
                             }
                         }
@@ -627,15 +1039,13 @@ pub fn SettingsWorkspaceView() -> Element {
                                 }
                             }
                         }
-                    }
 
-                    div { class: "panel-card",
-                        h3 { style: "font-size:16px;font-weight:600;", "Akun Terhubung" }
                         if let Some(p) = profile {
+                            div { style: "height:1px;background:var(--separator);" }
                             div { style: "display:flex;align-items:center;justify-content:space-between;gap:12px;",
                                 div { style: "display:flex;align-items:center;gap:12px;min-width:0;",
                                     img {
-                                        src: state.chibi_url(p, "bahagia"),
+                                        src: state.chibi_url(p, &(state.my_mood)()),
                                         style: "width:44px;height:44px;border-radius:50%;object-fit:cover;border:1px solid var(--separator);flex-shrink:0;",
                                     }
                                     div { style: "min-width:0;",
@@ -659,4 +1069,36 @@ pub fn SettingsWorkspaceView() -> Element {
             }
         }
     }
+}
+
+fn compute_together_elapsed(anniv_ymd: &str, now_utc_secs: i64) -> (i64, i64, i64, i64) {
+    let start_secs = chrono::NaiveDate::parse_from_str(anniv_ymd, "%Y-%m-%d")
+        .ok()
+        .and_then(|d| d.and_hms_opt(0, 0, 0))
+        .map(|ndt| ndt.and_utc().timestamp() - 7 * 3600) // Asia/Jakarta WIB UTC+7
+        .unwrap_or(now_utc_secs);
+    let diff = (now_utc_secs - start_secs).max(0);
+    let days = diff / 86_400;
+    let hours = (diff % 86_400) / 3_600;
+    let mins = (diff % 3_600) / 60;
+    let secs = diff % 60;
+    (days, hours, mins, secs)
+}
+
+fn format_indonesian_date(ymd: &str) -> String {
+    let Ok(d) = chrono::NaiveDate::parse_from_str(ymd, "%Y-%m-%d") else {
+        return ymd.to_owned();
+    };
+    let months = [
+        "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
+    ];
+    let m = months
+        .get(chrono::Datelike::month0(&d) as usize)
+        .copied()
+        .unwrap_or("Jan");
+    format!(
+        "{} {m} {}",
+        chrono::Datelike::day(&d),
+        chrono::Datelike::year(&d)
+    )
 }

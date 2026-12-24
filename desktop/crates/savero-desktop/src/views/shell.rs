@@ -4,9 +4,9 @@
 
 use crate::icons::{
     ICON_CALENDAR, ICON_CHAT, ICON_CINEMA, ICON_CLOSE, ICON_DOWNLOAD, ICON_HEART, ICON_LYRICS,
-    ICON_MAXIMIZE, ICON_MINIMIZE, ICON_MOON, ICON_MUSIC, ICON_PANEL_RIGHT, ICON_PAUSE, ICON_PHONE,
-    ICON_PLAY, ICON_REPEAT, ICON_SETTINGS, ICON_SHUFFLE, ICON_SIDEBAR, ICON_SKIP_NEXT,
-    ICON_SKIP_PREV, ICON_SUN, ICON_USERS, ICON_VOLUME, ICON_VOLUME_MUTE, SvgIcon,
+    ICON_MAXIMIZE, ICON_MINIMIZE, ICON_MOON, ICON_MUSIC, ICON_PANEL_RIGHT, ICON_PHONE, ICON_REPEAT,
+    ICON_SETTINGS, ICON_SHUFFLE, ICON_SIDEBAR, ICON_SKIP_NEXT, ICON_SKIP_PREV, ICON_SUN,
+    ICON_USERS, ICON_VOLUME, ICON_VOLUME_MUTE, MorphPlayPauseSvg, SvgIcon,
 };
 use crate::state::AppState;
 use crate::views::chat::ChatWorkspaceView;
@@ -64,16 +64,19 @@ pub fn DesktopShell() -> Element {
         }
     });
 
-    // Quick light/dark toggle switching cleanly between Charcoal and Linen Hangat
+    // Quick light/dark toggle switching cleanly between Charcoal and Linen Hangat (persisted per account!)
     let toggle_light_dark = move |_| {
         let mut next = (state.prefs)();
         next.theme.custom_primary_hex = None;
         next.theme.custom_accent_hex = None;
-        next.theme.preset_id = if next.theme.resolve().is_light {
-            "warm-charcoal".to_owned()
+        next.theme.custom_secondary_hex = None;
+        if next.theme.resolve().is_light {
+            next.theme.preset_id = "warm-charcoal".to_owned();
+            next.theme.theme_mode = "dark".to_owned();
         } else {
-            "warm-linen".to_owned()
-        };
+            next.theme.preset_id = "warm-linen".to_owned();
+            next.theme.theme_mode = "light".to_owned();
+        }
         state.save_prefs(next);
     };
 
@@ -336,7 +339,7 @@ pub fn DesktopShell() -> Element {
                             onclick: move |_| switch_tab(DesktopTab::Settings),
                             img {
                                 class: "mac-profile-avatar",
-                                src: state.chibi_url(p, "bahagia"),
+                                src: state.chibi_url(p, &(state.my_mood)()),
                             }
                             if !sidebar_collapsed {
                                 div { class: "mac-sidebar-text", style: "min-width:0;flex:1;display:flex;flex-direction:column;",
@@ -474,10 +477,9 @@ pub fn DesktopShell() -> Element {
                                     state.is_playing.set(!is_playing);
                                 }
                             },
-                            SvgIcon {
-                                path: if is_playing { ICON_PAUSE } else { ICON_PLAY },
+                            MorphPlayPauseSvg {
+                                is_playing,
                                 size: 15,
-                                filled: true,
                             }
                         }
                         button {

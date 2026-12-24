@@ -7,7 +7,8 @@ use crate::icons::{
 use crate::state::AppState;
 use dioxus::prelude::*;
 use savero_core::models::{
-    ChatMessageRecord, ChatRichCard, ChatThreadKind, CinemaCatalogItem, DesktopTab,
+    ChatMessageRecord, ChatRichCard, ChatThreadKind, CinemaCatalogItem, CinemaMediaType,
+    CinemaPlaybackItem, DesktopTab,
 };
 use std::collections::HashMap;
 
@@ -24,10 +25,29 @@ pub fn ChatWorkspaceView() -> Element {
 
     let active_thread = (state.active_thread)();
     let profile = (state.profile)();
+    let prefs = (state.prefs)();
+    let palette = prefs.theme.resolve();
     let partner_msgs = (state.partner_messages)();
     let mimo_msgs = (state.mimo_messages)();
     let reply_target = (state.reply_target)();
     let mimo_busy = (state.mimo_busy)();
+
+    let wp_bg = prefs.theme.chat_wallpaper_css();
+    let wp_active = prefs.theme.chat_wallpaper != "none";
+    let wp_is_doodle = prefs.theme.chat_wallpaper == "softDoodle";
+    let wp_dim_alpha = if !wp_active {
+        0.0
+    } else {
+        f64::from(prefs.theme.wallpaper_dimming) / 100.0
+    };
+    let wp_dim_css = if palette.is_light {
+        format!(
+            "rgba(255,255,255,{:.2})",
+            (0.45 - wp_dim_alpha * 0.55).clamp(0.0, 0.55)
+        )
+    } else {
+        format!("rgba(0,0,0,{wp_dim_alpha:.2})")
+    };
 
     let Some(me) = profile else {
         return rsx! { div {} };
@@ -175,7 +195,7 @@ pub fn ChatWorkspaceView() -> Element {
     };
 
     rsx! {
-        div { class: "wa-layout",
+        div { class: "wa-layout stage-fade",
             // LEFT PANE: macOS Messages / WhatsApp Conversation List
             aside { class: "wa-inbox",
                 div { class: "wa-inbox-header",
@@ -270,9 +290,22 @@ pub fn ChatWorkspaceView() -> Element {
                 }
             }
 
-            // RIGHT PANE: Calm Chat Canvas
-            section { class: "wa-room",
-                header { class: "wa-room-header",
+            // RIGHT PANE: Calm Chat Canvas with Live Per-Account iOS Wallpaper
+            section {
+                class: "wa-room",
+                style: if wp_is_doodle {
+                    format!("background-color:var(--canvas);background-image:{wp_bg};background-size:28px 28px;")
+                } else if wp_active {
+                    format!("background:{wp_bg};")
+                } else {
+                    "background:var(--canvas);".to_owned()
+                },
+                if wp_active {
+                    div {
+                        style: "position:absolute;inset:0;background:{wp_dim_css};pointer-events:none;z-index:0;",
+                    }
+                }
+                header { class: if wp_active { "wa-room-header glass-overlay" } else { "wa-room-header" },
                     div { class: "wa-room-peer",
                         if active_thread == ChatThreadKind::Partner {
                             img {
@@ -325,7 +358,7 @@ pub fn ChatWorkspaceView() -> Element {
                 }
 
                 // Messages Timeline
-                div { class: "wa-timeline",
+                div { class: if wp_active { "wa-timeline transparent-bg" } else { "wa-timeline" },
                     if messages.is_empty() {
                         div {
                             style: "margin:auto;text-align:center;color:var(--muted-ink);font-size:13px;max-width:340px;",
@@ -377,11 +410,55 @@ pub fn ChatWorkspaceView() -> Element {
                                                     div { class: "clamp-2", style: "font-size:12px;color:var(--secondary-ink);", "{card.subtitle}" }
                                                 }
                                                 if let Some(lbl) = &card.action_label {
-                                                    button {
-                                                        class: "btn-secondary",
-                                                        style: "height:30px;font-size:12px;margin-top:4px;width:100%;",
-                                                        onclick: move |_| state.active_tab.set(DesktopTab::Cinema),
-                                                        "{lbl}"
+                                                    {
+                                                        let card_title = card.title.clone();
+                                                        let card_target = card.action_target.clone();
+                                                        let card_sub = card.subtitle.clone();
+                                                        rsx! {
+                                                            button {
+                                                                class: "btn-secondary",
+                                                                style: "height:30px;font-size:12px;margin-top:4px;width:100%;",
+                                                                onclick: move |_| {
+                                                                    if let Some(ref tgt) = card_target
+                                                                        && let Some(rest) = tgt.strip_prefix("cinema_share|")
+                                                                    {
+                                                                        let parts: Vec<&str> = rest.split('|').collect();
+                                                                        let (mt, tid) = if parts.len() >= 2 {
+                                                                            (
+                                                                                CinemaMediaType::from_db(parts[0]),
+                                                                                parts[1].parse::<i64>().ok(),
+                                                                            )
+                                                                        } else {
+                                                                            let inferred = if card_sub.contains("Serial") || card_title.contains("S1:") {
+                                                                                CinemaMediaType::Tv
+                                                                            } else {
+                                                                                CinemaMediaType::Movie
+                                                                            };
+                                                                            (inferred, parts.first().and_then(|s| s.parse::<i64>().ok()))
+                                                                        };
+                                                                        let pb = CinemaPlaybackItem {
+                                                                            media_type: mt,
+                                                                            tmdb_id: tid,
+                                                                            imdb_id: None,
+                                                                            mal_id: None,
+                                                                            title: card_title.clone(),
+                                                                            poster_path: None,
+                                                                            backdrop_path: None,
+                                                                            overview: None,
+                                                                            season: 1,
+                                                                            episode: 1,
+                                                                            total_seasons: None,
+                                                                            total_episodes: None,
+                                                                            anime_audio: None,
+                                                                            start_at_seconds: 0.0,
+                                                                        };
+                                                                        state.open_cinema_player(pb, true);
+                                                                    }
+                                                                    state.active_tab.set(DesktopTab::Cinema);
+                                                                },
+                                                                "{lbl}"
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -445,7 +522,7 @@ pub fn ChatWorkspaceView() -> Element {
                 }
 
                 // Composer + Floating /nonton & /bioskop Liquid Glass Popover
-                div { class: "wa-composer-wrap",
+                div { class: if wp_active { "wa-composer-wrap glass-overlay" } else { "wa-composer-wrap" },
                     if slash_open() {
                         div { class: "wa-slash-popup",
                             div { style: "display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;",

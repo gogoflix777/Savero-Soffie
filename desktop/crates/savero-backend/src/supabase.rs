@@ -892,6 +892,95 @@ impl SupabaseClient {
             .unwrap_or(serde_json::Value::Null);
         Ok(())
     }
+
+    // MARK: - Per-Account Theme & Wallpaper Sync (`profile_theme_preferences`)
+
+    pub async fn load_profile_theme(
+        &self,
+        profile: CoupleProfile,
+    ) -> BackendResult<Option<savero_core::theme::DesktopThemeSettings>> {
+        #[derive(Debug, Deserialize)]
+        struct ProfileThemeRow {
+            preset_id: String,
+            theme_mode: String,
+            light_primary_hex: String,
+            dark_primary_hex: String,
+            accent_hex: String,
+            secondary_accent_hex: String,
+            use_custom_surface: bool,
+            custom_surface_hex: Option<String>,
+            chat_wallpaper: String,
+            wallpaper_dimming: f64,
+        }
+        let rows: Vec<ProfileThemeRow> = self
+            .get_json(&format!(
+                "profile_theme_preferences?select=*&profile=eq.{}&limit=1",
+                urlencoding::encode(profile.as_str())
+            ))
+            .await?;
+        let Some(row) = rows.into_iter().next() else {
+            return Ok(None);
+        };
+        let is_light = row.theme_mode.eq_ignore_ascii_case("light");
+        let primary_hex = if is_light {
+            row.light_primary_hex
+        } else {
+            row.dark_primary_hex
+        };
+        Ok(Some(savero_core::theme::DesktopThemeSettings {
+            preset_id: row.preset_id,
+            theme_mode: row.theme_mode,
+            custom_primary_hex: Some(primary_hex),
+            custom_accent_hex: Some(row.accent_hex),
+            custom_secondary_hex: Some(row.secondary_accent_hex),
+            use_custom_surface: row.use_custom_surface,
+            custom_surface_hex: row.custom_surface_hex,
+            chat_wallpaper: row.chat_wallpaper,
+            wallpaper_dimming: (row.wallpaper_dimming * 100.0).round().clamp(0.0, 72.0) as u8,
+        }))
+    }
+
+    pub async fn upsert_profile_theme(
+        &self,
+        profile: CoupleProfile,
+        theme: &savero_core::theme::DesktopThemeSettings,
+    ) -> BackendResult<()> {
+        let pal = theme.resolve();
+        let mode = if pal.is_light { "light" } else { "dark" };
+        let light_pri = if pal.is_light {
+            pal.canvas.hex_string()
+        } else {
+            "#FAF7F2".to_owned()
+        };
+        let dark_pri = if pal.is_light {
+            "#141312".to_owned()
+        } else {
+            pal.canvas.hex_string()
+        };
+        let payload = serde_json::json!({
+            "profile": profile.as_str(),
+            "preset_id": theme.preset_id,
+            "theme_mode": mode,
+            "light_primary_hex": light_pri,
+            "dark_primary_hex": dark_pri,
+            "accent_hex": pal.accent.hex_string(),
+            "secondary_accent_hex": pal.secondary_accent.hex_string(),
+            "use_custom_surface": theme.use_custom_surface,
+            "custom_surface_hex": theme.custom_surface_hex,
+            "chat_wallpaper": theme.chat_wallpaper,
+            "wallpaper_dimming": f64::from(theme.wallpaper_dimming).clamp(0.0, 72.0) / 100.0,
+            "updated_at": Utc::now().to_rfc3339(),
+        });
+        let _: serde_json::Value = self
+            .post_json(
+                "profile_theme_preferences?on_conflict=profile",
+                "resolution=merge-duplicates,return=minimal",
+                &payload,
+            )
+            .await
+            .unwrap_or(serde_json::Value::Null);
+        Ok(())
+    }
 }
 
 async fn decode_response<T: DeserializeOwned>(resp: reqwest::Response) -> BackendResult<T> {

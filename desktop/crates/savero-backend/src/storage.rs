@@ -55,9 +55,26 @@ fn prefs_file_path() -> PathBuf {
     app_data_dir().join("preferences.json")
 }
 
+fn profile_prefs_file_path(profile: savero_core::models::CoupleProfile) -> PathBuf {
+    app_data_dir().join(format!(
+        "preferences_{}.json",
+        profile.as_str().to_ascii_lowercase()
+    ))
+}
+
 pub fn save_preferences(prefs: &DesktopPreferences) -> BackendResult<()> {
     let bytes = serde_json::to_vec_pretty(prefs)?;
     std::fs::write(prefs_file_path(), bytes)?;
+    Ok(())
+}
+
+pub fn save_preferences_for(
+    profile: savero_core::models::CoupleProfile,
+    prefs: &DesktopPreferences,
+) -> BackendResult<()> {
+    let bytes = serde_json::to_vec_pretty(prefs)?;
+    std::fs::write(profile_prefs_file_path(profile), &bytes)?;
+    std::fs::write(prefs_file_path(), &bytes)?;
     Ok(())
 }
 
@@ -67,6 +84,14 @@ pub fn load_preferences() -> DesktopPreferences {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
+}
+
+#[must_use]
+pub fn load_preferences_for(profile: savero_core::models::CoupleProfile) -> DesktopPreferences {
+    std::fs::read(profile_prefs_file_path(profile))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_else(load_preferences)
 }
 
 pub fn save_session(session: &AuthSession) -> BackendResult<()> {

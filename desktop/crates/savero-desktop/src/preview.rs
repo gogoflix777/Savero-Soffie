@@ -6,7 +6,7 @@ use dioxus::prelude::*;
 use savero_backend::supabase::MorningBriefingResponse;
 use savero_core::models::{
     AuthSession, ChatMessageRecord, ChatRichCard, CinemaCastMember, CinemaCatalogItem,
-    CinemaCommentRow, CinemaEpisodeItem, CinemaMediaType, CinemaTitleDetail,
+    CinemaCommentRow, CinemaEpisodeItem, CinemaMediaType, CinemaPlaybackItem, CinemaTitleDetail,
     CinemaWatchProgressRow, CoupleMusicTrackRow, CoupleProfile, CoupleReminderItem, CycleRecord,
     DailyCheckin, DailyHeartProgressRow, DesktopTab, GalleryMemoryItem, LyricLine,
     MusicListeningStateRow, MusicPlayHistoryRow, MusicPlayerSkin, MusicPlaylistRow, MusicTrack,
@@ -59,8 +59,16 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
         p.theme.preset_id = preset.trim().to_owned();
         state.prefs.set(p);
     }
+    if let Ok(wp) = std::env::var("SAVERO_UI_WALLPAPER")
+        && !wp.trim().is_empty()
+    {
+        let mut p = (state.prefs)();
+        p.theme.chat_wallpaper = wp.trim().to_owned();
+        state.prefs.set(p);
+    }
 
     if screen == "auth" {
+        state.theme_cloud_synced.set(true);
         state.bootstrapping.set(false);
         return;
     }
@@ -75,6 +83,7 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
     state.profile.set(Some(CoupleProfile::Savero));
     state.needs_profile_claim.set(false);
     state.realtime_connected.set(true);
+    state.theme_cloud_synced.set(true);
     state.bootstrapping.set(false);
 
     // Chat fixtures
@@ -659,6 +668,108 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             state.music_right_open.set(true);
         }
         "cinema" => state.active_tab.set(DesktopTab::Cinema),
+        "cinema-watch" => {
+            state.active_tab.set(DesktopTab::Cinema);
+            state.cinema_fullscreen.set(false);
+            state.cinema_pip_mode.set(false);
+            state.cinema_current_sec.set(1620.0);
+            state.cinema_duration_sec.set(3180.0);
+            let sample_eps = vec![
+                CinemaEpisodeItem {
+                    id: 1,
+                    season_number: 1,
+                    episode_number: 1,
+                    name: "When You're Lost in the Darkness".to_owned(),
+                    overview: "Dua puluh tahun setelah wabah jamur melanda dunia, Joel dan Tess memulai misi berbahaya.".to_owned(),
+                    still_url: Some(svg_art("#232C22", "#111510", "#7BB661", "EP 1", 320, 180)),
+                    runtime: Some(81),
+                },
+                CinemaEpisodeItem {
+                    id: 2,
+                    season_number: 1,
+                    episode_number: 2,
+                    name: "Infected".to_owned(),
+                    overview: "Joel, Tess, dan Ellie melintasi reruntuhan museum Boston yang penuh bahaya.".to_owned(),
+                    still_url: Some(svg_art("#2C241E", "#12100E", "#DAA256", "EP 2", 320, 180)),
+                    runtime: Some(53),
+                },
+                CinemaEpisodeItem {
+                    id: 3,
+                    season_number: 1,
+                    episode_number: 3,
+                    name: "Long, Long Time".to_owned(),
+                    overview: "Kisah perjalanan Bill dan Frank bertahan hidup di kota kecil yang tenang.".to_owned(),
+                    still_url: Some(svg_art("#1D283A", "#0E1118", "#5FA8FF", "EP 3", 320, 180)),
+                    runtime: Some(76),
+                },
+                CinemaEpisodeItem {
+                    id: 4,
+                    season_number: 1,
+                    episode_number: 4,
+                    name: "Please Hold to My Hand".to_owned(),
+                    overview: "Joel dan Ellie menyusuri Kansas City sambil menghindari penyergapan kelompok bersenjata.".to_owned(),
+                    still_url: Some(svg_art("#2B1A22", "#141012", "#EB5C72", "EP 4", 320, 180)),
+                    runtime: Some(46),
+                },
+            ];
+            state.cinema_watch_detail.set(Some(CinemaTitleDetail {
+                tmdb_id: 100088,
+                imdb_id: Some("tt3581920".to_owned()),
+                media_type: CinemaMediaType::Tv,
+                title: "The Last of Us".to_owned(),
+                tagline: None,
+                overview: "Dua puluh tahun setelah peradaban modern runtuh, Joel disewa untuk menyelundupkan Ellie keluar dari zona karantina yang ketat.".to_owned(),
+                poster_url: None,
+                backdrop_url: Some(hero_bg),
+                release_year: Some(2023),
+                vote_average: 8.6,
+                runtime_minutes: Some(53),
+                genres: vec!["Drama".to_owned(), "Sci-Fi".to_owned()],
+                cast: vec![
+                    CinemaCastMember { name: "Pedro Pascal".to_owned(), character: "Joel".to_owned(), profile_url: None },
+                    CinemaCastMember { name: "Bella Ramsey".to_owned(), character: "Ellie".to_owned(), profile_url: None },
+                ],
+                trailer_youtube_key: None,
+                total_seasons: Some(2),
+                total_episodes: Some(16),
+                seasons: vec![1, 2],
+                episodes: sample_eps.clone(),
+            }));
+            state.cinema_watch_episodes.set(sample_eps);
+            state.cinema_watch_season.set(1);
+            state.cinema_watch_related.set(movies);
+            state.cinema_watch_comments.set(vec![CinemaCommentRow {
+                id: "wcm1".to_owned(),
+                profile: "Soffie".to_owned(),
+                media_type: "tv".to_owned(),
+                external_id: "tmdb:100088".to_owned(),
+                tmdb_id: Some(100088),
+                mal_id: None,
+                title: "The Last of Us".to_owned(),
+                poster_path: None,
+                backdrop_path: None,
+                season: Some(1),
+                episode: Some(4),
+                body: "Episode 4 tegang banget tapi candaan Ellie bikin ngakak!".to_owned(),
+                created_at: "2026-12-24T13:00:00Z".to_owned(),
+            }]);
+            state.active_playback.set(Some(CinemaPlaybackItem {
+                media_type: CinemaMediaType::Tv,
+                tmdb_id: Some(100088),
+                imdb_id: Some("tt3581920".to_owned()),
+                mal_id: None,
+                title: "The Last of Us".to_owned(),
+                poster_path: None,
+                backdrop_path: None,
+                overview: None,
+                season: 1,
+                episode: 4,
+                total_seasons: Some(2),
+                total_episodes: Some(16),
+                anime_audio: None,
+                start_at_seconds: 1620.0,
+            }));
+        }
         "cinema-detail" => {
             state.active_tab.set(DesktopTab::Cinema);
             state.detail_modal.set(Some(CinemaTitleDetail {
@@ -724,7 +835,7 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                 if (docOverflow > 1) {
                   issues.push({ kind: 'doc_horizontal_overflow', delta: docOverflow });
                 }
-                const all = document.querySelectorAll('button, input, h1, h2, h3, .sp-track-row, .sp-quick-card, .nf-poster-card, .nf-cw-card, .wa-msg-row, .panel-card');
+                const all = document.querySelectorAll('button, input, h1, h2, h3, .sp-track-row, .sp-quick-card, .sp-live-banner, .sp-artist-card, .nf-poster-card, .nf-cw-card, .cw-player-box, .cw-utility-bar, .kita-chibi-stage, .studio-chat-preview, .wa-msg-row, .panel-card');
                 for (const el of all) {
                   if (el.closest('#dx-toast, .dx-toast, [id^="dx-"]')) continue;
                   const r = el.getBoundingClientRect();

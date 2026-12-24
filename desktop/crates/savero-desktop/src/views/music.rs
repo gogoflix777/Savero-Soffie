@@ -154,8 +154,30 @@ pub fn MusicWorkspaceView() -> Element {
 
     let next_in_queue = queue.get(queue_idx + 1).cloned();
 
+    // Extract unique favorite artists for Spotify Circular Artist Shelf (exact iOS MusicHomeFeedView parity)
+    let mut fav_artists: Vec<(String, Option<String>)> = Vec::new();
+    for row in couple_tracks.iter() {
+        let primary_artist = row
+            .artist
+            .split([',', '&'])
+            .next()
+            .unwrap_or(&row.artist)
+            .trim()
+            .to_owned();
+        if !primary_artist.is_empty()
+            && !fav_artists
+                .iter()
+                .any(|(a, _)| a.eq_ignore_ascii_case(&primary_artist))
+        {
+            fav_artists.push((primary_artist, row.artwork_url.clone()));
+        }
+        if fav_artists.len() >= 10 {
+            break;
+        }
+    }
+
     rsx! {
-        div { class: "{layout_class}",
+        div { class: "{layout_class} stage-fade",
             // COLUMN 1: Spotify Desktop "Koleksi Kamu" Card
             aside { class: "sp-card-panel",
                 div { class: "sp-lib-header",
@@ -322,7 +344,14 @@ pub fn MusicWorkspaceView() -> Element {
                                 SvgIcon { path: ICON_HOME, size: 16 }
                             }
                             div { class: "search-box", style: "flex:1;",
-                                SvgIcon { path: ICON_SEARCH, size: 14 }
+                                button {
+                                    class: "icon-btn",
+                                    style: "width:22px;height:22px;",
+                                    title: "Cari lagu",
+                                    disabled: searching(),
+                                    onclick: move |_| run_search(),
+                                    SvgIcon { path: ICON_SEARCH, size: 14 }
+                                }
                                 input {
                                     placeholder: "Apa yang ingin kamu putar?",
                                     value: "{search_query}",
@@ -333,7 +362,9 @@ pub fn MusicWorkspaceView() -> Element {
                                         }
                                     },
                                 }
-                                if !search_query().is_empty() {
+                                if searching() {
+                                    div { class: "spinner", style: "width:14px;height:14px;" }
+                                } else if !search_query().is_empty() {
                                     button {
                                         class: "icon-btn",
                                         style: "width:22px;height:22px;",
@@ -345,13 +376,6 @@ pub fn MusicWorkspaceView() -> Element {
                                         SvgIcon { path: ICON_CLOSE, size: 12 }
                                     }
                                 }
-                            }
-                            button {
-                                class: "btn-primary",
-                                style: "height:34px;padding:0 14px;font-size:12px;border-radius:999px;",
-                                disabled: searching(),
-                                onclick: move |_| run_search(),
-                                if searching() { "..." } else { "Cari" }
                             }
                         }
 
@@ -376,6 +400,62 @@ pub fn MusicWorkspaceView() -> Element {
 
                     // Main Hub Body
                     div { class: "sp-content-body",
+                        // Live Partner / Listen Together Banner (Exact iOS MusicHomeFeedView.swift parity)
+                        if section() == MusicSection::Home {
+                            if let Some(p_now) = &partner_now {
+                                {
+                                    let p_track = MusicTrack {
+                                        id: p_now.youtube_video_id.clone(),
+                                        youtube_video_id: Some(p_now.youtube_video_id.clone()),
+                                        title: p_now.title.clone(),
+                                        artist: p_now.artist.clone(),
+                                        album: p_now.album.clone(),
+                                        duration_seconds: p_now.duration_seconds,
+                                        artwork_url: p_now.artwork_url.clone(),
+                                    };
+                                    rsx! {
+                                        div { class: "sp-live-banner anim-enter",
+                                            div { style: "position:relative;width:44px;height:44px;border-radius:8px;overflow:hidden;flex-shrink:0;background:var(--surface2);",
+                                                if let Some(art) = &p_now.artwork_url {
+                                                    img { src: "{art}", style: "width:100%;height:100%;object-fit:cover;" }
+                                                }
+                                                if p_now.is_playing {
+                                                    div { style: "position:absolute;inset:0;background:rgba(0,0,0,0.38);display:flex;align-items:center;justify-content:center;",
+                                                        EqualizerBarsSvg { size: 13 }
+                                                    }
+                                                }
+                                            }
+                                            div { style: "min-width:0;flex:1;display:flex;flex-direction:column;gap:2px;",
+                                                div { style: "display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:var(--accent);",
+                                                    span { class: if p_now.is_playing { "presence-dot" } else { "presence-dot offline" } }
+                                                    span {
+                                                        if p_now.is_playing {
+                                                            "{p_now.profile} sedang memutar"
+                                                        } else {
+                                                            "Terakhir diputar {p_now.profile}"
+                                                        }
+                                                    }
+                                                }
+                                                span { class: "truncate", style: "font-size:13px;font-weight:500;",
+                                                    "{p_now.title} · {p_now.artist}"
+                                                }
+                                            }
+                                            button {
+                                                class: if p_now.is_playing { "btn-primary" } else { "btn-secondary" },
+                                                style: "height:32px;padding:0 14px;border-radius:999px;font-size:12px;",
+                                                onclick: move |_| {
+                                                    state.is_jam_active.set(true);
+                                                    state.play_track(p_track.clone(), false);
+                                                    state.show_toast("Bergabung Listen Together");
+                                                },
+                                                if p_now.is_playing { "Gabung" } else { "Putar" }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // Home Quick-Resume 2x3 Spotify Grid
                         if section() == MusicSection::Home && !couple_tracks.is_empty() {
                             div { class: "sp-quick-grid",
@@ -438,6 +518,39 @@ pub fn MusicWorkspaceView() -> Element {
                                                         div { class: "truncate", style: "font-size:13px;font-weight:500;", "{tr.title}" }
                                                         div { class: "truncate", style: "font-size:12px;color:var(--secondary-ink);", "{tr.artist}" }
                                                     }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Spotify Circular Favorite Artists Shelf (Exact iOS + Spotify Desktop signature)
+                        if section() == MusicSection::Home && !fav_artists.is_empty() {
+                            div { style: "display:flex;flex-direction:column;gap:10px;min-width:0;",
+                                h2 { class: "sp-section-heading", "Artis Favorit" }
+                                div { class: "sp-shelf",
+                                    for (artist_name, art_opt) in fav_artists.iter() {
+                                        {
+                                            let q_name = artist_name.clone();
+                                            rsx! {
+                                                button {
+                                                    key: "art-{artist_name}",
+                                                    class: "sp-artist-card",
+                                                    onclick: move |_| {
+                                                        search_query.set(q_name.clone());
+                                                        run_search();
+                                                    },
+                                                    div { class: "sp-artist-avatar",
+                                                        if let Some(art) = art_opt {
+                                                            img { src: "{art}" }
+                                                        } else {
+                                                            SvgIcon { path: ICON_MUSIC, size: 24 }
+                                                        }
+                                                    }
+                                                    span { class: "truncate", style: "font-size:13px;font-weight:500;text-align:center;", "{artist_name}" }
+                                                    span { style: "font-size:11px;color:var(--muted-ink);", "Artis" }
                                                 }
                                             }
                                         }
@@ -592,6 +705,7 @@ pub fn MusicWorkspaceView() -> Element {
                                 div { class: "vinyl-stage",
                                     div {
                                         class: if is_playing { "vinyl-disc is-playing" } else { "vinyl-disc" },
+                                        div { class: "vinyl-sheen" }
                                         if let Some(art) = &track.artwork_url {
                                             img { class: "vinyl-label", src: "{art}" }
                                         }

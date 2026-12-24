@@ -91,6 +91,7 @@ pub fn spawn_realtime(config: AppConfig, access_token: String) -> RealtimeHandle
                         "cinema_comments",
                         "music_listening_state",
                         "daily_checkins",
+                        "profile_theme_preferences",
                     ];
                     let pg_filters: Vec<serde_json::Value> = tables
                         .iter()
