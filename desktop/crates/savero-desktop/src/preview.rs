@@ -1,0 +1,768 @@
+//! Debug-only visual preview & automated DOM overflow/bleed auditor.
+//! Compiled out completely in `--release` builds (`#[cfg(debug_assertions)]`).
+
+use crate::state::AppState;
+use dioxus::prelude::*;
+use savero_backend::supabase::MorningBriefingResponse;
+use savero_core::models::{
+    AuthSession, ChatMessageRecord, ChatRichCard, CinemaCastMember, CinemaCatalogItem,
+    CinemaCommentRow, CinemaEpisodeItem, CinemaMediaType, CinemaTitleDetail,
+    CinemaWatchProgressRow, CoupleMusicTrackRow, CoupleProfile, CoupleReminderItem, CycleRecord,
+    DailyCheckin, DailyHeartProgressRow, DesktopTab, GalleryMemoryItem, LyricLine,
+    MusicListeningStateRow, MusicPlayHistoryRow, MusicPlayerSkin, MusicPlaylistRow, MusicTrack,
+    SyncedLyricsResult, WishlistPlace, WorkShiftRecord,
+};
+use std::collections::HashMap;
+
+fn svg_art(bg1: &str, bg2: &str, accent: &str, label: &str, w: u32, h: u32) -> String {
+    let svg = format!(
+        "<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}' viewBox='0 0 {w} {h}'>\
+        <defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'>\
+        <stop offset='0%' stop-color='{bg1}'/><stop offset='100%' stop-color='{bg2}'/>\
+        </linearGradient></defs>\
+        <rect width='{w}' height='{h}' fill='url(#g)'/>\
+        <circle cx='{cx}' cy='{cy}' r='{r}' fill='{accent}' opacity='0.22'/>\
+        <text x='50%' y='54%' text-anchor='middle' fill='#F5F4F2' font-family='Segoe UI,sans-serif' font-size='{fs}' font-weight='600' opacity='0.88'>{label}</text>\
+        </svg>",
+        cx = (w as f32 * 0.72) as u32,
+        cy = (h as f32 * 0.30) as u32,
+        r = (w.min(h) as f32 * 0.42) as u32,
+        fs = (w.min(h) / 9).clamp(14, 42),
+    );
+    let encoded = svg
+        .replace('%', "%25")
+        .replace('#', "%23")
+        .replace('<', "%3C")
+        .replace('>', "%3E")
+        .replace(' ', "%20");
+    format!("data:image/svg+xml;utf8,{encoded}")
+}
+
+pub fn requested_preview_screen() -> Option<String> {
+    std::env::var("SAVERO_UI_PREVIEW")
+        .ok()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+}
+
+pub fn requested_window_size() -> Option<(f64, f64)> {
+    let raw = std::env::var("SAVERO_UI_SIZE").ok()?;
+    let (w, h) = raw.split_once('x')?;
+    Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
+}
+
+pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
+    if let Ok(preset) = std::env::var("SAVERO_UI_THEME")
+        && !preset.trim().is_empty()
+    {
+        let mut p = (state.prefs)();
+        p.theme.preset_id = preset.trim().to_owned();
+        state.prefs.set(p);
+    }
+
+    if screen == "auth" {
+        state.bootstrapping.set(false);
+        return;
+    }
+
+    state.session.set(Some(AuthSession {
+        access_token: "preview-token".to_owned(),
+        refresh_token: "preview-refresh".to_owned(),
+        expires_at: chrono::Utc::now().timestamp() + 3600,
+        user_id: "00000000-0000-0000-0000-000000000001".to_owned(),
+        email: "savero@example.com".to_owned(),
+    }));
+    state.profile.set(Some(CoupleProfile::Savero));
+    state.needs_profile_claim.set(false);
+    state.realtime_connected.set(true);
+    state.bootstrapping.set(false);
+
+    // Chat fixtures
+    let mut reacts = HashMap::new();
+    reacts.insert("Soffie".to_owned(), "♥".to_owned());
+    state.partner_messages.set(vec![
+        ChatMessageRecord {
+            id: "m1".to_owned(),
+            thread_id: "couple".to_owned(),
+            sender_role: "Soffie".to_owned(),
+            body: "Sayang nanti malam jadi nonton bareng The Last of Us episode 4?".to_owned(),
+            thought_summary: None,
+            card_json: None,
+            created_at: "2026-12-24T12:10:00Z".to_owned(),
+            message_kind: None,
+            delivered_at: None,
+            read_at: Some("2026-12-24T12:11:00Z".to_owned()),
+            reply_to_id: None,
+            reply_preview_sender: None,
+            reply_preview_body: None,
+            reactions: None,
+            is_pinned: None,
+            pinned_at: None,
+            starred_by: None,
+            deleted_for: None,
+            deleted_for_everyone: None,
+            attachment_path: None,
+            attachment_name: None,
+            attachment_mime: None,
+            attachment_size: None,
+            attachment_duration: None,
+            thumb_path: None,
+            signed_attachment_url: None,
+            signed_thumb_url: None,
+        },
+        ChatMessageRecord {
+            id: "m2".to_owned(),
+            thread_id: "couple".to_owned(),
+            sender_role: "Savero".to_owned(),
+            body: "Jadi dong! Aku udah siapin di Cinema, sambil dengerin playlist kita dulu ya."
+                .to_owned(),
+            thought_summary: None,
+            card_json: Some(ChatRichCard {
+                kind: "cinema_share".to_owned(),
+                kicker_left: "Rekomendasi Sinema".to_owned(),
+                kicker_right: Some("Serial".to_owned()),
+                title: "The Last of Us · S1:E4".to_owned(),
+                subtitle: "Serial · 2023 · 8.8 · Drama, Sci-Fi".to_owned(),
+                action_label: Some("Tonton Sekarang".to_owned()),
+                action_target: Some("cinema_share|100088".to_owned()),
+                action_url: None,
+                cinema_movies: None,
+            }),
+            created_at: "2026-12-24T12:12:00Z".to_owned(),
+            message_kind: None,
+            delivered_at: None,
+            read_at: Some("2026-12-24T12:12:30Z".to_owned()),
+            reply_to_id: Some("m1".to_owned()),
+            reply_preview_sender: Some("Soffie".to_owned()),
+            reply_preview_body: Some(
+                "Sayang nanti malam jadi nonton bareng The Last of Us episode 4?".to_owned(),
+            ),
+            reactions: Some(reacts),
+            is_pinned: None,
+            pinned_at: None,
+            starred_by: None,
+            deleted_for: None,
+            deleted_for_everyone: None,
+            attachment_path: None,
+            attachment_name: None,
+            attachment_mime: None,
+            attachment_size: None,
+            attachment_duration: None,
+            thumb_path: None,
+            signed_attachment_url: None,
+            signed_thumb_url: None,
+        },
+    ]);
+
+    // Music fixtures (Spotify Desktop)
+    let art1 = svg_art("#2C1A24", "#151214", "#EB5C72", "NIKI", 320, 320);
+    let art2 = svg_art("#192638", "#10141A", "#4A9EFF", "LANY", 320, 320);
+    let art3 = svg_art("#2A2116", "#141210", "#DAA256", "TULUS", 320, 320);
+    let art4 = svg_art("#1A2A22", "#101612", "#34C770", "HINDIA", 320, 320);
+    let art5 = svg_art("#2E1D1B", "#161211", "#E06C58", "KESHI", 320, 320);
+    let art6 = svg_art("#221C30", "#121018", "#9B7BF7", "CAS", 320, 320);
+
+    let tracks = vec![
+        CoupleMusicTrackRow {
+            id: "t1".to_owned(),
+            playlist_name: "Malam di Semarang".to_owned(),
+            youtube_video_id: "vid1".to_owned(),
+            title: "Every Summertime".to_owned(),
+            artist: "NIKI".to_owned(),
+            album: Some("Shang-Chi".to_owned()),
+            duration_seconds: 215.0,
+            artwork_url: Some(art1.clone()),
+            added_by: "Savero".to_owned(),
+            is_favorite: true,
+            created_at: "2026-12-24T10:00:00Z".to_owned(),
+        },
+        CoupleMusicTrackRow {
+            id: "t2".to_owned(),
+            playlist_name: "Malam di Semarang".to_owned(),
+            youtube_video_id: "vid2".to_owned(),
+            title: "you! (Acoustic Sessions Extended Version)".to_owned(),
+            artist: "LANY".to_owned(),
+            album: Some("Mama's Boy".to_owned()),
+            duration_seconds: 274.0,
+            artwork_url: Some(art2.clone()),
+            added_by: "Soffie".to_owned(),
+            is_favorite: true,
+            created_at: "2026-12-24T10:05:00Z".to_owned(),
+        },
+        CoupleMusicTrackRow {
+            id: "t3".to_owned(),
+            playlist_name: "Teman Belajar".to_owned(),
+            youtube_video_id: "vid3".to_owned(),
+            title: "Monokrom".to_owned(),
+            artist: "Tulus".to_owned(),
+            album: Some("Monokrom".to_owned()),
+            duration_seconds: 214.0,
+            artwork_url: Some(art3.clone()),
+            added_by: "Savero".to_owned(),
+            is_favorite: true,
+            created_at: "2026-12-24T10:10:00Z".to_owned(),
+        },
+        CoupleMusicTrackRow {
+            id: "t4".to_owned(),
+            playlist_name: "Teman Belajar".to_owned(),
+            youtube_video_id: "vid4".to_owned(),
+            title: "Secukupnya".to_owned(),
+            artist: "Hindia".to_owned(),
+            album: Some("Menari Dengan Bayangan".to_owned()),
+            duration_seconds: 206.0,
+            artwork_url: Some(art4.clone()),
+            added_by: "Soffie".to_owned(),
+            is_favorite: false,
+            created_at: "2026-12-24T10:15:00Z".to_owned(),
+        },
+        CoupleMusicTrackRow {
+            id: "t5".to_owned(),
+            playlist_name: "Malam di Semarang".to_owned(),
+            youtube_video_id: "vid5".to_owned(),
+            title: "UNDERSTAND".to_owned(),
+            artist: "keshi".to_owned(),
+            album: Some("GABRIEL".to_owned()),
+            duration_seconds: 150.0,
+            artwork_url: Some(art5.clone()),
+            added_by: "Savero".to_owned(),
+            is_favorite: true,
+            created_at: "2026-12-24T10:20:00Z".to_owned(),
+        },
+        CoupleMusicTrackRow {
+            id: "t6".to_owned(),
+            playlist_name: "Lagu Santai".to_owned(),
+            youtube_video_id: "vid6".to_owned(),
+            title: "Apocalypse".to_owned(),
+            artist: "Cigarettes After Sex".to_owned(),
+            album: Some("Cigarettes After Sex".to_owned()),
+            duration_seconds: 290.0,
+            artwork_url: Some(art6.clone()),
+            added_by: "Soffie".to_owned(),
+            is_favorite: true,
+            created_at: "2026-12-24T10:25:00Z".to_owned(),
+        },
+    ];
+    let queue_tracks: Vec<MusicTrack> = tracks.iter().map(|r| r.to_track()).collect();
+    state.couple_tracks.set(tracks);
+    state.playlists.set(vec![
+        MusicPlaylistRow {
+            id: "pl1".to_owned(),
+            name: "Malam di Semarang".to_owned(),
+            description: None,
+            created_by: "Savero".to_owned(),
+            artwork_url: None,
+            created_at: "2026-12-20T00:00:00Z".to_owned(),
+        },
+        MusicPlaylistRow {
+            id: "pl2".to_owned(),
+            name: "Teman Belajar".to_owned(),
+            description: None,
+            created_by: "Soffie".to_owned(),
+            artwork_url: None,
+            created_at: "2026-12-21T00:00:00Z".to_owned(),
+        },
+        MusicPlaylistRow {
+            id: "pl3".to_owned(),
+            name: "Lagu Santai".to_owned(),
+            description: None,
+            created_by: "Savero".to_owned(),
+            artwork_url: None,
+            created_at: "2026-12-22T00:00:00Z".to_owned(),
+        },
+    ]);
+    state.play_history.set(
+        queue_tracks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| MusicPlayHistoryRow {
+                id: format!("h{i}"),
+                profile: "Savero".to_owned(),
+                youtube_video_id: t.id.clone(),
+                title: t.title.clone(),
+                artist: t.artist.clone(),
+                album: t.album.clone(),
+                artwork_url: t.artwork_url.clone(),
+                duration_seconds: t.duration_seconds,
+                played_at: "2026-12-24T11:00:00Z".to_owned(),
+            })
+            .collect(),
+    );
+    state.partner_listening.set(Some(MusicListeningStateRow {
+        profile: "Soffie".to_owned(),
+        youtube_video_id: "vid2".to_owned(),
+        title: "you! (Acoustic Sessions)".to_owned(),
+        artist: "LANY".to_owned(),
+        album: None,
+        artwork_url: Some(art2),
+        duration_seconds: 274.0,
+        is_playing: true,
+        is_in_jam: false,
+        session_id: None,
+        updated_at: None,
+    }));
+    state.current_track.set(queue_tracks.first().cloned());
+    state.queue.set(queue_tracks);
+    state.queue_index.set(0);
+    state.is_playing.set(true);
+    state.music_time.set(74.0);
+    state.music_duration.set(215.0);
+    state.player_skin.set(MusicPlayerSkin::Vinyl);
+    state.lyrics.set(Some(SyncedLyricsResult {
+        source_label: "LRCLIB".to_owned(),
+        is_synced: true,
+        lines: vec![
+            LyricLine {
+                id: 0,
+                time_ms: 42000.0,
+                text: "Eighteen, we were under the stars".to_owned(),
+            },
+            LyricLine {
+                id: 1,
+                time_ms: 68000.0,
+                text: "Baby, I'd give up anything to travel inside your mind".to_owned(),
+            },
+            LyricLine {
+                id: 2,
+                time_ms: 88000.0,
+                text: "Baby, I fall in love again come every summertime".to_owned(),
+            },
+            LyricLine {
+                id: 3,
+                time_ms: 108000.0,
+                text: "We were driving down the avenue with the windows rolled down".to_owned(),
+            },
+        ],
+    }));
+
+    // Cinema fixtures (Netflix Desktop)
+    let hero_bg = svg_art("#1D283A", "#0C0D12", "#EB5C72", "INTERSTELLAR", 1280, 720);
+    let movies = vec![
+        CinemaCatalogItem {
+            tmdb_id: 157336,
+            media_type: CinemaMediaType::Movie,
+            title: "Interstellar".to_owned(),
+            overview: "Sekelompok penjelajah memanfaatkan lubang cacing baru untuk melampaui batas perjalanan antariksa demi masa depan umat manusia.".to_owned(),
+            poster_path: Some(svg_art("#1D283A", "#0E1118", "#5FA8FF", "INTERSTELLAR", 320, 480)),
+            backdrop_path: Some(hero_bg.clone()),
+            release_year: Some(2014),
+            vote_average: 8.7,
+            genre_ids: vec![12, 18, 878],
+            reason_tag: Some("Pilihan Berdua".to_owned()),
+        },
+        CinemaCatalogItem {
+            tmdb_id: 693134,
+            media_type: CinemaMediaType::Movie,
+            title: "Dune: Part Two — Extended Director Cut".to_owned(),
+            overview: "Paul Atreides bersatu dengan Chani dan bangsa Fremen sambil menapaki jalur pembalasan terhadap para konspirator.".to_owned(),
+            poster_path: Some(svg_art("#3B2818", "#16110C", "#E8A652", "DUNE II", 320, 480)),
+            backdrop_path: Some(svg_art("#3B2818", "#14100B", "#E8A652", "DUNE II", 640, 360)),
+            release_year: Some(2024),
+            vote_average: 8.3,
+            genre_ids: vec![878, 12],
+            reason_tag: None,
+        },
+        CinemaCatalogItem {
+            tmdb_id: 940551,
+            media_type: CinemaMediaType::Movie,
+            title: "Past Lives".to_owned(),
+            overview: "Nora dan Hae Sung, dua sahabat masa kecil yang terpisah di Seoul, bertemu kembali dua puluh tahun kemudian di New York.".to_owned(),
+            poster_path: Some(svg_art("#2C2230", "#131015", "#EB5C72", "PAST LIVES", 320, 480)),
+            backdrop_path: Some(svg_art("#2C2230", "#131015", "#EB5C72", "PAST LIVES", 640, 360)),
+            release_year: Some(2023),
+            vote_average: 7.9,
+            genre_ids: vec![18, 10749],
+            reason_tag: None,
+        },
+        CinemaCatalogItem {
+            tmdb_id: 372058,
+            media_type: CinemaMediaType::Movie,
+            title: "Your Name".to_owned(),
+            overview: "Dua remaja yang belum pernah bertemu menemukan ikatan ajaib ketika keduanya bertukar tubuh secara misterius.".to_owned(),
+            poster_path: Some(svg_art("#1A2A48", "#181326", "#74B4FF", "YOUR NAME", 320, 480)),
+            backdrop_path: None,
+            release_year: Some(2016),
+            vote_average: 8.5,
+            genre_ids: vec![16, 10749],
+            reason_tag: None,
+        },
+        CinemaCatalogItem {
+            tmdb_id: 508947,
+            media_type: CinemaMediaType::Movie,
+            title: "La La Land".to_owned(),
+            overview: "Seorang pianis jazz dan calon aktris mengejar mimpi besar mereka di Los Angeles sambil menjaga cinta tetap hidup.".to_owned(),
+            poster_path: Some(svg_art("#241C42", "#141022", "#F2C14E", "LA LA LAND", 320, 480)),
+            backdrop_path: None,
+            release_year: Some(2016),
+            vote_average: 8.0,
+            genre_ids: vec![18, 10749, 10402],
+            reason_tag: None,
+        },
+        CinemaCatalogItem {
+            tmdb_id: 129,
+            media_type: CinemaMediaType::Movie,
+            title: "Spirited Away".to_owned(),
+            overview: "Chihiro tersesat ke dunia roh dan harus bekerja di pemandian misterius demi menyelamatkan kedua orang tuanya.".to_owned(),
+            poster_path: Some(svg_art("#1D302A", "#101816", "#4CC38A", "SPIRITED", 320, 480)),
+            backdrop_path: None,
+            release_year: Some(2001),
+            vote_average: 8.5,
+            genre_ids: vec![16, 14],
+            reason_tag: None,
+        },
+    ];
+    let series = vec![
+        CinemaCatalogItem {
+            tmdb_id: 100088,
+            media_type: CinemaMediaType::Tv,
+            title: "The Last of Us".to_owned(),
+            overview: "Dua puluh tahun setelah peradaban modern runtuh, Joel disewa untuk menyelundupkan Ellie keluar dari zona karantina.".to_owned(),
+            poster_path: Some(svg_art("#232C22", "#111510", "#7BB661", "LAST OF US", 320, 480)),
+            backdrop_path: Some(svg_art("#232C22", "#111510", "#7BB661", "LAST OF US", 640, 360)),
+            release_year: Some(2023),
+            vote_average: 8.6,
+            genre_ids: vec![18, 10765],
+            reason_tag: None,
+        },
+        CinemaCatalogItem {
+            tmdb_id: 95396,
+            media_type: CinemaMediaType::Tv,
+            title: "Severance".to_owned(),
+            overview: "Mark memimpin tim kantor yang ingatannya telah dipisahkan secara bedah antara kehidupan kerja dan kehidupan pribadi.".to_owned(),
+            poster_path: Some(svg_art("#182B2E", "#0E1618", "#52C5D0", "SEVERANCE", 320, 480)),
+            backdrop_path: Some(svg_art("#182B2E", "#0E1618", "#52C5D0", "SEVERANCE", 640, 360)),
+            release_year: Some(2022),
+            vote_average: 8.4,
+            genre_ids: vec![18, 9648, 10765],
+            reason_tag: None,
+        },
+        CinemaCatalogItem {
+            tmdb_id: 136315,
+            media_type: CinemaMediaType::Tv,
+            title: "The Bear".to_owned(),
+            overview: "Seorang koki fine-dining kembali ke Chicago untuk menjalankan kedai sandwich keluarga dengan segala kekacauannya.".to_owned(),
+            poster_path: Some(svg_art("#2E241C", "#16120F", "#E09152", "THE BEAR", 320, 480)),
+            backdrop_path: None,
+            release_year: Some(2022),
+            vote_average: 8.3,
+            genre_ids: vec![18, 35],
+            reason_tag: None,
+        },
+    ];
+    state.trending_movies.set(movies.clone());
+    state.trending_tv.set(series.clone());
+    state
+        .my_list
+        .set(vec![movies[1].clone(), series[0].clone()]);
+    state.continue_watching.set(vec![
+        CinemaWatchProgressRow {
+            id: "cw1".to_owned(),
+            profile: "Soffie".to_owned(),
+            media_type: "tv".to_owned(),
+            external_id: "tmdb:100088".to_owned(),
+            tmdb_id: Some(100088),
+            imdb_id: None,
+            mal_id: None,
+            title: "The Last of Us".to_owned(),
+            poster_path: Some(svg_art("#232C22", "#111510", "#7BB661", "S1:E4", 640, 360)),
+            season: 1,
+            episode: 4,
+            anime_audio: None,
+            provider_id: "vidfast".to_owned(),
+            position_sec: 1620.0,
+            duration_sec: 3180.0,
+            completed: false,
+            updated_at: None,
+        },
+        CinemaWatchProgressRow {
+            id: "cw2".to_owned(),
+            profile: "Savero".to_owned(),
+            media_type: "tv".to_owned(),
+            external_id: "tmdb:95396".to_owned(),
+            tmdb_id: Some(95396),
+            imdb_id: None,
+            mal_id: None,
+            title: "Severance — Defiant Jazz Extended Episode Title".to_owned(),
+            poster_path: Some(svg_art("#182B2E", "#0E1618", "#52C5D0", "S2:E2", 640, 360)),
+            season: 2,
+            episode: 2,
+            anime_audio: None,
+            provider_id: "vidcore".to_owned(),
+            position_sec: 2140.0,
+            duration_sec: 2880.0,
+            completed: false,
+            updated_at: None,
+        },
+    ]);
+    state.latest_comments.set(vec![CinemaCommentRow {
+        id: "cm1".to_owned(),
+        profile: "Soffie".to_owned(),
+        media_type: "movie".to_owned(),
+        external_id: "tmdb:157336".to_owned(),
+        tmdb_id: Some(157336),
+        mal_id: None,
+        title: "Interstellar".to_owned(),
+        poster_path: None,
+        backdrop_path: None,
+        season: None,
+        episode: None,
+        body: "Bagian docking station musik Hans Zimmer-nya bikin merinding banget!".to_owned(),
+        created_at: "2026-12-24T09:00:00Z".to_owned(),
+    }]);
+
+    // Us & Agenda fixtures
+    state.heart_progress.set(vec![
+        DailyHeartProgressRow {
+            profile: "Savero".to_owned(),
+            progress_date: "2026-12-25".to_owned(),
+            percentage: 80.0,
+        },
+        DailyHeartProgressRow {
+            profile: "Soffie".to_owned(),
+            progress_date: "2026-12-25".to_owned(),
+            percentage: 100.0,
+        },
+    ]);
+    state.morning_briefing.set(Some(MorningBriefingResponse {
+        ok: Some(true),
+        headline: Some("Pagi Tenang di Semarang".to_owned()),
+        summary: Some(
+            "Hari ini Soffie shift pagi 07:00–14:00, sore bebas untuk ngopi santai di area Tembalang atau nonton bareng di Cinema."
+                .to_owned(),
+        ),
+        body: None,
+        message: None,
+        highlights: None,
+    }));
+    state.daily_checkins.set(vec![DailyCheckin {
+        id: "dc1".to_owned(),
+        user_id: "u1".to_owned(),
+        profile: CoupleProfile::Soffie,
+        log_date: "2026-12-25".to_owned(),
+        expression: "bahagia".to_owned(),
+        rating: 5,
+        diary_text: Some("Kopi susu pagi sebelum masuk dinas jaga.".to_owned()),
+        ai_story: None,
+        photo_path: None,
+        thumb_path: None,
+        expires_at: "2026-12-28T00:00:00Z".to_owned(),
+        created_at: "2026-12-25T00:30:00Z".to_owned(),
+        signed_photo_url: Some(svg_art(
+            "#2C2420", "#171412", "#DAA256", "INSTANT", 480, 360,
+        )),
+    }]);
+    state.gallery_memories.set(vec![
+        GalleryMemoryItem {
+            id: "g1".to_owned(),
+            photo_path: "p1".to_owned(),
+            thumb_path: None,
+            caption: "Kopi sore di Kota Lama".to_owned(),
+            location_label: Some("Semarang".to_owned()),
+            ai_story: None,
+            saved_by: "Savero".to_owned(),
+            created_at: "2026-12-18T10:00:00Z".to_owned(),
+            signed_photo_url: Some(svg_art(
+                "#2A1E24",
+                "#151214",
+                "#EB5C72",
+                "KOTA LAMA",
+                400,
+                320,
+            )),
+        },
+        GalleryMemoryItem {
+            id: "g2".to_owned(),
+            photo_path: "p2".to_owned(),
+            thumb_path: None,
+            caption: "Makan malam ulang tahun".to_owned(),
+            location_label: Some("Tembalang".to_owned()),
+            ai_story: None,
+            saved_by: "Soffie".to_owned(),
+            created_at: "2026-12-12T12:00:00Z".to_owned(),
+            signed_photo_url: Some(svg_art("#1E2822", "#121714", "#4CC38A", "DINNER", 400, 320)),
+        },
+    ]);
+    state.work_shifts.set(vec![
+        WorkShiftRecord {
+            id: "sh1".to_owned(),
+            profile: "Soffie".to_owned(),
+            shift_date: "2026-12-25".to_owned(),
+            shift_code: "pagi".to_owned(),
+            start_time: Some("07:00".to_owned()),
+            end_time: Some("14:00".to_owned()),
+            rotation_label: None,
+            notes: None,
+            source: "manual".to_owned(),
+        },
+        WorkShiftRecord {
+            id: "sh2".to_owned(),
+            profile: "Soffie".to_owned(),
+            shift_date: "2026-12-26".to_owned(),
+            shift_code: "siang".to_owned(),
+            start_time: Some("14:00".to_owned()),
+            end_time: Some("21:00".to_owned()),
+            rotation_label: None,
+            notes: None,
+            source: "manual".to_owned(),
+        },
+    ]);
+    state.reminders.set(vec![CoupleReminderItem {
+        id: "r1".to_owned(),
+        title: "Beli tiket bioskop akhir pekan".to_owned(),
+        fire_at: "2026-12-27T09:00:00Z".to_owned(),
+        target_profile: "Savero".to_owned(),
+        repeat_rule: "once".to_owned(),
+        created_by: "Soffie".to_owned(),
+        is_done: false,
+    }]);
+    state.cycles.set(vec![CycleRecord {
+        id: "c1".to_owned(),
+        start_date: "2026-12-08".to_owned(),
+        end_date: Some("2026-12-13".to_owned()),
+        cycle_length: 28,
+        period_length: 5,
+        notes: None,
+    }]);
+    state.wishlist.set(vec![
+        WishlistPlace {
+            id: "w1".to_owned(),
+            name: "Kopi Nako Tembalang".to_owned(),
+            category: "kafe".to_owned(),
+            map_url: None,
+            area: "Semarang".to_owned(),
+            budget_estimate: "Rp50rb–120rb".to_owned(),
+            priority: "normal".to_owned(),
+            requested_by: "Soffie".to_owned(),
+            notes: None,
+            is_visited: Some(false),
+        },
+        WishlistPlace {
+            id: "w2".to_owned(),
+            name: "Eastman Coffee House".to_owned(),
+            category: "kafe".to_owned(),
+            map_url: None,
+            area: "Semarang Tengah".to_owned(),
+            budget_estimate: "Rp80rb–150rb".to_owned(),
+            priority: "high".to_owned(),
+            requested_by: "Savero".to_owned(),
+            notes: None,
+            is_visited: Some(true),
+        },
+    ]);
+
+    match screen {
+        "music" => {
+            state.active_tab.set(DesktopTab::Music);
+            state.music_right_open.set(false);
+        }
+        "music-np" => {
+            state.active_tab.set(DesktopTab::Music);
+            state.music_right_open.set(true);
+        }
+        "cinema" => state.active_tab.set(DesktopTab::Cinema),
+        "cinema-detail" => {
+            state.active_tab.set(DesktopTab::Cinema);
+            state.detail_modal.set(Some(CinemaTitleDetail {
+                tmdb_id: 100088,
+                imdb_id: Some("tt3581920".to_owned()),
+                media_type: CinemaMediaType::Tv,
+                title: "The Last of Us".to_owned(),
+                tagline: None,
+                overview: "Dua puluh tahun setelah peradaban modern runtuh, Joel disewa untuk menyelundupkan Ellie keluar dari zona karantina yang ketat.".to_owned(),
+                poster_url: None,
+                backdrop_url: Some(hero_bg),
+                release_year: Some(2023),
+                vote_average: 8.6,
+                runtime_minutes: Some(56),
+                genres: vec!["Drama".to_owned(), "Sci-Fi".to_owned()],
+                cast: vec![
+                    CinemaCastMember { name: "Pedro Pascal".to_owned(), character: "Joel".to_owned(), profile_url: None },
+                    CinemaCastMember { name: "Bella Ramsey".to_owned(), character: "Ellie".to_owned(), profile_url: None },
+                ],
+                trailer_youtube_key: None,
+                total_seasons: Some(2),
+                total_episodes: Some(16),
+                seasons: vec![1, 2],
+                episodes: vec![
+                    CinemaEpisodeItem {
+                        id: 1,
+                        season_number: 1,
+                        episode_number: 1,
+                        name: "When You're Lost in the Darkness".to_owned(),
+                        overview: "Dua puluh tahun setelah wabah jamur melanda dunia, Joel dan Tess memulai misi berbahaya.".to_owned(),
+                        still_url: Some(svg_art("#232C22", "#111510", "#7BB661", "EP 1", 320, 180)),
+                        runtime: Some(81),
+                    },
+                    CinemaEpisodeItem {
+                        id: 2,
+                        season_number: 1,
+                        episode_number: 2,
+                        name: "Infected".to_owned(),
+                        overview: "Joel, Tess, dan Ellie melintasi reruntuhan museum Boston yang penuh bahaya.".to_owned(),
+                        still_url: Some(svg_art("#2C241E", "#12100E", "#DAA256", "EP 2", 320, 180)),
+                        runtime: Some(53),
+                    },
+                ],
+            }));
+            state.detail_related.set(movies);
+        }
+        "us" => state.active_tab.set(DesktopTab::Us),
+        "agenda" => state.active_tab.set(DesktopTab::Agenda),
+        "settings" => state.active_tab.set(DesktopTab::Settings),
+        _ => state.active_tab.set(DesktopTab::Chat),
+    }
+
+    // If automated DOM overflow/bleed audit output path is provided, run geometry audit after paint
+    if let Ok(out_path) = std::env::var("SAVERO_UI_AUDIT_OUT")
+        && !out_path.trim().is_empty()
+    {
+        spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+            let mut eval = document::eval(
+                r#"
+                const issues = [];
+                const docOverflow = document.documentElement.scrollWidth - window.innerWidth;
+                if (docOverflow > 1) {
+                  issues.push({ kind: 'doc_horizontal_overflow', delta: docOverflow });
+                }
+                const all = document.querySelectorAll('button, input, h1, h2, h3, .sp-track-row, .sp-quick-card, .nf-poster-card, .nf-cw-card, .wa-msg-row, .panel-card');
+                for (const el of all) {
+                  if (el.closest('#dx-toast, .dx-toast, [id^="dx-"]')) continue;
+                  const r = el.getBoundingClientRect();
+                  if (r.width === 0 || r.height === 0) continue;
+                  if (r.right > window.innerWidth + 2) {
+                    const sc = el.closest('.nf-rail, .sp-shelf, .nf-platform-strip, .sp-chip-row, .nf-nav-links');
+                    if (!sc) {
+                      issues.push({
+                        kind: 'right_viewport_bleed',
+                        cls: el.className || el.tagName,
+                        text: (el.innerText || '').slice(0, 40),
+                        right: Math.round(r.right),
+                        vw: window.innerWidth
+                      });
+                    }
+                  }
+                  const st = getComputedStyle(el);
+                  if ((st.overflowX === 'visible' || st.overflowX === '') && el.scrollWidth > el.clientWidth + 4 && el.clientWidth > 20) {
+                    issues.push({
+                      kind: 'element_text_overflow',
+                      cls: el.className || el.tagName,
+                      text: (el.innerText || '').slice(0, 40),
+                      scrollW: Math.round(el.scrollWidth),
+                      clientW: Math.round(el.clientWidth)
+                    });
+                  }
+                }
+                dioxus.send(JSON.stringify({
+                  vw: window.innerWidth,
+                  vh: window.innerHeight,
+                  issue_count: issues.length,
+                  issues: issues.slice(0, 20)
+                }));
+                "#,
+            );
+            if let Ok(json) = eval.recv::<String>().await {
+                let _ = std::fs::write(&out_path, json);
+            }
+        });
+    }
+}

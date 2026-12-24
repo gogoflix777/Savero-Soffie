@@ -1,10 +1,12 @@
-//! Frameless Desktop Shell: Custom Titlebar + 68px Icon Rail + Persistent Spotify Deck
-//! + Floating LiveKit Call Pill/Overlay + Floating Cinema PiP Mini-Player + Global Toast.
+//! macOS Sequoia/Tahoe Floating Translucent Shell:
+//! Unified Toolbar + Collapsible Vibrancy Sidebar + Concentric Content Stage
+//! + Authentic Spotify Desktop Full-Width Bottom Playback Deck + LiveKit Call + Cinema PiP.
 
 use crate::icons::{
-    ICON_CALENDAR, ICON_CHAT, ICON_CINEMA, ICON_CLOSE, ICON_DOWNLOAD, ICON_HEART, ICON_MAXIMIZE,
-    ICON_MINIMIZE, ICON_MOON, ICON_MUSIC, ICON_PANEL_RIGHT, ICON_PAUSE, ICON_PHONE, ICON_PLAY,
-    ICON_SETTINGS, ICON_SKIP_NEXT, ICON_SKIP_PREV, ICON_SUN, ICON_USERS, ICON_VOLUME, SvgIcon,
+    ICON_CALENDAR, ICON_CHAT, ICON_CINEMA, ICON_CLOSE, ICON_DOWNLOAD, ICON_HEART, ICON_LYRICS,
+    ICON_MAXIMIZE, ICON_MINIMIZE, ICON_MOON, ICON_MUSIC, ICON_PANEL_RIGHT, ICON_PAUSE, ICON_PHONE,
+    ICON_PLAY, ICON_REPEAT, ICON_SETTINGS, ICON_SHUFFLE, ICON_SIDEBAR, ICON_SKIP_NEXT,
+    ICON_SKIP_PREV, ICON_SUN, ICON_USERS, ICON_VOLUME, ICON_VOLUME_MUTE, SvgIcon,
 };
 use crate::state::AppState;
 use crate::views::chat::ChatWorkspaceView;
@@ -14,12 +16,13 @@ use crate::views::us_agenda::{AgendaWorkspaceView, SettingsWorkspaceView, UsWork
 use dioxus::prelude::*;
 use savero_backend::updater;
 use savero_core::embed_providers::{EmbedUrlOptions, build_embed_url};
-use savero_core::models::{DesktopTab, format_mm_ss};
+use savero_core::models::{DesktopTab, MusicPlayerSkin, format_mm_ss};
 
 #[component]
 pub fn DesktopShell() -> Element {
     let mut state = use_context::<AppState>();
     let active_tab = (state.active_tab)();
+    let sidebar_collapsed = (state.sidebar_collapsed)();
     let profile = (state.profile)();
     let prefs = (state.prefs)();
     let palette = prefs.theme.resolve();
@@ -31,6 +34,9 @@ pub fn DesktopShell() -> Element {
     let music_time = (state.music_time)();
     let music_dur = (state.music_duration)();
     let volume = (state.volume)();
+    let muted = (state.music_muted)();
+    let shuffle = (state.music_shuffle)();
+    let repeat = (state.music_repeat)();
     let active_call = (state.active_call)();
     let call_open = (state.call_overlay_open)();
     let active_cinema = (state.active_playback)();
@@ -41,7 +47,11 @@ pub fn DesktopShell() -> Element {
     use_effect(move || {
         let track = (state.current_track)();
         let playing = (state.is_playing)();
-        let vol = (state.volume)();
+        let vol = if (state.music_muted)() {
+            0.0
+        } else {
+            (state.volume)()
+        };
         if let Some(t) = track {
             let src = state.audio_proxy_url(t.video_id());
             let js = format!(
@@ -95,16 +105,54 @@ pub fn DesktopShell() -> Element {
         });
     };
 
-    let nav_items: [(DesktopTab, &'static str, &'static str); 5] = [
+    let primary_nav: [(DesktopTab, &'static str, &'static str); 3] = [
         (DesktopTab::Chat, "Pesan", ICON_CHAT),
         (DesktopTab::Music, "Musik", ICON_MUSIC),
         (DesktopTab::Cinema, "Cinema", ICON_CINEMA),
+    ];
+
+    let couple_nav: [(DesktopTab, &'static str, &'static str); 2] = [
         (DesktopTab::Us, "Kita", ICON_HEART),
         (DesktopTab::Agenda, "Agenda", ICON_CALENDAR),
     ];
 
+    let active_tab_label = match active_tab {
+        DesktopTab::Chat => "Pesan",
+        DesktopTab::Music => "Musik",
+        DesktopTab::Cinema => "Cinema",
+        DesktopTab::Us => "Kita",
+        DesktopTab::Agenda => "Agenda",
+        DesktopTab::Settings => "Pengaturan",
+    };
+
+    let mut switch_tab = move |tab: DesktopTab| {
+        if active_tab == DesktopTab::Cinema
+            && tab != DesktopTab::Cinema
+            && (state.active_playback)().is_some()
+        {
+            state.cinema_pip_mode.set(true);
+        } else if tab == DesktopTab::Cinema {
+            state.cinema_pip_mode.set(false);
+        }
+        state.active_tab.set(tab);
+    };
+
+    let effective_vol = if muted { 0.0 } else { volume };
+    let progress_pct = if music_dur > 0.0 {
+        ((music_time / music_dur) * 100.0).clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
+    let vol_pct = (effective_vol * 100.0).clamp(0.0, 100.0);
+
+    let stage_cls = if active_tab == DesktopTab::Music {
+        "mac-stage spotify-mode"
+    } else {
+        "mac-stage"
+    };
+
     rsx! {
-        // Hidden persistent audio engine (stays alive across every tab!)
+        // Hidden persistent audio engine (stays alive across every tab)
         audio {
             id: "savero-global-audio",
             style: "display:none;",
@@ -128,7 +176,11 @@ pub fn DesktopShell() -> Element {
             onended: move |_| {
                 let q = (state.queue)();
                 let idx = (state.queue_index)();
-                if idx + 1 < q.len() {
+                if (state.music_repeat)() {
+                    if let Some(cur) = (state.current_track)() {
+                        state.play_track(cur, true);
+                    }
+                } else if idx + 1 < q.len() {
                     let next = q[idx + 1].clone();
                     state.queue_index.set(idx + 1);
                     state.play_track(next, true);
@@ -138,24 +190,28 @@ pub fn DesktopShell() -> Element {
             },
         }
 
-        // Custom Frameless Desktop Titlebar
+        // Unified macOS Top Toolbar & Drag Region
         header {
-            class: "titlebar",
+            class: "mac-titlebar",
             onmousedown: move |_| {
                 dioxus_desktop::window().drag();
             },
-            div { class: "titlebar-brand",
+            div { class: "mac-titlebar-left",
+                button {
+                    class: "icon-btn",
+                    title: if sidebar_collapsed { "Tampilkan sidebar" } else { "Ringkas sidebar" },
+                    onclick: move |_| state.sidebar_collapsed.set(!sidebar_collapsed),
+                    SvgIcon { path: ICON_SIDEBAR, size: 16 }
+                }
                 img {
                     class: "titlebar-logo",
                     src: "{state.asset_url(\"logo-couple-3d.png\")}",
                 }
-                span { "Savero & Soffie" }
-                if let Some(p) = profile {
-                    span { style: "color:var(--muted-ink);font-weight:400;", "· {p.as_str()}" }
-                }
+                span { class: "mac-titlebar-brand", "Savero & Soffie" }
+                span { class: "mac-titlebar-context", "· {active_tab_label}" }
             }
 
-            div { class: "titlebar-status",
+            div { class: "mac-titlebar-right",
                 if let Some(upd) = &available_update {
                     button {
                         class: "update-pill",
@@ -174,7 +230,7 @@ pub fn DesktopShell() -> Element {
                         class: if connected { "presence-dot" } else { "presence-dot offline" },
                     }
                     span {
-                        if connected { "Terhubung langsung" } else { "Menyambung ulang..." }
+                        if connected { "Tersinkron" } else { "Menyambung..." }
                     }
                 }
 
@@ -204,68 +260,97 @@ pub fn DesktopShell() -> Element {
             }
         }
 
-        // Main Horizontal Body: 68px Navigation Rail + Active Workspace
-        div { class: "app-body",
-            nav { class: "nav-rail",
-                div { class: "nav-rail-group",
-                    if let Some(p) = profile {
+        // Main Floating macOS Body: Translucent Liquid Glass Sidebar + Concentric Content Stage
+        div { class: "mac-body",
+            aside {
+                class: if sidebar_collapsed { "mac-sidebar collapsed" } else { "mac-sidebar" },
+                div { class: "mac-sidebar-section",
+                    if !sidebar_collapsed {
+                        span { class: "mac-sidebar-label first", "Ruang Utama" }
+                    }
+                    for (tab, label, icon_path) in primary_nav {
                         button {
-                            style: "margin-bottom:8px;",
-                            title: "{p.as_str()} · Pengaturan",
-                            onclick: move |_| state.active_tab.set(DesktopTab::Settings),
-                            img {
-                                class: "rail-avatar",
-                                src: state.chibi_url(p, "bahagia"),
+                            class: if active_tab == tab { "mac-nav-item active" } else { "mac-nav-item" },
+                            title: "{label}",
+                            onclick: move |_| switch_tab(tab),
+                            SvgIcon { path: icon_path, size: 17 }
+                            if !sidebar_collapsed {
+                                span { class: "truncate mac-sidebar-text", "{label}" }
                             }
                         }
                     }
 
-                    for (tab, label, icon_path) in nav_items {
+                    if !sidebar_collapsed {
+                        span { class: "mac-sidebar-label", "Bersama" }
+                    } else {
+                        div { style: "height:1px;width:28px;background:var(--separator);margin:6px auto;" }
+                    }
+                    for (tab, label, icon_path) in couple_nav {
                         button {
-                            class: if active_tab == tab { "rail-btn active" } else { "rail-btn" },
+                            class: if active_tab == tab { "mac-nav-item active" } else { "mac-nav-item" },
                             title: "{label}",
-                            onclick: move |_| {
-                                // Switching away from Cinema while a movie is playing smoothly enables PiP mini-player!
-                                if active_tab == DesktopTab::Cinema
-                                    && tab != DesktopTab::Cinema
-                                    && (state.active_playback)().is_some()
-                                {
-                                    state.cinema_pip_mode.set(true);
-                                } else if tab == DesktopTab::Cinema {
-                                    state.cinema_pip_mode.set(false);
-                                }
-                                state.active_tab.set(tab);
-                            },
-                            SvgIcon { path: icon_path, size: 18 }
-                            span { class: "rail-label", "{label}" }
+                            onclick: move |_| switch_tab(tab),
+                            SvgIcon { path: icon_path, size: 17 }
+                            if !sidebar_collapsed {
+                                span { class: "truncate mac-sidebar-text", "{label}" }
+                            }
                         }
                     }
                 }
 
-                div { class: "nav-rail-group",
+                // Bottom Sidebar Controls + Profile
+                div { class: "mac-sidebar-section",
                     button {
-                        class: "rail-btn",
+                        class: "mac-nav-item",
                         title: if palette.is_light { "Mode gelap" } else { "Mode terang" },
                         onclick: toggle_light_dark,
                         SvgIcon {
                             path: if palette.is_light { ICON_MOON } else { ICON_SUN },
-                            size: 17,
+                            size: 16,
+                        }
+                        if !sidebar_collapsed {
+                            span { class: "truncate mac-sidebar-text",
+                                if palette.is_light { "Mode Gelap" } else { "Mode Terang" }
+                            }
                         }
                     }
+
                     button {
-                        class: if active_tab == DesktopTab::Settings { "rail-btn active" } else { "rail-btn" },
+                        class: if active_tab == DesktopTab::Settings { "mac-nav-item active" } else { "mac-nav-item" },
                         title: "Pengaturan",
-                        onclick: move |_| state.active_tab.set(DesktopTab::Settings),
-                        SvgIcon { path: ICON_SETTINGS, size: 18 }
-                        if available_update.is_some() {
-                            span { class: "rail-badge", "1" }
+                        onclick: move |_| switch_tab(DesktopTab::Settings),
+                        SvgIcon { path: ICON_SETTINGS, size: 16 }
+                        if !sidebar_collapsed {
+                            span { class: "truncate mac-sidebar-text", "Pengaturan" }
+                            if available_update.is_some() {
+                                span { class: "mac-nav-badge mac-sidebar-text", "1" }
+                            }
+                        }
+                    }
+
+                    if let Some(p) = profile {
+                        div { style: "height:1px;background:var(--separator);margin:6px 4px;" }
+                        button {
+                            class: "mac-profile-card",
+                            title: "{p.as_str()} · Pengaturan",
+                            onclick: move |_| switch_tab(DesktopTab::Settings),
+                            img {
+                                class: "mac-profile-avatar",
+                                src: state.chibi_url(p, "bahagia"),
+                            }
+                            if !sidebar_collapsed {
+                                div { class: "mac-sidebar-text", style: "min-width:0;flex:1;display:flex;flex-direction:column;",
+                                    span { class: "truncate", style: "font-size:13px;font-weight:500;", "{p.as_str()}" }
+                                    span { class: "truncate", style: "font-size:11px;color:var(--muted-ink);", "{p.role_subtitle()}" }
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // Active Desktop Workspace
-            main { class: "workspace-stage",
+            // Concentric Main Content Stage
+            main { class: "{stage_cls}",
                 match active_tab {
                     DesktopTab::Chat => rsx! { ChatWorkspaceView {} },
                     DesktopTab::Music => rsx! { MusicWorkspaceView {} },
@@ -276,7 +361,7 @@ pub fn DesktopShell() -> Element {
                 }
             }
 
-            // Floating LiveKit Call Pill (remains visible across Chat / Music / Cinema!)
+            // Floating LiveKit Call Pill
             if let Some(call) = &active_call {
                 if !call_open {
                     div { class: "call-pill",
@@ -298,61 +383,75 @@ pub fn DesktopShell() -> Element {
                 }
             }
 
-            // Floating LiveKit Call Drawer Overlay
             if call_open {
                 CallOverlayModal {}
             }
 
-            // Floating Picture-in-Picture Cinema Mini-Player when browsing other tabs
             if cinema_pip {
                 if let Some(item) = &active_cinema {
                     CinemaPipMiniWindow { item: item.clone() }
                 }
             }
 
-            // Subtle Floating Toast Notification
             if let Some(msg) = toast {
                 div {
-                    style: "position:fixed;bottom:92px;left:50%;transform:translateX(-50%);padding:10px 18px;border-radius:999px;background:var(--surface2);border:1px solid var(--separator);font-size:13px;box-shadow:0 12px 32px rgba(0,0,0,0.42);z-index:80;",
+                    style: "position:fixed;bottom:92px;left:50%;transform:translateX(-50%);padding:10px 18px;border-radius:999px;background:var(--glass-bg);backdrop-filter:blur(20px);border:1px solid var(--glass-border);font-size:13px;box-shadow:var(--card-shadow);z-index:80;",
                     class: "anim-enter",
                     "{msg}"
                 }
             }
         }
 
-        // Persistent Spotify Desktop Bottom Playback Deck (visible whenever a track is loaded or in Music tab)
+        // Authentic Spotify Desktop Full-Width Persistent Bottom Playback Bar
         if current_track.is_some() || active_tab == DesktopTab::Music {
             footer { class: "sp-deck",
-                // Left: Track Artwork & Title
+                // Zone 1 (Left): Track Cover + Title/Artist + Like
                 div { class: "sp-deck-track",
                     if let Some(track) = &current_track {
                         if let Some(art) = &track.artwork_url {
-                            img {
-                                src: "{art}",
-                                style: "width:48px;height:48px;border-radius:8px;object-fit:cover;flex-shrink:0;",
+                            img { class: "sp-deck-art", src: "{art}" }
+                        } else {
+                            div {
+                                class: "sp-deck-art",
+                                style: "display:flex;align-items:center;justify-content:center;color:var(--muted-ink);",
+                                SvgIcon { path: ICON_MUSIC, size: 18 }
                             }
                         }
-                        div { style: "min-width:0;display:flex;flex-direction:column;gap:2px;",
+                        div { style: "min-width:0;flex:1;display:flex;flex-direction:column;gap:2px;",
                             button {
-                                style: "text-align:left;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
-                                onclick: move |_| state.active_tab.set(DesktopTab::Music),
+                                class: "truncate",
+                                style: "text-align:left;font-size:13px;font-weight:500;color:var(--ink);",
+                                onclick: move |_| switch_tab(DesktopTab::Music),
                                 "{track.title}"
                             }
                             span {
-                                style: "font-size:12px;color:var(--secondary-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
+                                class: "truncate",
+                                style: "font-size:12px;color:var(--secondary-ink);",
                                 "{track.artist}"
                             }
                         }
                     } else {
-                        span { style: "font-size:13px;color:var(--muted-ink);",
-                            "Pilih lagu di tab Musik untuk mulai memutar"
+                        div {
+                            class: "sp-deck-art",
+                            style: "display:flex;align-items:center;justify-content:center;color:var(--muted-ink);",
+                            SvgIcon { path: ICON_MUSIC, size: 18 }
+                        }
+                        span { class: "truncate", style: "font-size:13px;color:var(--muted-ink);",
+                            "Belum ada lagu diputar"
                         }
                     }
                 }
 
-                // Center: Transport Controls + Tabular Scrubber
+                // Zone 2 (Center): Shuffle / Prev / Play-Pause / Next / Repeat + Filled Scrubber
                 div { class: "sp-deck-controls",
                     div { class: "sp-deck-buttons",
+                        button {
+                            class: if shuffle { "icon-btn active" } else { "icon-btn" },
+                            style: if shuffle { "color:var(--accent);" } else { "" },
+                            title: "Acak urutan",
+                            onclick: move |_| state.music_shuffle.set(!shuffle),
+                            SvgIcon { path: ICON_SHUFFLE, size: 15 }
+                        }
                         button {
                             class: "icon-btn",
                             title: "Sebelumnya",
@@ -377,7 +476,7 @@ pub fn DesktopShell() -> Element {
                             },
                             SvgIcon {
                                 path: if is_playing { ICON_PAUSE } else { ICON_PLAY },
-                                size: 16,
+                                size: 15,
                                 filled: true,
                             }
                         }
@@ -395,12 +494,20 @@ pub fn DesktopShell() -> Element {
                             },
                             SvgIcon { path: ICON_SKIP_NEXT, size: 16 }
                         }
+                        button {
+                            class: if repeat { "icon-btn active" } else { "icon-btn" },
+                            style: if repeat { "color:var(--accent);" } else { "" },
+                            title: "Ulangi lagu",
+                            onclick: move |_| state.music_repeat.set(!repeat),
+                            SvgIcon { path: ICON_REPEAT, size: 15 }
+                        }
                     }
 
                     div { class: "scrubber-row tnum",
-                        span { "{format_mm_ss(music_time)}" }
+                        span { style: "min-width:34px;text-align:right;", "{format_mm_ss(music_time)}" }
                         input {
                             class: "range-slider",
+                            style: "background:linear-gradient(90deg, var(--ink) {progress_pct:.1}%, color-mix(in srgb, var(--ink) 16%, transparent) {progress_pct:.1}%);",
                             r#type: "range",
                             min: "0",
                             max: "{music_dur.max(1.0)}",
@@ -415,15 +522,31 @@ pub fn DesktopShell() -> Element {
                                 }
                             },
                         }
-                        span { "{format_mm_ss(music_dur)}" }
+                        span { style: "min-width:34px;", "{format_mm_ss(music_dur)}" }
                     }
                 }
 
-                // Right: Listen Together Jam + Volume + Now Playing Panel Toggle
-                div { style: "display:flex;align-items:center;justify-content:flex-end;gap:10px;",
+                // Zone 3 (Right): Lyrics/MV + Jam + Volume + Now Playing Toggle
+                div { class: "sp-deck-right",
+                    button {
+                        class: if (state.player_skin)() == MusicPlayerSkin::Mv { "icon-btn active" } else { "icon-btn" },
+                        title: "Lirik & MV",
+                        onclick: move |_| {
+                            state.active_tab.set(DesktopTab::Music);
+                            state.music_right_open.set(true);
+                            let next = if (state.player_skin)() == MusicPlayerSkin::Mv {
+                                MusicPlayerSkin::Vinyl
+                            } else {
+                                MusicPlayerSkin::Mv
+                            };
+                            state.player_skin.set(next);
+                        },
+                        SvgIcon { path: ICON_LYRICS, size: 15 }
+                    }
+
                     button {
                         class: if (state.is_jam_active)() { "btn-primary" } else { "btn-ghost" },
-                        style: "height:30px;padding:0 10px;font-size:12px;",
+                        style: "height:28px;padding:0 10px;font-size:12px;",
                         title: "Dengar Bareng (sinkron dengan iPhone)",
                         onclick: move |_| {
                             let next = !(state.is_jam_active)();
@@ -438,20 +561,30 @@ pub fn DesktopShell() -> Element {
                             });
                         },
                         SvgIcon { path: ICON_USERS, size: 14 }
-                        span { if (state.is_jam_active)() { "Jam Aktif" } else { "Jam" } }
+                        span { class: "sp-jam-label", if (state.is_jam_active)() { "Jam" } else { "Bareng" } }
                     }
 
-                    SvgIcon { path: ICON_VOLUME, size: 15 }
+                    button {
+                        class: "icon-btn",
+                        title: if muted { "Nyalakan suara" } else { "Bisukan" },
+                        onclick: move |_| state.music_muted.set(!muted),
+                        SvgIcon {
+                            path: if muted || effective_vol <= 0.01 { ICON_VOLUME_MUTE } else { ICON_VOLUME },
+                            size: 15,
+                        }
+                    }
+
                     input {
-                        class: "range-slider",
-                        style: "max-width:92px;",
+                        class: "range-slider sp-vol-slider",
+                        style: "max-width:86px;background:linear-gradient(90deg, var(--ink) {vol_pct:.1}%, color-mix(in srgb, var(--ink) 16%, transparent) {vol_pct:.1}%);",
                         r#type: "range",
                         min: "0",
                         max: "1",
                         step: "0.02",
-                        value: "{volume}",
+                        value: "{effective_vol}",
                         oninput: move |ev| {
                             if let Ok(v) = ev.value().parse::<f64>() {
+                                state.music_muted.set(false);
                                 state.volume.set(v);
                             }
                         },
@@ -460,7 +593,7 @@ pub fn DesktopShell() -> Element {
                     if active_tab == DesktopTab::Music {
                         button {
                             class: if (state.music_right_open)() { "icon-btn active" } else { "icon-btn" },
-                            title: "Panel Now Playing",
+                            title: "Panel Sedang Diputar",
                             onclick: move |_| {
                                 let cur = (state.music_right_open)();
                                 state.music_right_open.set(!cur);
@@ -526,7 +659,7 @@ fn CallOverlayModal() -> Element {
 
     rsx! {
         div { class: "modal-backdrop",
-            div { class: "modal-sheet", style: "max-width:560px;padding:24px;display:flex;flex-direction:column;gap:18px;",
+            div { class: "modal-sheet", style: "max-width:560px;padding:24px;display:flex;flex-direction:column;gap:16px;",
                 div { style: "display:flex;align-items:center;justify-content:space-between;",
                     div { style: "display:flex;align-items:center;gap:10px;",
                         SvgIcon { path: ICON_PHONE, size: 18 }
@@ -547,12 +680,12 @@ fn CallOverlayModal() -> Element {
 
                 div {
                     id: "savero-call-remote-media",
-                    style: "height:240px;border-radius:14px;background:var(--surface);border:1px solid var(--separator);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;overflow:hidden;",
+                    style: "height:220px;border-radius:12px;background:var(--surface);border:1px solid var(--separator);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;overflow:hidden;",
                     span { style: "font-size:13px;color:var(--secondary-ink);", "{status_text}" }
                 }
 
-                div { style: "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;",
-                    div { style: "display:flex;gap:8px;",
+                div { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;",
+                    div { style: "display:flex;gap:8px;flex-wrap:wrap;",
                         button {
                             class: "btn-primary",
                             onclick: join_livekit,
@@ -572,7 +705,7 @@ fn CallOverlayModal() -> Element {
                         }
                     }
 
-                    div { style: "display:flex;gap:8px;",
+                    div { style: "display:flex;gap:8px;flex-wrap:wrap;",
                         button {
                             class: "btn-secondary",
                             onclick: move |_| {
@@ -582,7 +715,7 @@ fn CallOverlayModal() -> Element {
                                 state.show_toast("Mode Dengar Bareng di dalam panggilan aktif");
                             },
                             SvgIcon { path: ICON_MUSIC, size: 14 }
-                            "Musik Bareng"
+                            "Musik"
                         }
                         button {
                             class: "btn-secondary",
@@ -593,11 +726,11 @@ fn CallOverlayModal() -> Element {
                                 state.show_toast("Mode Nonton Bareng di dalam panggilan aktif");
                             },
                             SvgIcon { path: ICON_CINEMA, size: 14 }
-                            "Nonton Bareng"
+                            "Cinema"
                         }
                         button {
                             class: "btn-primary",
-                            style: "background:var(--sem-danger);color:#fff;",
+                            style: "background:var(--sem-danger);color:#FFFFFF;",
                             onclick: end_call,
                             "Akhiri"
                         }
@@ -624,19 +757,19 @@ fn CinemaPipMiniWindow(item: savero_core::models::CinemaPlaybackItem) -> Element
                 allowfullscreen: true,
             }
             div {
-                style: "position:absolute;top:6px;left:8px;right:8px;display:flex;justify-content:space-between;align-items:center;pointer-events:auto;",
+                style: "position:absolute;top:8px;left:8px;right:8px;display:flex;justify-content:space-between;align-items:center;gap:8px;",
                 button {
-                    class: "presence-pill",
-                    style: "background:rgba(0,0,0,0.72);color:#fff;border-color:rgba(255,255,255,0.18);",
+                    class: "nf-glass-pill",
+                    style: "max-width:240px;",
                     onclick: move |_| {
                         state.cinema_pip_mode.set(false);
                         state.active_tab.set(DesktopTab::Cinema);
                     },
-                    "{item.title}"
+                    span { class: "truncate", "{item.title}" }
                 }
                 button {
-                    class: "icon-btn",
-                    style: "width:26px;height:26px;background:rgba(0,0,0,0.72);color:#fff;",
+                    class: "icon-circle",
+                    style: "width:28px;height:28px;",
                     onclick: move |_| {
                         state.cinema_pip_mode.set(false);
                         state.active_playback.set(None);

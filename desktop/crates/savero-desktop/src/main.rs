@@ -1,6 +1,8 @@
 #![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 
 mod icons;
+#[cfg(debug_assertions)]
+mod preview;
 mod state;
 mod views;
 
@@ -176,10 +178,20 @@ fn main() {
 
     let app_icon =
         dioxus_desktop::icon_from_memory::<dioxus_desktop::tao::window::Icon>(APP_ICON_PNG).ok();
+    let (init_w, init_h) = {
+        #[cfg(debug_assertions)]
+        {
+            preview::requested_window_size().unwrap_or((1240.0, 780.0))
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            (1240.0, 780.0)
+        }
+    };
     let mut wb = WindowBuilder::new()
         .with_title("Savero & Soffie")
         .with_decorations(false)
-        .with_inner_size(LogicalSize::new(1140.0, 720.0))
+        .with_inner_size(LogicalSize::new(init_w, init_h))
         .with_min_inner_size(LogicalSize::new(720.0, 560.0));
     if let Some(ico) = app_icon.clone() {
         wb = wb.with_window_icon(Some(ico.clone()));
@@ -224,9 +236,20 @@ fn app() -> Element {
 
     let mut state = use_context_provider(|| AppState::init(cfg, port, ytm));
 
-    // Cold-launch restore DPAPI-encrypted session automatically
+    // Cold-launch restore DPAPI-encrypted session automatically (or debug preview fixture)
     use_effect(move || {
+        #[cfg(debug_assertions)]
+        if let Some(screen) = preview::requested_preview_screen() {
+            preview::hydrate_preview_state(state, &screen);
+            return;
+        }
         spawn(async move {
+            let mut eval = document::eval("dioxus.send(window.innerWidth || 1240);");
+            if let Ok(vw) = eval.recv::<f64>().await
+                && vw <= 920.0
+            {
+                state.music_right_open.set(false);
+            }
             if let Some(saved) = storage::load_session() {
                 let auth = AuthClient::new((state.config)());
                 match auth.ensure_valid_session(saved).await {

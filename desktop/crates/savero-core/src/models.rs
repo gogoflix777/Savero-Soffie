@@ -1006,7 +1006,7 @@ pub fn resolve_tmdb_image(raw: Option<&str>, size: &str) -> Option<String> {
     if path.is_empty() {
         return None;
     }
-    if path.starts_with("http://") || path.starts_with("https://") {
+    if path.starts_with("http://") || path.starts_with("https://") || path.starts_with("data:") {
         return Some(path.to_owned());
     }
     if path.starts_with('/') {

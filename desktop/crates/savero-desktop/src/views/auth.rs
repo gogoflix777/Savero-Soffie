@@ -1,4 +1,4 @@
-//! Calm Desktop Split Auth (Email/Password + Google OAuth Loopback PKCE + Profile Claim).
+//! Calm macOS Split Auth (Email/Password + Google OAuth Loopback PKCE + Profile Claim).
 
 use crate::icons::{ICON_CHECK, ICON_CLOSE, ICON_MAXIMIZE, ICON_MINIMIZE, SvgIcon};
 use crate::state::AppState;
@@ -91,16 +91,15 @@ pub fn AuthView() -> Element {
     };
 
     rsx! {
-        // Slim Frameless Titlebar so Auth window can be dragged, minimized, or closed
         header {
-            class: "titlebar",
+            class: "mac-titlebar",
             onmousedown: move |_| dioxus_desktop::window().drag(),
-            div { class: "titlebar-brand",
+            div { class: "mac-titlebar-left",
                 img {
                     class: "titlebar-logo",
                     src: "{state.asset_url(\"logo-couple-3d.png\")}",
                 }
-                span { "Savero & Soffie" }
+                span { class: "mac-titlebar-brand", "Savero & Soffie" }
             }
             div { class: "win-controls",
                 button {
@@ -127,33 +126,35 @@ pub fn AuthView() -> Element {
             }
         }
 
-        div { class: "auth-screen", style: "flex:1;min-height:0;",
-            // Left Quiet Editorial Brand Pane
+        div { class: "auth-screen",
+            // Left Quiet Editorial Brand Card
             div { class: "auth-hero",
                 div { style: "display:flex;align-items:center;gap:12px;",
                     img {
                         src: "{state.asset_url(\"logo-couple-3d.png\")}",
-                        style: "width:40px;height:40px;border-radius:10px;object-fit:cover;",
+                        style: "width:40px;height:40px;border-radius:10px;object-fit:cover;flex-shrink:0;",
                     }
                     span { style: "font-weight:600;font-size:15px;", "Savero & Soffie" }
                 }
 
-                div { style: "display:flex;flex-direction:column;gap:14px;max-width:420px;",
+                div { style: "display:flex;flex-direction:column;gap:14px;max-width:400px;",
                     h1 {
-                        style: "font-family:var(--font-display);font-size:32px;font-weight:600;letter-spacing:-0.03em;line-height:1.18;",
+                        style: "font-family:var(--font-display);font-size:32px;font-weight:600;letter-spacing:-0.03em;line-height:1.14;",
                         "Satu ruang bersama di layar laptop"
                     }
                     p { style: "color:var(--secondary-ink);font-size:14px;line-height:1.6;",
-                        "Pesan real-time, Mimo AI, musik Spotify bersama, bioskop Netflix widescreen, dan agenda kalian tersinkron langsung dengan aplikasi iPhone."
+                        "Pesan langsung, Mimo AI, musik bersama bergaya Spotify Desktop, dan bioskop layar lebar tersinkron otomatis dengan iPhone."
                     }
-                    div { style: "display:flex;align-items:center;gap:14px;margin-top:8px;",
-                        img {
-                            src: "{state.asset_url(\"chibis/savero-head-bahagia.png\")}",
-                            style: "width:52px;height:52px;border-radius:50%;background:var(--canvas);border:1px solid var(--separator);object-fit:cover;",
-                        }
-                        img {
-                            src: "{state.asset_url(\"chibis/soffie-head-bahagia.png\")}",
-                            style: "width:52px;height:52px;border-radius:50%;background:var(--canvas);border:1px solid var(--separator);object-fit:cover;margin-left:-18px;",
+                    div { style: "display:flex;align-items:center;gap:12px;margin-top:8px;",
+                        div { style: "display:flex;align-items:center;",
+                            img {
+                                src: "{state.asset_url(\"chibis/savero-head-bahagia.png\")}",
+                                style: "width:46px;height:46px;border-radius:50%;background:var(--canvas);border:2px solid var(--surface);object-fit:cover;",
+                            }
+                            img {
+                                src: "{state.asset_url(\"chibis/soffie-head-bahagia.png\")}",
+                                style: "width:46px;height:46px;border-radius:50%;background:var(--canvas);border:2px solid var(--surface);object-fit:cover;margin-left:-14px;",
+                            }
                         }
                         span { style: "font-size:12px;color:var(--muted-ink);",
                             "Terkunci privat lewat akun pasangan"
@@ -162,7 +163,7 @@ pub fn AuthView() -> Element {
                 }
 
                 div { style: "font-size:12px;color:var(--muted-ink);",
-                    "Savero & Soffie Desktop v{cfg.app_version} · Pure Rust"
+                    "Savero & Soffie Desktop v{cfg.app_version}"
                 }
             }
 
@@ -170,22 +171,24 @@ pub fn AuthView() -> Element {
             div { class: "auth-form-pane",
                 if needs_claim {
                     div { class: "auth-card anim-enter",
-                        h2 { style: "font-size:22px;font-weight:600;letter-spacing:-0.02em;",
-                            "Pilih profil kamu"
-                        }
-                        p { style: "font-size:13px;color:var(--secondary-ink);",
-                            "Akun ini belum terikat ke profil pasangan. Pilih siapa yang masuk di perangkat ini."
+                        div { style: "display:flex;flex-direction:column;gap:4px;",
+                            h2 { style: "font-size:22px;font-weight:600;letter-spacing:-0.02em;",
+                                "Pilih profil kamu"
+                            }
+                            p { style: "font-size:13px;color:var(--secondary-ink);",
+                                "Akun ini belum terikat ke profil pasangan."
+                            }
                         }
                         div { style: "display:grid;grid-template-columns:1fr 1fr;gap:12px;",
                             for prof in [CoupleProfile::Savero, CoupleProfile::Soffie] {
                                 button {
                                     class: "panel-card",
-                                    style: "align-items:center;text-align:center;cursor:pointer;",
+                                    style: "align-items:center;text-align:center;cursor:pointer;gap:10px;",
                                     disabled: claim_busy(),
                                     onclick: move |_| handle_claim(prof),
                                     img {
                                         src: state.chibi_url(prof, "bahagia"),
-                                        style: "width:64px;height:64px;border-radius:50%;object-fit:cover;",
+                                        style: "width:60px;height:60px;border-radius:50%;object-fit:cover;",
                                     }
                                     span { style: "font-weight:600;font-size:15px;", "{prof.as_str()}" }
                                     span { style: "font-size:12px;color:var(--muted-ink);", "{prof.role_subtitle()}" }
@@ -207,7 +210,7 @@ pub fn AuthView() -> Element {
                         if !cfg.is_supabase_configured() {
                             div {
                                 style: "padding:12px;border-radius:10px;background:color-mix(in srgb,var(--sem-warning) 14%,transparent);border:1px solid var(--sem-warning);font-size:12px;",
-                                "Supabase belum terkonfigurasi di lingkungan lokal. Pastikan .env berisi VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY atau gunakan build rilis GitHub."
+                                "Supabase belum terkonfigurasi di lingkungan lokal."
                             }
                         }
 
@@ -247,6 +250,7 @@ pub fn AuthView() -> Element {
 
                         button {
                             class: "btn-primary",
+                            style: "height:40px;width:100%;",
                             disabled: email_busy() || google_busy(),
                             onclick: move |_| handle_email_login(()),
                             if email_busy() {
@@ -268,13 +272,14 @@ pub fn AuthView() -> Element {
                             div { style: "display:flex;gap:8px;",
                                 button {
                                     class: "btn-secondary",
-                                    style: "flex:1;",
+                                    style: "flex:1;height:40px;",
                                     disabled: true,
                                     div { class: "spinner" }
                                     "Menunggu browser..."
                                 }
                                 button {
                                     class: "btn-secondary",
+                                    style: "height:40px;",
                                     onclick: cancel_google_login,
                                     "Batal"
                                 }
@@ -282,6 +287,7 @@ pub fn AuthView() -> Element {
                         } else {
                             button {
                                 class: "btn-secondary",
+                                style: "height:40px;width:100%;",
                                 disabled: email_busy(),
                                 onclick: handle_google_login,
                                 "Masuk dengan Google"

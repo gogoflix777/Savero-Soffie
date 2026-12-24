@@ -1,9 +1,9 @@
-//! Netflix Desktop Widescreen Cinema Workspace + Detail Modal + Borderless Theater Player.
+//! Authentic Netflix Desktop Widescreen Cinema Hub + 2-Column Detail Modal + Borderless Theater Player.
 //! Zero HTML `sandbox` attribute on provider iframes; protected by WebView2 navigation guard + popup shield.
 
 use crate::icons::{
-    ICON_BACK, ICON_CHECK, ICON_CLOSE, ICON_PIP, ICON_PLAY, ICON_PLUS, ICON_SEARCH, ICON_SERVER,
-    ICON_SHARE, ICON_SUBTITLES, ICON_USERS, SvgIcon,
+    ICON_BACK, ICON_CHECK, ICON_CLOSE, ICON_FULLSCREEN, ICON_INFO, ICON_PIP, ICON_PLAY, ICON_PLUS,
+    ICON_SEARCH, ICON_SERVER, ICON_SHARE, ICON_STAR, ICON_SUBTITLES, ICON_USERS, SvgIcon,
 };
 use crate::state::AppState;
 use dioxus::prelude::*;
@@ -17,18 +17,27 @@ use savero_core::models::{
 use savero_core::recommendation::rank_recommendations;
 use savero_core::subtitles::active_cue_at;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CinemaBrowseNav {
+    All,
+    Movies,
+    Tv,
+    Anime,
+    MyList,
+}
+
 #[component]
 pub fn CinemaWorkspaceView() -> Element {
     let mut state = use_context::<AppState>();
     let mut search_query = use_signal(String::new);
     let mut search_results = use_signal(Vec::<CinemaCatalogItem>::new);
-    let mut active_filter = use_signal(|| Option::<CinemaMediaType>::None);
+    let mut active_nav = use_signal(|| CinemaBrowseNav::All);
     let mut comment_draft = use_signal(String::new);
 
     let active_playback = (state.active_playback)();
     let cinema_pip = (state.cinema_pip_mode)();
 
-    // If user is actively watching a title in main Theater mode (not minimized to PiP)
+    // Active Theater Playback Mode
     if let Some(item) = active_playback
         && !cinema_pip
     {
@@ -47,7 +56,7 @@ pub fn CinemaWorkspaceView() -> Element {
     let detail_related = (state.detail_related)();
     let detail_comments = (state.detail_comments)();
 
-    // Compute multi-signal "You May Also Like" from trending pool + couple history
+    // Multi-signal "You May Also Like" recommendation ranking
     let mut pool = Vec::with_capacity(trending_movies.len() + trending_tv.len());
     pool.extend(trending_movies.iter().cloned());
     pool.extend(trending_tv.iter().cloned());
@@ -57,10 +66,12 @@ pub fn CinemaWorkspaceView() -> Element {
         .collect();
     let recs = rank_recommendations(&pool, &continue_watching, &preferred_genres, 14);
 
-    let hero = trending_movies
-        .first()
-        .or_else(|| trending_tv.first())
-        .cloned();
+    let hero = match active_nav() {
+        CinemaBrowseNav::Tv => trending_tv.first().or_else(|| trending_movies.first()),
+        CinemaBrowseNav::Anime => popular_anime.first().or_else(|| trending_movies.first()),
+        _ => trending_movies.first().or_else(|| trending_tv.first()),
+    }
+    .cloned();
 
     let open_detail = move |item: CinemaCatalogItem| {
         let tmdb = (state.tmdb)();
@@ -111,31 +122,34 @@ pub fn CinemaWorkspaceView() -> Element {
         });
     };
 
+    let is_light_theme = (state.prefs)().theme.resolve().is_light;
+    let is_search_active = !search_query().trim().is_empty();
+    let show_hero = !is_search_active && active_nav() != CinemaBrowseNav::MyList && hero.is_some();
+
     rsx! {
         div { class: "nf-scroll",
-            // Top Browse & Search Header Bar
-            div {
-                style: "display:flex;align-items:center;justify-content:space-between;padding:14px 40px;border-bottom:1px solid var(--separator);background:var(--canvas);position:sticky;top:0;z-index:20;",
-                div { style: "display:flex;align-items:center;gap:8px;",
-                    for (label, mt) in [
-                        ("Semua", None),
-                        ("Film", Some(CinemaMediaType::Movie)),
-                        ("Serial", Some(CinemaMediaType::Tv)),
-                        ("Anime", Some(CinemaMediaType::Anime)),
+            // Authentic Netflix Floating Top Navigation Bar (Sits Over Full-Bleed Billboard!)
+            header { class: if show_hero { "nf-topbar" } else { "nf-topbar solid" },
+                nav { class: "nf-nav-links",
+                    for (label, nav_kind) in [
+                        ("Beranda", CinemaBrowseNav::All),
+                        ("Film", CinemaBrowseNav::Movies),
+                        ("Serial", CinemaBrowseNav::Tv),
+                        ("Anime", CinemaBrowseNav::Anime),
+                        ("My List", CinemaBrowseNav::MyList),
                     ] {
                         button {
-                            class: if active_filter() == mt { "btn-primary" } else { "btn-ghost" },
-                            style: "height:32px;padding:0 12px;font-size:13px;",
-                            onclick: move |_| active_filter.set(mt),
+                            class: if active_nav() == nav_kind { "nf-nav-link active" } else { "nf-nav-link" },
+                            onclick: move |_| active_nav.set(nav_kind),
                             "{label}"
                         }
                     }
                 }
 
-                div { class: "search-box", style: "width:320px;",
-                    SvgIcon { path: ICON_SEARCH, size: 15 }
+                div { class: "search-box nf-search-wrap",
+                    SvgIcon { path: ICON_SEARCH, size: 14 }
                     input {
-                        placeholder: "Cari film, series, atau anime...",
+                        placeholder: "Cari judul film, serial, anime",
                         value: "{search_query}",
                         oninput: move |ev| {
                             let val = ev.value();
@@ -152,15 +166,24 @@ pub fn CinemaWorkspaceView() -> Element {
                             }
                         },
                     }
+                    if is_search_active {
+                        button {
+                            class: "icon-btn",
+                            style: "width:22px;height:22px;",
+                            onclick: move |_| {
+                                search_query.set(String::new());
+                                search_results.set(Vec::new());
+                            },
+                            SvgIcon { path: ICON_CLOSE, size: 12 }
+                        }
+                    }
                 }
             }
 
-            // Search Results Section (when query active)
-            if !search_query().trim().is_empty() {
-                div { class: "nf-section",
+            if is_search_active {
+                div { class: "nf-section", style: "padding-bottom:32px;",
                     h2 { class: "nf-section-title", "Hasil pencarian \"{search_query}\"" }
-                    div {
-                        style: "display:grid;grid-template-columns:repeat(auto-fill,minmax(156px,1fr));gap:16px;",
+                    div { class: "nf-related-grid",
                         for item in search_results() {
                             PosterCard {
                                 item: item.clone(),
@@ -169,8 +192,26 @@ pub fn CinemaWorkspaceView() -> Element {
                         }
                     }
                 }
+            } else if active_nav() == CinemaBrowseNav::MyList {
+                div { class: "nf-section", style: "padding-bottom:32px;",
+                    h2 { class: "nf-section-title", "My List Berdua" }
+                    if my_list.is_empty() {
+                        div { style: "padding:40px 0;color:var(--muted-ink);font-size:13px;",
+                            "Belum ada tontonan tersimpan di My List."
+                        }
+                    } else {
+                        div { class: "nf-related-grid",
+                            for item in my_list.iter() {
+                                PosterCard {
+                                    item: item.clone(),
+                                    on_select: open_detail,
+                                }
+                            }
+                        }
+                    }
+                }
             } else {
-                // Widescreen Netflix Hero Banner
+                // Full-Bleed Netflix Desktop Hero Billboard
                 if let Some(h) = &hero {
                     {
                         let h_play = h.to_playback_item();
@@ -184,35 +225,40 @@ pub fn CinemaWorkspaceView() -> Element {
                                 }
                                 div { class: "nf-hero-scrim" }
                                 div { class: "nf-hero-content",
-                                    div { style: "font-size:12px;color:var(--secondary-ink);display:flex;gap:8px;",
+                                    div { class: "nf-hero-meta",
                                         span { "{h.media_type.label()}" }
                                         if let Some(y) = h.release_year {
                                             span { class: "tnum", "· {y}" }
                                         }
-                                        span { class: "tnum", "· ★ {h.vote_average:.1}" }
+                                        span { style: "display:inline-flex;align-items:center;gap:4px;",
+                                            SvgIcon { path: ICON_STAR, size: 12, filled: true }
+                                            span { class: "tnum", "{h.vote_average:.1}" }
+                                        }
                                     }
-                                    h1 { class: "nf-hero-title", "{h.title}" }
+                                    h1 { class: "nf-hero-title clamp-2", "{h.title}" }
                                     p {
-                                        style: "font-size:13px;color:var(--secondary-ink);line-height:1.5;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;",
+                                        class: "clamp-2",
+                                        style: "font-size:14px;color:var(--secondary-ink);line-height:1.5;",
                                         "{h.overview}"
                                     }
-                                    div { style: "display:flex;align-items:center;gap:10px;margin-top:4px;",
+                                    div { class: "nf-hero-actions",
                                         button {
-                                            class: "btn-primary",
+                                            class: "nf-btn-play",
                                             onclick: move |_| state.open_cinema_player(h_play.clone(), true),
-                                            SvgIcon { path: ICON_PLAY, size: 15, filled: true }
+                                            SvgIcon { path: ICON_PLAY, size: 16, filled: true }
                                             "Putar"
                                         }
                                         button {
-                                            class: "btn-secondary",
+                                            class: "nf-btn-info",
                                             onclick: move |_| open_detail(h_det.clone()),
-                                            "Detail & Episode"
+                                            SvgIcon { path: ICON_INFO, size: 16 }
+                                            "Selengkapnya"
                                         }
                                         button {
-                                            class: "btn-secondary",
+                                            class: "icon-circle",
+                                            title: if in_list { "Hapus dari My List" } else { "Tambah ke My List" },
                                             onclick: move |_| toggle_my_list(h_ml.clone()),
-                                            SvgIcon { path: if in_list { ICON_CHECK } else { ICON_PLUS }, size: 15 }
-                                            if in_list { "Di My List" } else { "My List" }
+                                            SvgIcon { path: if in_list { ICON_CHECK } else { ICON_PLUS }, size: 16 }
                                         }
                                     }
                                 }
@@ -221,11 +267,17 @@ pub fn CinemaWorkspaceView() -> Element {
                     }
                 }
 
-                // Platform Filter Strip (Netflix, Prime, Disney+, Apple TV+, Max, Crunchyroll, Vidio, Viu — clean logos, zero glow!)
+                // Streaming Platform Filter Strip (Crisp real logos, adaptive Light/Dark template contrast, ZERO glow!)
                 div { class: "nf-platform-strip",
                     for plat in CINEMA_PLATFORMS {
                         {
                             let is_sel = selected_platform.as_deref() == Some(plat.id);
+                            let logo_file = if plat.id == "disney" && is_light_theme {
+                                "platform-disney-light.png"
+                            } else {
+                                plat.logo_file
+                            };
+                            let is_dark_tpl = !is_light_theme && logo_file.contains("-tpl.");
                             rsx! {
                                 button {
                                     key: "{plat.id}",
@@ -237,7 +289,11 @@ pub fn CinemaWorkspaceView() -> Element {
                                         } else {
                                             state.selected_platform_id.set(Some(plat.id.to_owned()));
                                             let tmdb = (state.tmdb)();
-                                            let mt = active_filter().unwrap_or(CinemaMediaType::Movie);
+                                            let mt = match active_nav() {
+                                                CinemaBrowseNav::Tv => CinemaMediaType::Tv,
+                                                CinemaBrowseNav::Anime => CinemaMediaType::Anime,
+                                                _ => CinemaMediaType::Movie,
+                                            };
                                             spawn(async move {
                                                 if let Ok(found) = tmdb.discover_by_provider(plat.tmdb_provider_id, mt).await {
                                                     state.platform_items.set(found);
@@ -245,7 +301,10 @@ pub fn CinemaWorkspaceView() -> Element {
                                             });
                                         }
                                     },
-                                    img { src: state.platform_logo_url(plat.logo_file) }
+                                    img {
+                                        class: if is_dark_tpl { "nf-logo-tpl-dark" } else { "" },
+                                        src: state.platform_logo_url(logo_file),
+                                    }
                                     span { "{plat.label}" }
                                 }
                             }
@@ -253,7 +312,6 @@ pub fn CinemaWorkspaceView() -> Element {
                     }
                 }
 
-                // Selected Platform Catalog Row
                 if let Some(pid) = &selected_platform {
                     if !platform_items.is_empty() {
                         div { class: "nf-section",
@@ -280,10 +338,10 @@ pub fn CinemaWorkspaceView() -> Element {
                     }
                 }
 
-                // Combined Continue Watching Row (Savero + Soffie with Chibi Badge & Flush Progress Bar!)
+                // Combined Continue Watching Row (Savero + Soffie with Chibi Badge & Flush Progress Bar)
                 if !continue_watching.is_empty() {
                     div { class: "nf-section",
-                        h2 { class: "nf-section-title", "Lanjutkan Menonton · Savero & Soffie" }
+                        h2 { class: "nf-section-title", "Lanjutkan Menonton" }
                         div { class: "nf-rail",
                             for cw in continue_watching.iter() {
                                 {
@@ -299,7 +357,12 @@ pub fn CinemaWorkspaceView() -> Element {
                                             onclick: move |_| state.open_cinema_player(pb.clone(), true),
                                             div { class: "nf-cw-thumb",
                                                 if let Some(img_u) = thumb {
-                                                    img { src: "{img_u}" }
+                                                    img { class: "cw-bg", src: "{img_u}" }
+                                                }
+                                                div { class: "nf-cw-play-badge",
+                                                    span { class: "icon-circle",
+                                                        SvgIcon { path: ICON_PLAY, size: 15, filled: true }
+                                                    }
                                                 }
                                                 img {
                                                     class: "nf-cw-chibi",
@@ -310,11 +373,11 @@ pub fn CinemaWorkspaceView() -> Element {
                                             div { class: "nf-cw-bar-track",
                                                 div { class: "nf-cw-bar-fill", style: "width:{pct:.1}%;" }
                                             }
-                                            div { style: "padding:10px 12px;display:flex;flex-direction:column;gap:2px;",
-                                                span { style: "font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
+                                            div { class: "nf-cw-footer",
+                                                span { class: "truncate", style: "font-size:13px;font-weight:500;",
                                                     "{cw.title}"
                                                 }
-                                                span { class: "tnum", style: "font-size:11px;color:var(--muted-ink);",
+                                                span { class: "truncate tnum", style: "font-size:11px;color:var(--muted-ink);",
                                                     if cw.media_type == "movie" {
                                                         "{cw.profile} · {format_mm_ss(cw.position_sec)}"
                                                     } else {
@@ -330,25 +393,23 @@ pub fn CinemaWorkspaceView() -> Element {
                     }
                 }
 
-                // My List (synced with iOS /nonton & /bioskop)
                 if !my_list.is_empty() {
                     CinemaRailSection {
                         title: "My List Berdua",
-                        items: my_list,
+                        items: my_list.clone(),
                         on_select: open_detail,
                     }
                 }
 
-                // You May Also Like (Multi-signal scored)
                 if !recs.is_empty() {
                     CinemaRailSection {
-                        title: "You May Also Like",
+                        title: "Rekomendasi untuk Kalian",
                         items: recs,
                         on_select: open_detail,
                     }
                 }
 
-                if active_filter().is_none() || active_filter() == Some(CinemaMediaType::Movie) {
+                if active_nav() == CinemaBrowseNav::All || active_nav() == CinemaBrowseNav::Movies {
                     CinemaRailSection {
                         title: "Film Populer Minggu Ini",
                         items: trending_movies,
@@ -356,7 +417,7 @@ pub fn CinemaWorkspaceView() -> Element {
                     }
                 }
 
-                if active_filter().is_none() || active_filter() == Some(CinemaMediaType::Tv) {
+                if active_nav() == CinemaBrowseNav::All || active_nav() == CinemaBrowseNav::Tv {
                     CinemaRailSection {
                         title: "Serial Populer",
                         items: trending_tv,
@@ -364,7 +425,7 @@ pub fn CinemaWorkspaceView() -> Element {
                     }
                 }
 
-                if active_filter().is_none() || active_filter() == Some(CinemaMediaType::Anime) {
+                if active_nav() == CinemaBrowseNav::All || active_nav() == CinemaBrowseNav::Anime {
                     CinemaRailSection {
                         title: "Anime Populer",
                         items: popular_anime,
@@ -372,7 +433,6 @@ pub fn CinemaWorkspaceView() -> Element {
                     }
                 }
 
-                // Latest Couple Comments Row
                 if !latest_comments.is_empty() {
                     div { class: "nf-section", style: "padding-bottom:32px;",
                         h2 { class: "nf-section-title", "Komentar Terbaru Berdua" }
@@ -380,13 +440,12 @@ pub fn CinemaWorkspaceView() -> Element {
                             for c in latest_comments.iter().take(10) {
                                 div {
                                     key: "cm-{c.id}",
-                                    class: "panel-card",
-                                    style: "width:280px;flex-shrink:0;padding:14px;gap:8px;",
-                                    div { style: "display:flex;justify-content:space-between;font-size:12px;",
-                                        span { style: "font-weight:600;color:var(--accent);", "{c.profile}" }
-                                        span { style: "color:var(--muted-ink);", "{c.title}" }
+                                    class: "nf-comment-card",
+                                    div { style: "display:flex;justify-content:space-between;gap:8px;font-size:12px;",
+                                        span { style: "font-weight:600;color:var(--accent);flex-shrink:0;", "{c.profile}" }
+                                        span { class: "truncate", style: "color:var(--muted-ink);text-align:right;", "{c.title}" }
                                     }
-                                    p { style: "font-size:13px;color:var(--ink);", "{c.body}" }
+                                    p { class: "clamp-3", style: "font-size:13px;color:var(--ink);line-height:1.45;", "{c.body}" }
                                 }
                             }
                         }
@@ -395,7 +454,7 @@ pub fn CinemaWorkspaceView() -> Element {
             }
         }
 
-        // Widescreen Title Detail Modal (Trailer Autoplay Muted, Cast, Episodes, Related, Comments, Share to Chat)
+        // Authentic Netflix Desktop 2-Column Title Detail Modal
         if let Some(det) = &detail_modal {
             {
                 let det_play = CinemaPlaybackItem {
@@ -416,6 +475,29 @@ pub fn CinemaWorkspaceView() -> Element {
                 };
                 let det_share = det.clone();
                 let det_comment_item = det_play.clone();
+                let det_catalog = CinemaCatalogItem {
+                    tmdb_id: det.tmdb_id,
+                    media_type: det.media_type,
+                    title: det.title.clone(),
+                    overview: det.overview.clone(),
+                    poster_path: det.poster_url.clone(),
+                    backdrop_path: det.backdrop_url.clone(),
+                    release_year: det.release_year,
+                    vote_average: det.vote_average,
+                    genre_ids: Vec::new(),
+                    reason_tag: None,
+                };
+                let det_in_list = my_list
+                    .iter()
+                    .any(|m| m.tmdb_id == det.tmdb_id && m.media_type == det.media_type);
+                let cast_names: String = det
+                    .cast
+                    .iter()
+                    .take(5)
+                    .map(|c| c.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let genre_names = det.genres.join(", ");
                 rsx! {
                     div {
                         class: "modal-backdrop",
@@ -423,8 +505,8 @@ pub fn CinemaWorkspaceView() -> Element {
                         div {
                             class: "modal-sheet",
                             onclick: move |ev| ev.stop_propagation(),
-                            // Top Trailer Autoplay (Clean, Muted, Zero YouTube Controls/Watermark) or Backdrop
-                            div { style: "position:relative;height:320px;background:#000;overflow:hidden;",
+                            // Full-Bleed 16:9 Trailer Autoplay Muted Hero
+                            div { class: "nf-modal-hero",
                                 if let Some(yt_key) = &det.trailer_youtube_key {
                                     iframe {
                                         src: "{build_clean_youtube_embed_url(yt_key, true, 0)}",
@@ -438,34 +520,35 @@ pub fn CinemaWorkspaceView() -> Element {
                                     }
                                 }
                                 div {
-                                    style: "position:absolute;inset:0;background:linear-gradient(0deg,var(--canvas) 0%,transparent 65%);",
+                                    style: "position:absolute;inset:0;background:linear-gradient(0deg,var(--canvas) 0%,color-mix(in srgb,var(--canvas) 35%,transparent) 42%,transparent 75%);",
                                 }
                                 button {
-                                    class: "icon-btn",
-                                    style: "position:absolute;top:14px;right:14px;background:rgba(0,0,0,0.62);color:#fff;",
+                                    class: "icon-circle",
+                                    style: "position:absolute;top:14px;right:14px;background:rgba(16,16,18,0.72);",
+                                    title: "Tutup",
                                     onclick: move |_| state.detail_modal.set(None),
                                     SvgIcon { path: ICON_CLOSE, size: 16 }
                                 }
-                                div { style: "position:absolute;bottom:20px;left:28px;right:28px;display:flex;justify-content:space-between;align-items:flex-end;gap:16px;",
-                                    div {
-                                        h2 { style: "font-family:var(--font-display);font-size:28px;font-weight:600;",
-                                            "{det.title}"
-                                        }
-                                        div { class: "tnum", style: "font-size:13px;color:var(--secondary-ink);",
-                                            "{det.media_type.label()} · ★ {det.vote_average:.1}"
-                                            if let Some(y) = det.release_year { " · {y}" }
-                                            if let Some(m) = det.runtime_minutes { " · {m}m" }
-                                        }
+                                div { style: "position:absolute;bottom:20px;left:28px;right:28px;display:flex;flex-direction:column;gap:12px;",
+                                    h2 { style: "font-family:var(--font-display);font-size:28px;font-weight:600;letter-spacing:-0.02em;line-height:1.1;",
+                                        "{det.title}"
                                     }
-                                    div { style: "display:flex;gap:8px;",
+                                    div { style: "display:flex;align-items:center;gap:10px;",
                                         button {
-                                            class: "btn-primary",
+                                            class: "nf-btn-play",
                                             onclick: move |_| state.open_cinema_player(det_play.clone(), true),
                                             SvgIcon { path: ICON_PLAY, size: 15, filled: true }
                                             "Putar"
                                         }
                                         button {
-                                            class: "btn-secondary",
+                                            class: "icon-circle",
+                                            title: if det_in_list { "Hapus dari My List" } else { "Tambah ke My List" },
+                                            onclick: move |_| toggle_my_list(det_catalog.clone()),
+                                            SvgIcon { path: if det_in_list { ICON_CHECK } else { ICON_PLUS }, size: 15 }
+                                        }
+                                        button {
+                                            class: "icon-circle",
+                                            title: "Bagikan ke Chat Pasangan",
                                             onclick: move |_| {
                                                 let (Some(supa), Some(me)) = ((state.supabase)(), (state.profile)()) else { return; };
                                                 let tid = ChatThreadKind::Partner.db_thread_id(me);
@@ -474,7 +557,7 @@ pub fn CinemaWorkspaceView() -> Element {
                                                     kicker_left: "Rekomendasi Sinema".to_owned(),
                                                     kicker_right: Some(det_share.media_type.label().to_owned()),
                                                     title: det_share.title.clone(),
-                                                    subtitle: format!("★ {:.1} · {}", det_share.vote_average, det_share.genres.join(", ")),
+                                                    subtitle: format!("{:.1} · {}", det_share.vote_average, det_share.genres.join(", ")),
                                                     action_label: Some("Lihat di Cinema".to_owned()),
                                                     action_target: Some(format!("cinema_share|{}", det_share.tmdb_id)),
                                                     action_url: None,
@@ -489,38 +572,47 @@ pub fn CinemaWorkspaceView() -> Element {
                                                 });
                                             },
                                             SvgIcon { path: ICON_SHARE, size: 15 }
-                                            "Bagikan"
                                         }
                                     }
                                 }
                             }
 
-                            // Modal Body: Synopsis, Cast, Episodes, Related, Comments
-                            div { style: "padding:20px 28px 28px;display:flex;flex-direction:column;gap:20px;",
-                                p { style: "font-size:14px;color:var(--secondary-ink);line-height:1.6;",
-                                    "{det.overview}"
-                                }
+                            // Netflix Authentic 2-Column Body: Synopsis + Cast/Genres + Episodes + Comments + Related
+                            div { style: "padding:20px 28px 28px;display:flex;flex-direction:column;gap:24px;",
+                                div { class: "nf-modal-grid",
+                                    div { style: "display:flex;flex-direction:column;gap:10px;",
+                                        div { class: "tnum", style: "display:flex;align-items:center;gap:8px;font-size:13px;color:var(--secondary-ink);",
+                                            span { style: "color:var(--sem-success);font-weight:600;", "{det.vote_average:.1}" }
+                                            if let Some(y) = det.release_year { span { "{y}" } }
+                                            if let Some(m) = det.runtime_minutes { span { "{m}m" } }
+                                            span { "{det.media_type.label()}" }
+                                        }
+                                        p { style: "font-size:14px;color:var(--ink);line-height:1.6;",
+                                            "{det.overview}"
+                                        }
+                                    }
 
-                                if !det.cast.is_empty() {
-                                    div { style: "display:flex;flex-direction:column;gap:8px;",
-                                        span { style: "font-size:13px;font-weight:600;", "Pemeran" }
-                                        div { style: "display:flex;gap:10px;overflow-x:auto;",
-                                            for c in det.cast.iter().take(8) {
-                                                div {
-                                                    style: "padding:6px 10px;border-radius:10px;background:var(--surface);border:1px solid var(--separator);font-size:12px;flex-shrink:0;",
-                                                    div { style: "font-weight:500;", "{c.name}" }
-                                                    div { style: "color:var(--muted-ink);font-size:11px;", "{c.character}" }
-                                                }
+                                    div { style: "display:flex;flex-direction:column;gap:10px;font-size:12px;line-height:1.5;",
+                                        if !cast_names.is_empty() {
+                                            div {
+                                                span { style: "color:var(--muted-ink);", "Pemeran: " }
+                                                span { style: "color:var(--secondary-ink);", "{cast_names}" }
+                                            }
+                                        }
+                                        if !genre_names.is_empty() {
+                                            div {
+                                                span { style: "color:var(--muted-ink);", "Genre: " }
+                                                span { style: "color:var(--secondary-ink);", "{genre_names}" }
                                             }
                                         }
                                     }
                                 }
 
-                                // Episodes List for TV/Anime
+                                // Episodes List
                                 if !det.episodes.is_empty() {
                                     div { style: "display:flex;flex-direction:column;gap:10px;",
-                                        span { style: "font-size:14px;font-weight:600;", "Episode" }
-                                        div { style: "display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;",
+                                        h3 { style: "font-size:16px;font-weight:600;", "Episode" }
+                                        div { style: "display:flex;flex-direction:column;gap:8px;max-height:280px;overflow-y:auto;",
                                             for ep in det.episodes.iter() {
                                                 {
                                                     let mut ep_item = det_comment_item.clone();
@@ -529,22 +621,22 @@ pub fn CinemaWorkspaceView() -> Element {
                                                     rsx! {
                                                         button {
                                                             key: "ep-{ep.id}",
-                                                            class: "panel-card",
-                                                            style: "flex-direction:row;align-items:center;padding:10px;gap:12px;text-align:left;",
+                                                            class: "nf-episode-row",
                                                             onclick: move |_| state.open_cinema_player(ep_item.clone(), true),
+                                                            span { class: "tnum", style: "font-size:14px;color:var(--muted-ink);text-align:center;",
+                                                                "{ep.episode_number}"
+                                                            }
                                                             if let Some(st) = &ep.still_url {
                                                                 img {
                                                                     src: "{st}",
-                                                                    style: "width:120px;height:68px;border-radius:8px;object-fit:cover;flex-shrink:0;",
+                                                                    style: "width:128px;height:72px;border-radius:6px;object-fit:cover;background:var(--canvas);",
                                                                 }
+                                                            } else {
+                                                                div { style: "width:128px;height:72px;border-radius:6px;background:var(--canvas);" }
                                                             }
-                                                            div { style: "flex:1;min-width:0;",
-                                                                div { style: "font-weight:600;font-size:13px;",
-                                                                    "{ep.episode_number}. {ep.name}"
-                                                                }
-                                                                div { style: "font-size:12px;color:var(--secondary-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
-                                                                    "{ep.overview}"
-                                                                }
+                                                            div { style: "min-width:0;display:flex;flex-direction:column;gap:4px;",
+                                                                div { class: "truncate", style: "font-weight:500;font-size:14px;", "{ep.name}" }
+                                                                div { class: "clamp-2", style: "font-size:12px;color:var(--secondary-ink);line-height:1.4;", "{ep.overview}" }
                                                             }
                                                         }
                                                     }
@@ -554,13 +646,13 @@ pub fn CinemaWorkspaceView() -> Element {
                                     }
                                 }
 
-                                // Comments Section (Realtime synced with Supabase `cinema_comments`)
+                                // Comments Section
                                 div { style: "display:flex;flex-direction:column;gap:10px;",
-                                    span { style: "font-size:14px;font-weight:600;", "Komentar Berdua" }
+                                    h3 { style: "font-size:16px;font-weight:600;", "Komentar Berdua" }
                                     div { style: "display:flex;gap:8px;",
                                         input {
                                             class: "text-input",
-                                            placeholder: "Tulis catatan atau reaksi film ini...",
+                                            placeholder: "Tulis catatan atau reaksi tontonan ini",
                                             value: "{comment_draft}",
                                             oninput: move |ev| comment_draft.set(ev.value()),
                                         }
@@ -582,21 +674,27 @@ pub fn CinemaWorkspaceView() -> Element {
                                             "Kirim"
                                         }
                                     }
-                                    for c in detail_comments.iter() {
-                                        div {
-                                            key: "dc-{c.id}",
-                                            style: "padding:10px 12px;border-radius:10px;background:var(--surface);border:1px solid var(--separator);font-size:13px;",
-                                            span { style: "font-weight:600;color:var(--accent);margin-right:8px;", "{c.profile}" }
-                                            span { "{c.body}" }
+                                    if !detail_comments.is_empty() {
+                                        div { class: "mac-inset-list",
+                                            for c in detail_comments.iter() {
+                                                div {
+                                                    key: "dc-{c.id}",
+                                                    class: "mac-list-row",
+                                                    style: "justify-content:flex-start;gap:10px;font-size:13px;",
+                                                    span { style: "font-weight:600;color:var(--accent);flex-shrink:0;", "{c.profile}" }
+                                                    span { style: "color:var(--ink);", "{c.body}" }
+                                                }
+                                            }
                                         }
                                     }
                                 }
 
+                                // More Like This Grid
                                 if !detail_related.is_empty() {
-                                    div { style: "display:flex;flex-direction:column;gap:10px;",
-                                        span { style: "font-size:14px;font-weight:600;", "More Like This" }
-                                        div { class: "nf-rail",
-                                            for rel in detail_related.iter().take(10) {
+                                    div { style: "display:flex;flex-direction:column;gap:12px;",
+                                        h3 { style: "font-size:16px;font-weight:600;", "Lainnya Seperti Ini" }
+                                        div { class: "nf-related-grid",
+                                            for rel in detail_related.iter().take(8) {
                                                 PosterCard {
                                                     item: rel.clone(),
                                                     on_select: open_detail,
@@ -619,6 +717,7 @@ fn CinemaTheaterPlayerView(item: CinemaPlaybackItem) -> Element {
     let mut state = use_context::<AppState>();
     let mut show_provider_menu = use_signal(|| false);
     let mut show_sub_menu = use_signal(|| false);
+    let mut is_fullscreen = use_signal(|| false);
 
     let provider = (state.active_provider)();
     let prefs = (state.prefs)();
@@ -628,7 +727,6 @@ fn CinemaTheaterPlayerView(item: CinemaPlaybackItem) -> Element {
     let selected_sub = (state.selected_sub_id)();
     let cur_sec = (state.cinema_current_sec)();
 
-    // Poll telemetry position from provider postMessage every 1s for subtitle rendering & progress save
     let item_tick = item.clone();
     use_effect(move || {
         let item_for_save = item_tick.clone();
@@ -677,21 +775,26 @@ fn CinemaTheaterPlayerView(item: CinemaPlaybackItem) -> Element {
 
     rsx! {
         div { class: "nf-player-shell",
-            // Top Custom Netflix Overlay Bar (Controls sit cleanly over WebView2 iframe!)
             div { class: "nf-player-topbar",
-                div { style: "display:flex;align-items:center;gap:12px;",
+                div { class: "nf-player-title-group",
                     button {
-                        class: "icon-btn",
-                        style: "background:rgba(0,0,0,0.55);color:#fff;",
+                        class: "icon-circle",
+                        style: "width:34px;height:34px;background:rgba(20,20,22,0.72);",
                         title: "Kembali ke Katalog",
-                        onclick: move |_| state.active_playback.set(None),
-                        SvgIcon { path: ICON_BACK, size: 18 }
+                        onclick: move |_| {
+                            if is_fullscreen() {
+                                dioxus_desktop::window().set_fullscreen(false);
+                                is_fullscreen.set(false);
+                            }
+                            state.active_playback.set(None);
+                        },
+                        SvgIcon { path: ICON_BACK, size: 17 }
                     }
-                    div { style: "display:flex;flex-direction:column;",
-                        span { style: "font-size:15px;font-weight:600;color:#fff;", "{item.title}" }
-                        span { class: "tnum", style: "font-size:12px;color:rgba(255,255,255,0.72);",
+                    div { style: "display:flex;flex-direction:column;min-width:0;",
+                        span { class: "truncate", style: "font-size:15px;font-weight:600;color:#FFFFFF;", "{item.title}" }
+                        span { class: "truncate tnum", style: "font-size:12px;color:rgba(255,255,255,0.72);",
                             if item.media_type == CinemaMediaType::Movie {
-                                "{provider.display_name()} · Kualitas {prefs.preferred_quality}"
+                                "{provider.display_name()} · {prefs.preferred_quality}"
                             } else {
                                 "S{item.season}:E{item.episode} · {provider.display_name()}"
                             }
@@ -699,11 +802,9 @@ fn CinemaTheaterPlayerView(item: CinemaPlaybackItem) -> Element {
                     }
                 }
 
-                div { style: "display:flex;align-items:center;gap:8px;position:relative;",
-                    // Provider Picker (8 verified providers)
+                div { class: "nf-player-controls",
                     button {
-                        class: "presence-pill",
-                        style: "background:rgba(0,0,0,0.68);color:#fff;border-color:rgba(255,255,255,0.16);",
+                        class: "nf-glass-pill",
                         onclick: move |_| {
                             show_sub_menu.set(false);
                             show_provider_menu.set(!show_provider_menu());
@@ -712,26 +813,18 @@ fn CinemaTheaterPlayerView(item: CinemaPlaybackItem) -> Element {
                         "{provider.display_name()}"
                     }
 
-                    // External OpenSubtitles Picker
                     button {
-                        class: "presence-pill",
-                        style: "background:rgba(0,0,0,0.68);color:#fff;border-color:rgba(255,255,255,0.16);",
+                        class: if selected_sub.is_some() { "nf-glass-pill active" } else { "nf-glass-pill" },
                         onclick: move |_| {
                             show_provider_menu.set(false);
                             show_sub_menu.set(!show_sub_menu());
                         },
                         SvgIcon { path: ICON_SUBTITLES, size: 14 }
-                        if selected_sub.is_some() { "Sub Aktif" } else { "Subtitle" }
+                        "Subtitle"
                     }
 
-                    // Watch Together Sync Toggle
                     button {
-                        class: "presence-pill",
-                        style: if (state.watch_together_session_id)().is_some() {
-                            "background:var(--accent);color:var(--accent-ink);border-color:transparent;"
-                        } else {
-                            "background:rgba(0,0,0,0.68);color:#fff;border-color:rgba(255,255,255,0.16);"
-                        },
+                        class: if (state.watch_together_session_id)().is_some() { "nf-glass-pill active" } else { "nf-glass-pill" },
                         onclick: move |_| {
                             if (state.watch_together_session_id)().is_some() {
                                 state.watch_together_session_id.set(None);
@@ -746,7 +839,6 @@ fn CinemaTheaterPlayerView(item: CinemaPlaybackItem) -> Element {
                         "Bareng"
                     }
 
-                    // Next Episode Quick Button for Series/Anime
                     if item.media_type != CinemaMediaType::Movie {
                         {
                             let mut next_ep = item.clone();
@@ -754,8 +846,7 @@ fn CinemaTheaterPlayerView(item: CinemaPlaybackItem) -> Element {
                             next_ep.start_at_seconds = 0.0;
                             rsx! {
                                 button {
-                                    class: "presence-pill",
-                                    style: "background:rgba(0,0,0,0.68);color:#fff;border-color:rgba(255,255,255,0.16);",
+                                    class: "nf-glass-pill",
                                     onclick: move |_| state.open_cinema_player(next_ep.clone(), true),
                                     "Ep Berikutnya"
                                 }
@@ -763,21 +854,31 @@ fn CinemaTheaterPlayerView(item: CinemaPlaybackItem) -> Element {
                         }
                     }
 
-                    // Minimize to PiP Mini-Player
                     button {
-                        class: "icon-btn",
-                        style: "background:rgba(0,0,0,0.68);color:#fff;",
+                        class: "icon-circle",
+                        style: "width:32px;height:32px;background:rgba(20,20,22,0.72);",
                         title: "Mini-Player PiP",
                         onclick: move |_| state.cinema_pip_mode.set(true),
-                        SvgIcon { path: ICON_PIP, size: 16 }
+                        SvgIcon { path: ICON_PIP, size: 15 }
+                    }
+
+                    button {
+                        class: "icon-circle",
+                        style: "width:32px;height:32px;background:rgba(20,20,22,0.72);",
+                        title: if is_fullscreen() { "Keluar layar penuh" } else { "Layar penuh" },
+                        onclick: move |_| {
+                            let next = !is_fullscreen();
+                            is_fullscreen.set(next);
+                            dioxus_desktop::window().set_fullscreen(next);
+                        },
+                        SvgIcon { path: ICON_FULLSCREEN, size: 15 }
                     }
 
                     if show_provider_menu() {
-                        div {
-                            style: "position:absolute;top:42px;right:0;width:220px;background:var(--surface);border:1px solid var(--separator);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:4px;z-index:30;",
+                        div { class: "nf-dropdown",
                             for p in EmbedProviderId::ALL {
                                 button {
-                                    class: if p == provider { "sp-nav-item active" } else { "sp-nav-item" },
+                                    class: if p == provider { "mac-nav-item active" } else { "mac-nav-item" },
                                     onclick: move |_| {
                                         state.active_provider.set(p);
                                         let mut next_prefs = (state.prefs)();
@@ -792,17 +893,16 @@ fn CinemaTheaterPlayerView(item: CinemaPlaybackItem) -> Element {
                     }
 
                     if show_sub_menu() {
-                        div {
-                            style: "position:absolute;top:42px;right:0;width:260px;background:var(--surface);border:1px solid var(--separator);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px;z-index:30;max-height:320px;overflow-y:auto;",
-                            span { style: "font-size:12px;font-weight:600;padding:0 6px;", "Subtitle OpenSubtitles Fallback" }
+                        div { class: "nf-dropdown", style: "width:260px;",
+                            span { style: "font-size:12px;font-weight:600;padding:6px 10px;", "Subtitle OpenSubtitles" }
                             button {
-                                class: if selected_sub.is_none() { "sp-nav-item active" } else { "sp-nav-item" },
+                                class: if selected_sub.is_none() { "mac-nav-item active" } else { "mac-nav-item" },
                                 onclick: move |_| {
                                     state.selected_sub_id.set(None);
                                     state.active_sub_cues.set(Vec::new());
                                     show_sub_menu.set(false);
                                 },
-                                "Matikan (pakai bawaan player)"
+                                "Matikan (pakai bawaan)"
                             }
                             for tr in external_subs.iter() {
                                 {
@@ -812,7 +912,7 @@ fn CinemaTheaterPlayerView(item: CinemaPlaybackItem) -> Element {
                                     rsx! {
                                         button {
                                             key: "sub-{tid}",
-                                            class: if is_sel { "sp-nav-item active" } else { "sp-nav-item" },
+                                            class: if is_sel { "mac-nav-item active" } else { "mac-nav-item" },
                                             onclick: move |_| {
                                                 let tmdb = (state.tmdb)();
                                                 let id_c = tid.clone();
@@ -824,7 +924,7 @@ fn CinemaTheaterPlayerView(item: CinemaPlaybackItem) -> Element {
                                                     state.active_sub_cues.set(parsed);
                                                 });
                                             },
-                                            "{tr.label}"
+                                            span { class: "truncate", "{tr.label}" }
                                         }
                                     }
                                 }
@@ -834,7 +934,7 @@ fn CinemaTheaterPlayerView(item: CinemaPlaybackItem) -> Element {
                 }
             }
 
-            // Full Widescreen Provider Iframe (ZERO `sandbox` attribute — protected natively by WebView2 Shield!)
+            // Full Widescreen Provider Iframe (ZERO `sandbox` attribute — WebView2 Shield active)
             div { class: "nf-player-stage",
                 iframe {
                     key: "cinema-{provider.as_str()}-{item.season}-{item.episode}-{embed_url}",
@@ -844,11 +944,10 @@ fn CinemaTheaterPlayerView(item: CinemaPlaybackItem) -> Element {
                     allowfullscreen: true,
                 }
 
-                // Netflix-Styled External Subtitle Overlay
                 if let Some(cue_text) = active_cue {
                     div {
                         class: "nf-subtitle-overlay",
-                        style: "bottom:{sub_style.bottom_offset_px}px;font-size:{sub_style.font_size_px}px;background:rgba(0,0,0,{f64::from(sub_style.bg_opacity_pct) / 100.0:.2});padding:6px 14px;border-radius:8px;color:#fff;",
+                        style: "bottom:{sub_style.bottom_offset_px}px;font-size:{sub_style.font_size_px}px;background:rgba(0,0,0,{f64::from(sub_style.bg_opacity_pct) / 100.0:.2});padding:6px 14px;border-radius:8px;color:#FFFFFF;",
                         "{cue_text}"
                     }
                 }
@@ -895,17 +994,26 @@ fn PosterCard(item: CinemaCatalogItem, on_select: EventHandler<CinemaCatalogItem
                 }
                 if let Some(tag) = &item.reason_tag {
                     span {
-                        style: "position:absolute;top:8px;left:8px;padding:2px 8px;border-radius:6px;background:rgba(0,0,0,0.72);color:#fff;font-size:11px;font-weight:500;",
+                        class: "truncate",
+                        style: "position:absolute;top:8px;left:8px;max-width:calc(100% - 16px);padding:2px 8px;border-radius:6px;background:rgba(0,0,0,0.74);color:#FFFFFF;font-size:11px;font-weight:500;",
                         "{tag}"
                     }
                 }
-            }
-            div { style: "display:flex;flex-direction:column;gap:2px;",
-                span { style: "font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
-                    "{item.title}"
+                div { class: "nf-poster-hover-bar",
+                    span { class: "tnum", style: "display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:#FFFFFF;",
+                        SvgIcon { path: ICON_STAR, size: 11, filled: true }
+                        "{item.vote_average:.1}"
+                    }
+                    span {
+                        style: "width:28px;height:28px;border-radius:50%;background:#FFFFFF;color:#111111;display:inline-flex;align-items:center;justify-content:center;",
+                        SvgIcon { path: ICON_PLAY, size: 12, filled: true }
+                    }
                 }
-                span { class: "tnum", style: "font-size:11px;color:var(--muted-ink);",
-                    "★ {item.vote_average:.1}"
+            }
+            div { class: "nf-poster-meta",
+                span { class: "truncate", style: "font-size:13px;font-weight:500;", "{item.title}" }
+                span { class: "truncate tnum", style: "font-size:11px;color:var(--muted-ink);",
+                    "{item.media_type.label()}"
                     if let Some(y) = item.release_year { " · {y}" }
                 }
             }

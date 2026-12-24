@@ -1,5 +1,5 @@
-//! Uniform 1.5px-stroke SVG icon set + animated vector Streak Flame + Vinyl Tonearm.
-//! Strictly zero emoji icons in UI chrome (`unslop` + `impeccable` craft floor).
+//! Uniform 1.6px-stroke SVG icon set + animated vector Streak Flame + Equalizer + Vinyl Tonearm.
+//! Strictly zero emoji icons in UI chrome (`unslop` + `impeccable` craft floor + Apple HIG).
 
 use dioxus::prelude::*;
 
@@ -21,6 +21,7 @@ pub fn SvgIcon(
             stroke_width: "1.6",
             stroke_linecap: "round",
             stroke_linejoin: "round",
+            style: "flex-shrink:0;",
             dangerous_inner_html: "{path}",
         }
     }
@@ -48,7 +49,10 @@ pub const ICON_SKIP_PREV: &str =
     r#"<polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/>"#;
 pub const ICON_SKIP_NEXT: &str =
     r#"<polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/>"#;
+pub const ICON_SHUFFLE: &str = r#"<polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/>"#;
+pub const ICON_REPEAT: &str = r#"<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>"#;
 pub const ICON_VOLUME: &str = r#"<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>"#;
+pub const ICON_VOLUME_MUTE: &str = r#"<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>"#;
 pub const ICON_USERS: &str = r#"<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>"#;
 pub const ICON_PLUS: &str =
     r#"<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>"#;
@@ -62,6 +66,7 @@ pub const ICON_REFRESH: &str =
 pub const ICON_DOWNLOAD: &str = r#"<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>"#;
 pub const ICON_SUBTITLES: &str = r#"<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 15h4M15 15h2M7 11h2M13 11h4"/>"#;
 pub const ICON_PIP: &str = r#"<rect x="2" y="4" width="20" height="16" rx="2"/><rect x="11" y="11" width="8" height="6" rx="1"/>"#;
+pub const ICON_FULLSCREEN: &str = r#"<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>"#;
 pub const ICON_SHARE: &str = r#"<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>"#;
 pub const ICON_BACK: &str = r#"<polyline points="15 18 9 12 15 6"/>"#;
 pub const ICON_REPLY: &str =
@@ -70,15 +75,22 @@ pub const ICON_SUN: &str = r#"<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12
 pub const ICON_MOON: &str = r#"<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>"#;
 pub const ICON_LOGOUT: &str = r#"<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>"#;
 pub const ICON_TRASH: &str = r#"<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>"#;
+pub const ICON_SIDEBAR: &str =
+    r#"<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/>"#;
 pub const ICON_PANEL_RIGHT: &str =
     r#"<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/>"#;
 pub const ICON_HOME: &str = r#"<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>"#;
 pub const ICON_CLOCK: &str =
     r#"<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>"#;
 pub const ICON_LIST: &str = r#"<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>"#;
+pub const ICON_LIBRARY: &str =
+    r#"<path d="m16 6 4 14"/><path d="M12 6v14"/><path d="M8 8v12"/><path d="M4 4v16"/>"#;
+pub const ICON_LYRICS: &str = r#"<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>"#;
+pub const ICON_INFO: &str = r#"<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>"#;
 pub const ICON_SLASH: &str =
     r#"<rect x="3" y="3" width="18" height="18" rx="3"/><line x1="15" y1="8" x2="9" y2="16"/>"#;
 pub const ICON_SERVER: &str = r#"<rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/>"#;
+pub const ICON_STAR: &str = r#"<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>"#;
 
 /// Animated TikTok-style multi-layer vector Streak Flame SVG.
 #[component]
@@ -90,6 +102,7 @@ pub fn StreakFlameSvg(#[props(default = 15)] size: u32) -> Element {
             height: "{size}",
             view_box: "0 0 24 24",
             fill: "none",
+            style: "flex-shrink:0;",
             path {
                 d: "M12 2C9.5 6 6.5 8.5 6.5 13.5C6.5 17.5 9 21 12 21C15 21 17.5 17.5 17.5 13.5C17.5 10.8 16.2 8.7 15 7.2C14.8 9.2 13.8 10.3 13 10.5C13.5 7.5 13.2 4.5 12 2Z",
                 fill: "#FF6B2B",
@@ -98,6 +111,20 @@ pub fn StreakFlameSvg(#[props(default = 15)] size: u32) -> Element {
                 d: "M12 9.5C10.5 12 9.2 13.7 9.2 16C9.2 18.2 10.5 19.8 12 19.8C13.5 19.8 14.8 18.2 14.8 16C14.8 14 13.6 12 12 9.5Z",
                 fill: "#FFD059",
             }
+        }
+    }
+}
+
+/// Spotify-style 3-bar active playback equalizer.
+#[component]
+pub fn EqualizerBarsSvg(#[props(default = 14)] size: u32) -> Element {
+    rsx! {
+        div {
+            class: "eq-bars",
+            style: "width:{size}px;height:{size}px;",
+            span { class: "eq-bar b1" }
+            span { class: "eq-bar b2" }
+            span { class: "eq-bar b3" }
         }
     }
 }

@@ -1,8 +1,8 @@
-//! WhatsApp Desktop 2-Pane Split Chat (Partner + Mimo AI + /nonton + /bioskop + LiveKit Call).
+//! WhatsApp / Apple Messages macOS 2-Pane Split Chat (Partner + Mimo AI + /nonton + /bioskop + LiveKit Call).
 
 use crate::icons::{
-    ICON_CINEMA, ICON_CLOSE, ICON_PHONE, ICON_REPLY, ICON_SEARCH, ICON_SEND, ICON_SLASH,
-    ICON_TRASH, ICON_VIDEO, StreakFlameSvg, SvgIcon,
+    ICON_CINEMA, ICON_CLOSE, ICON_HEART, ICON_PHONE, ICON_REPLY, ICON_SEARCH, ICON_SEND,
+    ICON_SLASH, ICON_TRASH, ICON_VIDEO, StreakFlameSvg, SvgIcon,
 };
 use crate::state::AppState;
 use dioxus::prelude::*;
@@ -42,11 +42,11 @@ pub fn ChatWorkspaceView() -> Element {
     let partner_last = partner_msgs
         .last()
         .map(|m| m.body.as_str())
-        .unwrap_or("Mulai obrolan berdua...");
+        .unwrap_or("Mulai obrolan berdua");
     let mimo_last = mimo_msgs
         .last()
         .map(|m| m.body.as_str())
-        .unwrap_or("Tanya rekomendasi kafe, bioskop, atau jadwal...");
+        .unwrap_or("Tanya kafe, jadwal bioskop, atau agenda");
 
     let filter_low = inbox_filter().trim().to_ascii_lowercase();
     let show_partner = filter_low.is_empty()
@@ -70,7 +70,6 @@ pub fn ChatWorkspaceView() -> Element {
         let tid = thread.db_thread_id(me);
         let reply = (state.reply_target)();
 
-        // Detect `/nonton <query>` quick command right from composer
         if let Some(q) = text.strip_prefix("/nonton") {
             let trimmed = q.trim().to_owned();
             slash_open.set(true);
@@ -139,7 +138,7 @@ pub fn ChatWorkspaceView() -> Element {
         };
         let tid = (state.active_thread)().db_thread_id(me);
         let subtitle = format!(
-            "{} · {} · ★ {:.1}",
+            "{} · {} · {:.1}",
             item.media_type.label(),
             item.release_year
                 .map(|y| y.to_string())
@@ -177,10 +176,10 @@ pub fn ChatWorkspaceView() -> Element {
 
     rsx! {
         div { class: "wa-layout",
-            // LEFT PANE: WhatsApp Desktop Thread List
+            // LEFT PANE: macOS Messages / WhatsApp Conversation List
             aside { class: "wa-inbox",
                 div { class: "wa-inbox-header",
-                    div { class: "wa-inbox-title-row",
+                    div { class: "wa-inbox-title-row wa-inbox-expanded-only",
                         h1 { class: "wa-inbox-title", "Pesan" }
                         div { style: "display:flex;gap:4px;",
                             button {
@@ -198,8 +197,8 @@ pub fn ChatWorkspaceView() -> Element {
                         }
                     }
 
-                    div { class: "search-box",
-                        SvgIcon { path: ICON_SEARCH, size: 15 }
+                    div { class: "search-box wa-inbox-expanded-only",
+                        SvgIcon { path: ICON_SEARCH, size: 14 }
                         input {
                             placeholder: "Cari percakapan",
                             value: "{inbox_filter}",
@@ -212,6 +211,7 @@ pub fn ChatWorkspaceView() -> Element {
                     if show_partner {
                         button {
                             class: if active_thread == ChatThreadKind::Partner { "wa-thread-row active" } else { "wa-thread-row" },
+                            title: "{partner.as_str()}",
                             onclick: move |_| {
                                 state.active_thread.set(ChatThreadKind::Partner);
                                 if let Some(supa) = (state.supabase)() {
@@ -227,10 +227,10 @@ pub fn ChatWorkspaceView() -> Element {
                                     src: state.chibi_url(partner, "bahagia"),
                                 }
                             }
-                            div { class: "wa-thread-meta",
+                            div { class: "wa-thread-meta wa-inbox-expanded-only",
                                 div { class: "wa-thread-top",
                                     span { class: "wa-thread-name",
-                                        "{partner.as_str()}"
+                                        span { class: "truncate", "{partner.as_str()}" }
                                         span { class: "streak-chip tnum",
                                             StreakFlameSvg { size: 12 }
                                             "{streak_days}"
@@ -248,12 +248,13 @@ pub fn ChatWorkspaceView() -> Element {
                     if show_mimo {
                         button {
                             class: if active_thread == ChatThreadKind::Mimo { "wa-thread-row active" } else { "wa-thread-row" },
+                            title: "Mimo",
                             onclick: move |_| state.active_thread.set(ChatThreadKind::Mimo),
                             div { class: "wa-mimo-avatar",
                                 span { class: "wa-mimo-eye" }
                                 span { class: "wa-mimo-eye" }
                             }
-                            div { class: "wa-thread-meta",
+                            div { class: "wa-thread-meta wa-inbox-expanded-only",
                                 div { class: "wa-thread-top",
                                     span { class: "wa-thread-name", "Mimo" }
                                     span { class: "wa-thread-time tnum",
@@ -269,31 +270,31 @@ pub fn ChatWorkspaceView() -> Element {
                 }
             }
 
-            // RIGHT PANE: Live Room
+            // RIGHT PANE: Calm Chat Canvas
             section { class: "wa-room",
                 header { class: "wa-room-header",
                     div { class: "wa-room-peer",
                         if active_thread == ChatThreadKind::Partner {
                             img {
                                 class: "wa-avatar",
-                                style: "width:38px;height:38px;",
+                                style: "width:36px;height:36px;",
                                 src: state.chibi_url(partner, "bahagia"),
                             }
-                            div { style: "display:flex;flex-direction:column;",
-                                span { style: "font-weight:600;font-size:15px;", "{partner.as_str()}" }
-                                span { style: "font-size:12px;color:var(--secondary-ink);",
+                            div { style: "display:flex;flex-direction:column;min-width:0;",
+                                span { class: "truncate", style: "font-weight:600;font-size:14px;", "{partner.as_str()}" }
+                                span { class: "truncate", style: "font-size:12px;color:var(--secondary-ink);",
                                     "{partner.role_subtitle()}"
                                 }
                             }
                         } else {
-                            div { class: "wa-mimo-avatar", style: "width:38px;height:38px;border-radius:12px;",
+                            div { class: "wa-mimo-avatar", style: "width:36px;height:36px;border-radius:10px;",
                                 span { class: "wa-mimo-eye" }
                                 span { class: "wa-mimo-eye" }
                             }
-                            div { style: "display:flex;flex-direction:column;",
-                                span { style: "font-weight:600;font-size:15px;", "Mimo" }
-                                span { style: "font-size:12px;color:var(--secondary-ink);",
-                                    "Asisten pribadi · Google Search & jadwal aktif"
+                            div { style: "display:flex;flex-direction:column;min-width:0;",
+                                span { class: "truncate", style: "font-weight:600;font-size:14px;", "Mimo" }
+                                span { class: "truncate", style: "font-size:12px;color:var(--secondary-ink);",
+                                    "Asisten pasangan · Google Search & jadwal"
                                 }
                             }
                         }
@@ -305,20 +306,20 @@ pub fn ChatWorkspaceView() -> Element {
                                 class: "icon-btn",
                                 title: "Telepon suara",
                                 onclick: move |_| start_call(false),
-                                SvgIcon { path: ICON_PHONE, size: 17 }
+                                SvgIcon { path: ICON_PHONE, size: 16 }
                             }
                             button {
                                 class: "icon-btn",
                                 title: "Video call",
                                 onclick: move |_| start_call(true),
-                                SvgIcon { path: ICON_VIDEO, size: 17 }
+                                SvgIcon { path: ICON_VIDEO, size: 16 }
                             }
                         }
                         button {
                             class: "icon-btn",
                             title: "Bersihkan riwayat chat untuk saya",
                             onclick: move |_| confirm_clear.set(true),
-                            SvgIcon { path: ICON_TRASH, size: 16 }
+                            SvgIcon { path: ICON_TRASH, size: 15 }
                         }
                     }
                 }
@@ -327,7 +328,7 @@ pub fn ChatWorkspaceView() -> Element {
                 div { class: "wa-timeline",
                     if messages.is_empty() {
                         div {
-                            style: "margin:auto;text-align:center;color:var(--muted-ink);font-size:13px;",
+                            style: "margin:auto;text-align:center;color:var(--muted-ink);font-size:13px;max-width:340px;",
                             "Belum ada pesan di ruang ini. Ketik pesan atau gunakan /nonton dan /bioskop."
                         }
                     }
@@ -348,7 +349,7 @@ pub fn ChatWorkspaceView() -> Element {
                                                 div { style: "font-weight:600;font-size:11px;",
                                                     "{msg.reply_preview_sender.as_deref().unwrap_or(\"Balasan\")}"
                                                 }
-                                                div { "{rp_body}" }
+                                                div { class: "clamp-2", "{rp_body}" }
                                             }
                                         }
 
@@ -356,7 +357,7 @@ pub fn ChatWorkspaceView() -> Element {
                                             if msg.attachment_mime.as_deref().unwrap_or("").starts_with("image/") {
                                                 img {
                                                     src: "{img_url}",
-                                                    style: "max-width:300px;max-height:280px;border-radius:10px;display:block;margin-bottom:6px;object-fit:cover;",
+                                                    style: "max-width:min(280px,100%);max-height:260px;border-radius:10px;margin-bottom:6px;object-fit:cover;",
                                                 }
                                             }
                                         }
@@ -365,20 +366,20 @@ pub fn ChatWorkspaceView() -> Element {
 
                                         if let Some(card) = &msg.card_json {
                                             div { class: "wa-rich-card",
-                                                div { style: "display:flex;justify-content:space-between;font-size:11px;color:var(--muted-ink);",
-                                                    span { "{card.kicker_left}" }
+                                                div { style: "display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--muted-ink);",
+                                                    span { class: "truncate", "{card.kicker_left}" }
                                                     if let Some(kr) = &card.kicker_right {
-                                                        span { "{kr}" }
+                                                        span { style: "flex-shrink:0;", "{kr}" }
                                                     }
                                                 }
-                                                div { style: "font-weight:600;font-size:14px;", "{card.title}" }
+                                                div { class: "clamp-2", style: "font-weight:600;font-size:14px;", "{card.title}" }
                                                 if !card.subtitle.is_empty() {
-                                                    div { style: "font-size:12px;color:var(--secondary-ink);", "{card.subtitle}" }
+                                                    div { class: "clamp-2", style: "font-size:12px;color:var(--secondary-ink);", "{card.subtitle}" }
                                                 }
                                                 if let Some(lbl) = &card.action_label {
                                                     button {
                                                         class: "btn-secondary",
-                                                        style: "height:30px;font-size:12px;margin-top:4px;",
+                                                        style: "height:30px;font-size:12px;margin-top:4px;width:100%;",
                                                         onclick: move |_| state.active_tab.set(DesktopTab::Cinema),
                                                         "{lbl}"
                                                     }
@@ -395,7 +396,7 @@ pub fn ChatWorkspaceView() -> Element {
                                         }
                                     }
 
-                                    div { style: "display:flex;align-items:center;gap:8px;",
+                                    div { style: "display:flex;align-items:center;gap:6px;",
                                         span { class: "wa-msg-meta tnum",
                                             "{short_time(&msg.created_at)}"
                                             if is_mine && msg.read_at.is_some() {
@@ -412,7 +413,7 @@ pub fn ChatWorkspaceView() -> Element {
                                             }
                                             button {
                                                 class: "icon-btn",
-                                                style: "width:24px;height:24px;font-size:12px;",
+                                                style: "width:24px;height:24px;",
                                                 title: "Sukai",
                                                 onclick: move |_| {
                                                     let Some(supa) = (state.supabase)() else { return; };
@@ -424,7 +425,7 @@ pub fn ChatWorkspaceView() -> Element {
                                                         state.reload_chat(&supa, me).await;
                                                     });
                                                 },
-                                                "♥"
+                                                SvgIcon { path: ICON_HEART, size: 13 }
                                             }
                                         }
                                     }
@@ -443,14 +444,14 @@ pub fn ChatWorkspaceView() -> Element {
                     }
                 }
 
-                // Composer + Floating /nonton & /bioskop Popup
+                // Composer + Floating /nonton & /bioskop Liquid Glass Popover
                 div { class: "wa-composer-wrap",
                     if slash_open() {
                         div { class: "wa-slash-popup",
                             div { style: "display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;",
                                 div { style: "display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;",
                                     SvgIcon { path: ICON_CINEMA, size: 15 }
-                                    "Perintah Cepat · /nonton & /bioskop"
+                                    "Perintah Cepat"
                                 }
                                 button {
                                     class: "icon-btn",
@@ -464,7 +465,7 @@ pub fn ChatWorkspaceView() -> Element {
                                 div { class: "search-box", style: "flex:1;",
                                     SvgIcon { path: ICON_SEARCH, size: 14 }
                                     input {
-                                        placeholder: "Cari film, series, atau anime untuk ditonton...",
+                                        placeholder: "Cari film, series, atau anime",
                                         value: "{nonton_query}",
                                         oninput: move |ev| {
                                             let val = ev.value();
@@ -487,52 +488,49 @@ pub fn ChatWorkspaceView() -> Element {
                                         slash_open.set(false);
                                         draft.set("/bioskop Semarang hari ini".to_owned());
                                     },
-                                    "/bioskop Semarang"
+                                    "/bioskop"
                                 }
                             }
 
-                            // Continue Watching quick resume inside /nonton
                             if nonton_query().trim().is_empty() && !(state.continue_watching)().is_empty() {
-                                div { style: "font-size:11px;color:var(--muted-ink);margin-bottom:6px;",
+                                div { style: "font-size:11px;color:var(--muted-ink);margin-bottom:6px;padding:0 6px;",
                                     "Lanjutkan Menonton"
                                 }
-                                div { style: "display:flex;flex-direction:column;gap:4px;max-height:190px;overflow-y:auto;",
+                                div { style: "display:flex;flex-direction:column;gap:2px;max-height:190px;overflow-y:auto;",
                                     for cw in (state.continue_watching)().into_iter().take(5) {
                                         button {
-                                            class: "sp-nav-item",
-                                            style: "height:44px;justify-content:space-between;",
+                                            class: "mac-nav-item",
+                                            style: "height:42px;justify-content:space-between;",
                                             onclick: move |_| {
                                                 slash_open.set(false);
                                                 state.open_cinema_player(cw.to_playback_item(), true);
                                                 state.active_tab.set(DesktopTab::Cinema);
                                             },
-                                            span { style: "font-weight:500;", "{cw.title}" }
-                                            span { class: "tnum", style: "font-size:11px;color:var(--muted-ink);",
+                                            span { class: "truncate", style: "font-weight:500;", "{cw.title}" }
+                                            span { class: "tnum", style: "font-size:11px;color:var(--muted-ink);flex-shrink:0;",
                                                 "{cw.profile} · S{cw.season}E{cw.episode}"
                                             }
                                         }
                                     }
                                 }
                             } else {
-                                div { style: "display:flex;flex-direction:column;gap:4px;max-height:220px;overflow-y:auto;",
+                                div { style: "display:flex;flex-direction:column;gap:2px;max-height:220px;overflow-y:auto;",
                                     for item in nonton_results().into_iter().take(8) {
                                         button {
-                                            class: "sp-nav-item",
+                                            class: "mac-nav-item",
                                             style: "height:48px;justify-content:space-between;",
                                             onclick: move |_| share_nonton_item(item.clone()),
-                                            div { style: "display:flex;align-items:center;gap:10px;min-width:0;",
+                                            div { style: "display:flex;align-items:center;gap:10px;min-width:0;flex:1;",
                                                 if let Some(p) = item.poster_url() {
                                                     img {
                                                         src: "{p}",
-                                                        style: "width:28px;height:40px;border-radius:4px;object-fit:cover;",
+                                                        style: "width:28px;height:40px;border-radius:4px;object-fit:cover;flex-shrink:0;",
                                                     }
                                                 }
-                                                span { style: "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
-                                                    "{item.title}"
-                                                }
+                                                span { class: "truncate", "{item.title}" }
                                             }
-                                            span { class: "tnum", style: "font-size:11px;color:var(--muted-ink);",
-                                                "{item.media_type.label()} · ★ {item.vote_average:.1}"
+                                            span { class: "tnum", style: "font-size:11px;color:var(--muted-ink);flex-shrink:0;",
+                                                "{item.media_type.label()} · {item.vote_average:.1}"
                                             }
                                         }
                                     }
@@ -543,8 +541,8 @@ pub fn ChatWorkspaceView() -> Element {
 
                     if let Some(rp) = &reply_target {
                         div {
-                            style: "display:flex;align-items:center;justify-content:space-between;padding:8px 12px;margin-bottom:8px;border-radius:10px;background:var(--surface);border:1px solid var(--separator);font-size:12px;",
-                            div { style: "min-width:0;",
+                            style: "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;margin-bottom:8px;border-radius:10px;background:var(--surface);border:1px solid var(--separator);font-size:12px;",
+                            div { class: "truncate",
                                 span { style: "font-weight:600;color:var(--accent);", "Membalas {rp.sender_role}: " }
                                 span { style: "color:var(--secondary-ink);", "{rp.body}" }
                             }
@@ -562,14 +560,14 @@ pub fn ChatWorkspaceView() -> Element {
                             class: if slash_open() { "icon-btn active" } else { "icon-btn" },
                             title: "Perintah /nonton & /bioskop",
                             onclick: move |_| slash_open.set(!slash_open()),
-                            SvgIcon { path: ICON_SLASH, size: 17 }
+                            SvgIcon { path: ICON_SLASH, size: 16 }
                         }
                         textarea {
                             rows: "1",
                             placeholder: if active_thread == ChatThreadKind::Partner {
-                                "Ketik pesan, /nonton, atau @mimo..."
+                                "Ketik pesan, /nonton, atau @mimo"
                             } else {
-                                "Tanya Mimo (rekomendasi kafe, promo, jadwal, /bioskop)..."
+                                "Tanya Mimo (kafe, promo, jadwal, /bioskop)"
                             },
                             value: "{draft}",
                             oninput: move |ev| {
@@ -591,20 +589,19 @@ pub fn ChatWorkspaceView() -> Element {
                             disabled: sending(),
                             title: "Kirim (Enter)",
                             onclick: move |_| do_send(),
-                            SvgIcon { path: ICON_SEND, size: 16 }
+                            SvgIcon { path: ICON_SEND, size: 15 }
                         }
                     }
                 }
             }
         }
 
-        // Guarded Confirmation Dialog before Clearing Partner / Mimo Chat
         if confirm_clear() {
             div { class: "modal-backdrop",
                 div { class: "modal-sheet", style: "max-width:400px;padding:24px;display:flex;flex-direction:column;gap:14px;",
                     h3 { style: "font-size:17px;font-weight:600;", "Bersihkan riwayat chat?" }
-                    p { style: "font-size:13px;color:var(--secondary-ink);",
-                        "Pesan di thread ini akan disembunyikan untuk akun kamu saja (tetap aman di akun pasangan)."
+                    p { style: "font-size:13px;color:var(--secondary-ink);line-height:1.5;",
+                        "Pesan di ruang ini disembunyikan untuk akun kamu saja dan tetap tersimpan di akun pasangan."
                     }
                     div { style: "display:flex;justify-content:flex-end;gap:8px;margin-top:4px;",
                         button {
@@ -614,7 +611,7 @@ pub fn ChatWorkspaceView() -> Element {
                         }
                         button {
                             class: "btn-primary",
-                            style: "background:var(--sem-danger);color:#fff;",
+                            style: "background:var(--sem-danger);color:#FFFFFF;",
                             onclick: move |_| {
                                 confirm_clear.set(false);
                                 if let Some(supa) = (state.supabase)() {
