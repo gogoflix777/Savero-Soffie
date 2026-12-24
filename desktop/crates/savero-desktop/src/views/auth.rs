@@ -5,13 +5,17 @@ use crate::state::AppState;
 use dioxus::prelude::*;
 use savero_backend::auth::AuthClient;
 use savero_core::models::CoupleProfile;
+use tokio::sync::oneshot;
 
 #[component]
 pub fn AuthView() -> Element {
     let mut state = use_context::<AppState>();
     let mut email = use_signal(String::new);
     let mut password = use_signal(String::new);
-    let mut busy = use_signal(|| false);
+    let mut email_busy = use_signal(|| false);
+    let mut google_busy = use_signal(|| false);
+    let mut claim_busy = use_signal(|| false);
+    let mut google_cancel = use_signal(|| Option::<oneshot::Sender<()>>::None);
     let mut error_msg = use_signal(|| Option::<String>::None);
 
     let cfg = (state.config)();
@@ -24,7 +28,7 @@ pub fn AuthView() -> Element {
             error_msg.set(Some("Masukkan email dan kata sandi akun kamu.".to_owned()));
             return;
         }
-        busy.set(true);
+        email_busy.set(true);
         error_msg.set(None);
         let cfg_now = (state.config)();
         spawn(async move {
@@ -33,29 +37,42 @@ pub fn AuthView() -> Element {
                 Ok(sess) => state.hydrate_after_auth(sess),
                 Err(e) => error_msg.set(Some(format!("Login gagal: {e}"))),
             }
-            busy.set(false);
+            email_busy.set(false);
         });
     };
 
     let handle_google_login = move |_| {
-        busy.set(true);
+        if google_busy() {
+            return;
+        }
+        google_busy.set(true);
         error_msg.set(None);
+        let (tx, rx) = oneshot::channel::<()>();
+        google_cancel.set(Some(tx));
         let cfg_now = (state.config)();
         spawn(async move {
             let auth = AuthClient::new(cfg_now);
-            match auth.sign_in_google_oauth().await {
+            match auth.sign_in_google_oauth(rx).await {
                 Ok(sess) => state.hydrate_after_auth(sess),
-                Err(e) => error_msg.set(Some(format!("Login Google gagal: {e}"))),
+                Err(e) => error_msg.set(Some(format!("Login Google: {e}"))),
             }
-            busy.set(false);
+            google_cancel.set(None);
+            google_busy.set(false);
         });
+    };
+
+    let cancel_google_login = move |_| {
+        if let Some(tx) = google_cancel.write().take() {
+            let _ = tx.send(());
+        }
+        google_busy.set(false);
     };
 
     let mut handle_claim = move |prof: CoupleProfile| {
         let Some(sess) = (state.session)() else {
             return;
         };
-        busy.set(true);
+        claim_busy.set(true);
         let cfg_now = (state.config)();
         spawn(async move {
             let auth = AuthClient::new(cfg_now);
@@ -69,7 +86,7 @@ pub fn AuthView() -> Element {
                 }
                 Err(e) => error_msg.set(Some(format!("Gagal memilih profil: {e}"))),
             }
-            busy.set(false);
+            claim_busy.set(false);
         });
     };
 
@@ -164,7 +181,7 @@ pub fn AuthView() -> Element {
                                 button {
                                     class: "panel-card",
                                     style: "align-items:center;text-align:center;cursor:pointer;",
-                                    disabled: busy(),
+                                    disabled: claim_busy(),
                                     onclick: move |_| handle_claim(prof),
                                     img {
                                         src: state.chibi_url(prof, "bahagia"),
@@ -230,9 +247,9 @@ pub fn AuthView() -> Element {
 
                         button {
                             class: "btn-primary",
-                            disabled: busy(),
+                            disabled: email_busy() || google_busy(),
                             onclick: move |_| handle_email_login(()),
-                            if busy() {
+                            if email_busy() {
                                 div { class: "spinner" }
                                 "Memproses..."
                             } else {
@@ -247,11 +264,28 @@ pub fn AuthView() -> Element {
                             div { style: "flex:1;height:1px;background:var(--separator);" }
                         }
 
-                        button {
-                            class: "btn-secondary",
-                            disabled: busy(),
-                            onclick: handle_google_login,
-                            "Masuk dengan Google"
+                        if google_busy() {
+                            div { style: "display:flex;gap:8px;",
+                                button {
+                                    class: "btn-secondary",
+                                    style: "flex:1;",
+                                    disabled: true,
+                                    div { class: "spinner" }
+                                    "Menunggu browser..."
+                                }
+                                button {
+                                    class: "btn-secondary",
+                                    onclick: cancel_google_login,
+                                    "Batal"
+                                }
+                            }
+                        } else {
+                            button {
+                                class: "btn-secondary",
+                                disabled: email_busy(),
+                                onclick: handle_google_login,
+                                "Masuk dengan Google"
+                            }
                         }
                     }
                 }

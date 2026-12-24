@@ -112,14 +112,26 @@ jobs:
           $version = "${{ steps.ver.outputs.version }}"
           $tag = "${{ steps.ver.outputs.tag }}"
           $repo = "${{ github.repository }}"
-          $outVersioned = "dist\SaveroSoffie-Setup-v$version.exe"
-          $outLatest = "dist\SaveroSoffie-Setup-latest.exe"
+          $root = (Get-Location).Path
+          $binAbs = Join-Path $root "target\release\savero-soffie.exe"
+          $outVersioned = Join-Path $root "dist\SaveroSoffie-Setup-v$version.exe"
+          $outLatest = Join-Path $root "dist\SaveroSoffie-Setup-latest.exe"
 
-          makensis /V3 `
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          if (-not $makensis -and (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+          if (-not $makensis) {
+            choco install nsis -y --no-progress
+            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+
+          & $makensis /V3 `
             "/DAPP_VERSION=$version" `
-            "/DBINARY_PATH=..\target\release\savero-soffie.exe" `
-            "/DOUT_FILE=..\$outVersioned" `
+            "/DBINARY_PATH=$binAbs" `
+            "/DOUT_FILE=$outVersioned" `
             "installer\savero-desktop.nsi"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           Copy-Item $outVersioned $outLatest -Force
           $hash = (Get-FileHash -Algorithm SHA256 -Path $outVersioned).Hash.ToLower()

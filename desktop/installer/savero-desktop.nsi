@@ -6,7 +6,6 @@
 ;   - Registers Desktop + Start Menu shortcuts and clean Uninstaller
 
 !include "MUI2.nsh"
-!include "FileFunc.nsh"
 
 !ifndef APP_VERSION
   !define APP_VERSION "0.1.0"
@@ -60,10 +59,10 @@ Function EnsureWebView2
   StrCmp $0 "" 0 wv2_ok
 
   DetailPrint "WebView2 Runtime belum terpasang — mengunduh otomatis dari Microsoft..."
-  nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-WebRequest -UseBasicParsing -Uri ''https://go.microsoft.com/fwlink/p/?LinkId=2124703'' -OutFile ''$TEMP\MicrosoftEdgeWebview2Setup.exe''"'
+  nsExec::ExecToLog `powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-WebRequest -UseBasicParsing -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile '$TEMP\MicrosoftEdgeWebview2Setup.exe'"`
   IfFileExists "$TEMP\MicrosoftEdgeWebview2Setup.exe" 0 wv2_fail
   DetailPrint "Memasang Microsoft Edge WebView2 Runtime..."
-  nsExec::ExecToLog '"$TEMP\MicrosoftEdgeWebview2Setup.exe" /silent /install'
+  nsExec::ExecToLog `"$TEMP\MicrosoftEdgeWebview2Setup.exe" /silent /install`
   Delete "$TEMP\MicrosoftEdgeWebview2Setup.exe"
   Goto wv2_ok
 

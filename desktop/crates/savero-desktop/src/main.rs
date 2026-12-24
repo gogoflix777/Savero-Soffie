@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 
 mod icons;
 mod state;
@@ -18,6 +18,7 @@ use views::auth::AuthView;
 use views::shell::DesktopShell;
 
 const THEME_CSS: &str = include_str!("../../../assets/theme.css");
+const APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/logo-couple-3d.png");
 
 struct BootContext {
     config: AppConfig,
@@ -173,14 +174,24 @@ fn main() {
 </script>"#
     );
 
-    let cfg = Config::new()
-        .with_window(
-            WindowBuilder::new()
-                .with_title("Savero & Soffie")
-                .with_decorations(false)
-                .with_inner_size(LogicalSize::new(1180.0, 740.0))
-                .with_min_inner_size(LogicalSize::new(920.0, 620.0)),
-        )
+    let app_icon =
+        dioxus_desktop::icon_from_memory::<dioxus_desktop::tao::window::Icon>(APP_ICON_PNG).ok();
+    let mut wb = WindowBuilder::new()
+        .with_title("Savero & Soffie")
+        .with_decorations(false)
+        .with_inner_size(LogicalSize::new(1140.0, 720.0))
+        .with_min_inner_size(LogicalSize::new(720.0, 560.0));
+    if let Some(ico) = app_icon.clone() {
+        wb = wb.with_window_icon(Some(ico.clone()));
+        #[cfg(target_os = "windows")]
+        {
+            use dioxus_desktop::tao::platform::windows::WindowBuilderExtWindows;
+            wb = wb.with_taskbar_icon(Some(ico));
+        }
+    }
+
+    let mut cfg = Config::new()
+        .with_window(wb)
         .with_menu(None)
         .with_background_color((20, 19, 18, 255))
         .with_data_directory(storage::app_data_dir().join("webview2-data"))
@@ -196,6 +207,9 @@ fn main() {
                 || url.starts_with("http://127.0.0.1")
                 || url.starts_with("about:blank")
         });
+    if let Some(ico) = app_icon {
+        cfg = cfg.with_icon(ico);
+    }
 
     dioxus::LaunchBuilder::desktop().with_cfg(cfg).launch(app);
 }
