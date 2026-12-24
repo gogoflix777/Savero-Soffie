@@ -87,6 +87,21 @@ pub const BLOCKED_AD_DOMAINS: &[&str] = &[
     "adsco.re",
 ];
 
+/// Lightweight origin URLs for concurrent provider latency probing and DNS/TLS preconnect.
+#[must_use]
+pub const fn provider_origin_url(provider: EmbedProviderId) -> &'static str {
+    match provider {
+        EmbedProviderId::Vidfast => "https://player.vidfast.vc",
+        EmbedProviderId::VidsrcMov => "https://vidsrc.mov",
+        EmbedProviderId::Vidlink => "https://vidlink.pro",
+        EmbedProviderId::Vidcore => "https://vidcore.io",
+        EmbedProviderId::Embedwave => "https://embedwave.cc",
+        EmbedProviderId::VidsrcSh => "https://vidsrc.sh",
+        EmbedProviderId::Multiembed => "https://multiembed.mov",
+        EmbedProviderId::TwoEmbed => "https://www.2embed.cc",
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct EmbedUrlOptions {
     pub auto_play: bool,
@@ -94,6 +109,7 @@ pub struct EmbedUrlOptions {
     pub accent_hex: String,
     pub secondary_hex: String,
     pub subtitle_lang: String,
+    pub preferred_quality: String,
     pub vidsrc_sh_mirror_index: usize,
 }
 
@@ -105,6 +121,7 @@ impl Default for EmbedUrlOptions {
             accent_hex: "EB5C72".to_owned(),
             secondary_hex: "1F1E1C".to_owned(),
             subtitle_lang: "id".to_owned(),
+            preferred_quality: "auto".to_owned(),
             vidsrc_sh_mirror_index: 0,
         }
     }

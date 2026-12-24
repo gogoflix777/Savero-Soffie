@@ -91,6 +91,22 @@ jobs:
             Write-Error "Missing GitHub Repository Secrets: $($missing -join ', ')"
             exit 1
           }
+          $cleanTmdb = $env:SAVERO_TMDB_API_KEY.Trim().Trim('"').Trim("'")
+          if ($cleanTmdb.Length -lt 32) {
+            Write-Error "TMDB_API_KEY secret appears truncated (length=$($cleanTmdb.Length), expected >= 32)"
+            exit 1
+          }
+          try {
+            $resp = Invoke-WebRequest -Uri "https://api.themoviedb.org/3/configuration?api_key=$cleanTmdb" -UseBasicParsing -TimeoutSec 12
+            if ($resp.StatusCode -ne 200) {
+              Write-Error "TMDB_API_KEY live verification failed with HTTP $($resp.StatusCode)"
+              exit 1
+            }
+            Write-Host "TMDB_API_KEY live check passed (HTTP 200, len=$($cleanTmdb.Length))"
+          } catch {
+            Write-Error "TMDB_API_KEY live verification failed: $($_.Exception.Message)"
+            exit 1
+          }
 
       - name: Build Pure Rust Release Binary (Windows x64 MSVC)
         shell: pwsh

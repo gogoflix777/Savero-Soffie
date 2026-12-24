@@ -660,6 +660,41 @@ pub struct CinemaCommentRow {
     pub created_at: String,
 }
 
+/// Timestamped floating Chibi Danmaku message synced across Desktop Rust & iOS SwiftUI.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CinemaDanmakuRow {
+    pub id: String,
+    pub profile: String,
+    pub media_type: String,
+    pub external_id: String,
+    #[serde(default = "default_one")]
+    pub season: i32,
+    #[serde(default = "default_one")]
+    pub episode: i32,
+    #[serde(default)]
+    pub video_time_sec: f64,
+    pub body: String,
+    #[serde(default = "default_mood_str")]
+    pub mood: String,
+    pub created_at: String,
+}
+
+/// Enriched TMDB artwork for 16:9 Netflix/GogoFlix/7Movies titled cards & hero PNG logos.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CinemaCardArtwork {
+    pub titled_backdrop_url: Option<String>,
+    pub logo_url: Option<String>,
+    pub trailer_youtube_key: Option<String>,
+}
+
+/// Live streaming provider latency probe snapshot for smart auto-server selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProviderHealth {
+    pub provider: EmbedProviderId,
+    pub ping_ms: Option<u32>,
+    pub ok: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CinemaCatalogItem {
     pub tmdb_id: i64,
@@ -672,6 +707,12 @@ pub struct CinemaCatalogItem {
     pub vote_average: f64,
     pub genre_ids: Vec<i32>,
     pub reason_tag: Option<String>,
+    #[serde(default)]
+    pub titled_backdrop_url: Option<String>,
+    #[serde(default)]
+    pub logo_url: Option<String>,
+    #[serde(default)]
+    pub trailer_youtube_key: Option<String>,
 }
 
 impl CinemaCatalogItem {
@@ -683,6 +724,14 @@ impl CinemaCatalogItem {
     #[must_use]
     pub fn backdrop_url(&self) -> Option<String> {
         resolve_tmdb_image(self.backdrop_path.as_deref(), "w1280")
+    }
+
+    #[must_use]
+    pub fn card_backdrop_url(&self) -> Option<String> {
+        self.titled_backdrop_url
+            .clone()
+            .or_else(|| resolve_tmdb_image(self.backdrop_path.as_deref(), "w780"))
+            .or_else(|| resolve_tmdb_image(self.poster_path.as_deref(), "w500"))
     }
 
     #[must_use]
@@ -702,6 +751,36 @@ impl CinemaCatalogItem {
             total_episodes: None,
             anime_audio: None,
             start_at_seconds: 0.0,
+        }
+    }
+
+    /// Graceful instant fallback detail so clicking ANY poster always opens the Detail Page at 0ms.
+    #[must_use]
+    pub fn to_fallback_detail(&self) -> CinemaTitleDetail {
+        CinemaTitleDetail {
+            tmdb_id: self.tmdb_id,
+            imdb_id: None,
+            media_type: self.media_type,
+            title: self.title.clone(),
+            tagline: None,
+            overview: self.overview.clone(),
+            poster_url: self.poster_url(),
+            backdrop_url: self.backdrop_url(),
+            logo_url: self.logo_url.clone(),
+            release_year: self.release_year,
+            vote_average: self.vote_average,
+            runtime_minutes: None,
+            genres: Vec::new(),
+            cast: Vec::new(),
+            trailer_youtube_key: self.trailer_youtube_key.clone(),
+            total_seasons: (self.media_type != CinemaMediaType::Movie).then_some(1),
+            total_episodes: None,
+            seasons: if self.media_type != CinemaMediaType::Movie {
+                vec![1]
+            } else {
+                Vec::new()
+            },
+            episodes: Vec::new(),
         }
     }
 }
@@ -734,6 +813,8 @@ pub struct CinemaTitleDetail {
     pub overview: String,
     pub poster_url: Option<String>,
     pub backdrop_url: Option<String>,
+    #[serde(default)]
+    pub logo_url: Option<String>,
     pub release_year: Option<i32>,
     pub vote_average: f64,
     pub runtime_minutes: Option<i32>,
@@ -834,16 +915,71 @@ pub struct SubtitleAppearance {
     pub bg_opacity_pct: u8,
     pub bottom_offset_px: u8,
     pub font_family: String,
+    #[serde(default = "default_sub_edge")]
+    pub edge_style: String,
+    #[serde(default = "default_sub_color")]
+    pub text_color: String,
 }
 
 impl Default for SubtitleAppearance {
     fn default() -> Self {
+        // Exact authentic Netflix default subtitle appearance:
+        // Netflix Sans / clean sans-serif, pure white text, transparent window (0% box),
+        // crisp black drop shadow for maximum cinema legibility without blocky bars.
         Self {
-            font_size_px: 22,
-            bg_opacity_pct: 55,
-            bottom_offset_px: 76,
+            font_size_px: 24,
+            bg_opacity_pct: 0,
+            bottom_offset_px: 64,
             font_family: "Netflix Sans".to_owned(),
+            edge_style: "drop_shadow".to_owned(),
+            text_color: "#FFFFFF".to_owned(),
         }
+    }
+}
+
+impl SubtitleAppearance {
+    #[must_use]
+    pub fn css_font_stack(&self) -> &'static str {
+        match self.font_family.as_str() {
+            "Serif" => "Georgia, \"Times New Roman\", serif",
+            "Mono" => "\"Cascadia Code\", \"JetBrains Mono\", Consolas, monospace",
+            "Rounded" => "\"Segoe UI Variable Display\", \"SF Pro Rounded\", system-ui, sans-serif",
+            _ => {
+                "\"Netflix Sans\", \"Segoe UI Variable Display\", \"Helvetica Neue\", Arial, sans-serif"
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn css_text_shadow(&self) -> &'static str {
+        match self.edge_style.as_str() {
+            "outline" => {
+                "-1.5px -1.5px 0 #000, 1.5px -1.5px 0 #000, -1.5px 1.5px 0 #000, 1.5px 1.5px 0 #000, 0 2px 6px rgba(0,0,0,0.92)"
+            }
+            "none" => "0 1px 3px rgba(0,0,0,0.55)",
+            _ => {
+                "0 2px 4px rgba(0,0,0,0.95), 0 0 8px rgba(0,0,0,0.75), 1px 1px 2px rgba(0,0,0,0.98)"
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn inline_css(&self) -> String {
+        let bg_alpha = f64::from(self.bg_opacity_pct.min(90)) / 100.0;
+        let pad = if self.bg_opacity_pct > 5 {
+            "6px 14px"
+        } else {
+            "2px 6px"
+        };
+        format!(
+            "bottom:{}px;font-size:clamp(15px, {:.2}vw, {}px);font-family:{};color:{};background:rgba(0,0,0,{bg_alpha:.2});padding:{pad};border-radius:6px;text-shadow:{};",
+            self.bottom_offset_px,
+            f64::from(self.font_size_px) * 0.11,
+            self.font_size_px,
+            self.css_font_stack(),
+            self.text_color,
+            self.css_text_shadow(),
+        )
     }
 }
 
@@ -998,6 +1134,18 @@ const fn default_period_len() -> i32 {
 
 fn default_provider_str() -> String {
     "vidfast".to_owned()
+}
+
+fn default_mood_str() -> String {
+    "bahagia".to_owned()
+}
+
+fn default_sub_edge() -> String {
+    "drop_shadow".to_owned()
+}
+
+fn default_sub_color() -> String {
+    "#FFFFFF".to_owned()
 }
 
 #[must_use]

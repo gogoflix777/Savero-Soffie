@@ -1,11 +1,12 @@
-//! macOS Grouped Workspaces for Kita (Us), Agenda, and System Settings (1:1 iOS Color + Wallpaper Studio).
-//! Zero nested cards — macOS inset grouped dividers, animated triple-wave Liquid Heart,
-//! live ticking Anniversary Counter, 3x2 Chibi Mood Selector, and per-account cloud theme sync.
+//! Borderless Apple Editorial Workspaces for Kita (Us), Agenda, and macOS Glass Settings Sheet:
+//! Zero nested card boxes — quiet hairline sections, live ticking Anniversary Counter,
+//! 2.5D Chibi & Triple-Wave Liquid Heart, Apple Photos Gallery, Per-Account Color & Wallpaper Studio,
+//! Exact Netflix Subtitle Appearance Studio, Default Video Quality, and SHA-256 Auto-Update.
 
 use crate::icons::{
-    ICON_CALENDAR, ICON_CLOSE, ICON_CLOUD_CHECK, ICON_DOWNLOAD, ICON_LOGOUT, ICON_PALETTE,
-    ICON_PLUS, ICON_REFRESH, ICON_ROTATE_CCW, ICON_WALLPAPER, InteractiveLiquidHeartSvg,
-    StreakFlameSvg, SvgIcon,
+    ICON_CALENDAR, ICON_CLOSE, ICON_CLOUD_CHECK, ICON_DANMAKU, ICON_DOWNLOAD, ICON_LOGOUT,
+    ICON_PALETTE, ICON_PLUS, ICON_QUALITY, ICON_REFRESH, ICON_ROTATE_CCW, ICON_SUBTITLES,
+    ICON_WALLPAPER, InteractiveLiquidHeartSvg, StreakFlameSvg, SvgIcon,
 };
 use crate::state::{AppState, mood_to_slug};
 use dioxus::prelude::*;
@@ -21,6 +22,26 @@ const MOOD_OPTIONS: [(&str, &str); 6] = [
     ("semangat", "Semangat"),
     ("mengantuk", "Lelah"),
     ("sedih", "Sedih"),
+];
+
+const QUALITY_OPTIONS: [(&str, &str); 5] = [
+    ("auto", "Auto"),
+    ("1080p", "1080p"),
+    ("720p", "720p"),
+    ("480p", "480p"),
+    ("360p", "360p"),
+];
+
+const SUB_FONT_OPTIONS: [&str; 4] = ["Netflix Sans", "Rounded", "Serif", "Mono"];
+const SUB_EDGE_OPTIONS: [(&str, &str); 3] = [
+    ("drop_shadow", "Drop Shadow"),
+    ("outline", "Outline"),
+    ("none", "Polos"),
+];
+const SUB_COLOR_OPTIONS: [(&str, &str); 3] = [
+    ("#FFFFFF", "Putih"),
+    ("#F7E353", "Kuning"),
+    ("#A6F0FF", "Cyan"),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -46,7 +67,6 @@ pub fn UsWorkspaceView() -> Element {
     let mut heart_pulse = use_signal(|| 0u32);
     let mut now_secs = use_signal(|| chrono::Utc::now().timestamp());
 
-    // Live 1-second Anniversary Timer (matches iOS KitaHubView.swift TimelineView)
     use_effect(move || {
         spawn(async move {
             loop {
@@ -89,7 +109,6 @@ pub fn UsWorkspaceView() -> Element {
         heart_pulse.set(heart_pulse().wrapping_add(1));
         let next = (my_heart_pct + 20.0).min(100.0);
         let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
-        // Optimistic immediate liquid wave rise
         let mut updated = (state.heart_progress)();
         if let Some(row) = updated
             .iter_mut()
@@ -151,15 +170,14 @@ pub fn UsWorkspaceView() -> Element {
             }
 
             div { class: "split-workspace",
-                // LEFT COLUMN: Live Time Together Counter + 2.5D Chibi & Liquid Heart Stage + Briefing
-                div { style: "display:flex;flex-direction:column;gap:20px;min-width:0;",
-                    // 1. Live Ticking Anniversary Counter (Exact iOS KitaHubView Parity)
-                    div { class: "panel-card",
+                // LEFT: Editorial Borderless Sections
+                div { style: "display:flex;flex-direction:column;gap:28px;min-width:0;",
+                    div { class: "editorial-block",
                         div { style: "display:flex;align-items:baseline;justify-content:space-between;gap:8px;",
                             span { style: "font-size:13px;font-weight:500;color:var(--secondary-ink);",
                                 "Waktu Bersama"
                             }
-                            span { class: "tnum", style: "font-size:11px;color:var(--muted-ink);",
+                            span { class: "tnum", style: "font-size:12px;color:var(--muted-ink);",
                                 "{format_indonesian_date(&anniv_str)}"
                             }
                         }
@@ -187,8 +205,7 @@ pub fn UsWorkspaceView() -> Element {
                         }
                     }
 
-                    // 2. Hybrid 2.5D Chibi Stage + Interactive Triple-Wave Liquid Heart + 3x2 Mood Grid
-                    div { class: "panel-card",
+                    div { class: "editorial-block",
                         div { class: "kita-chibi-stage",
                             div { class: "kita-chibi-col",
                                 img {
@@ -202,11 +219,7 @@ pub fn UsWorkspaceView() -> Element {
 
                             button {
                                 class: "kita-heart-btn",
-                                title: if my_heart_pct >= 100.0 {
-                                    "Hati hari ini penuh!"
-                                } else {
-                                    "Klik untuk isi hati +20%"
-                                },
+                                title: if my_heart_pct >= 100.0 { "Hati hari ini penuh" } else { "Klik untuk isi hati +20%" },
                                 onclick: fill_my_heart,
                                 InteractiveLiquidHeartSvg {
                                     percentage: my_heart_pct,
@@ -245,9 +258,6 @@ pub fn UsWorkspaceView() -> Element {
                             }
                         }
 
-                        div { style: "height:1px;background:var(--separator);" }
-
-                        // Calm 3x2 Quick Mood Grid (live-updates My Chibi expression!)
                         div { style: "display:flex;flex-direction:column;gap:8px;",
                             span { style: "font-size:12px;font-weight:500;color:var(--secondary-ink);",
                                 "Suasana Hati {me.as_str()}"
@@ -270,10 +280,9 @@ pub fn UsWorkspaceView() -> Element {
                         }
                     }
 
-                    // 3. Morning Briefing Card (Instant dismiss without modal warning)
                     if !briefing_dismissed {
                         if let Some(br) = &briefing {
-                            div { class: "panel-card anim-enter",
+                            div { class: "editorial-block anim-enter",
                                 div { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;",
                                     span { class: "truncate", style: "font-weight:600;font-size:15px;",
                                         "{br.headline.as_deref().unwrap_or(\"Ringkasan Pagi Mimo\")}"
@@ -294,9 +303,9 @@ pub fn UsWorkspaceView() -> Element {
                     }
                 }
 
-                // RIGHT COLUMN: Apple Photos-Style Unified Memories Gallery (Filter Pills: Semua | Instant | Chat)
+                // RIGHT: Borderless Apple Photos-Style Gallery
                 div { style: "display:flex;flex-direction:column;gap:20px;min-width:0;",
-                    div { class: "panel-card",
+                    div { class: "editorial-block",
                         div { style: "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;",
                             div { style: "display:flex;align-items:baseline;gap:8px;",
                                 h2 { style: "font-size:16px;font-weight:600;", "Galeri Kenangan" }
@@ -408,7 +417,7 @@ pub fn UsWorkspaceView() -> Element {
                 class: "modal-backdrop",
                 onclick: move |_| lightbox.set(None),
                 div {
-                    class: "modal-sheet",
+                    class: "modal-sheet anim-modal",
                     style: "max-width:680px;padding:20px;display:flex;flex-direction:column;gap:14px;",
                     onclick: move |ev| ev.stop_propagation(),
                     if !lb.url.is_empty() {
@@ -492,9 +501,8 @@ pub fn AgendaWorkspaceView() -> Element {
             }
 
             div { class: "split-workspace",
-                // LEFT: Shifts & Reminders (Inset Grouped Lists)
-                div { style: "display:flex;flex-direction:column;gap:20px;min-width:0;",
-                    div { class: "panel-card",
+                div { style: "display:flex;flex-direction:column;gap:28px;min-width:0;",
+                    div { class: "editorial-block",
                         div { style: "display:flex;align-items:center;gap:8px;",
                             SvgIcon { path: ICON_CALENDAR, size: 16 }
                             h2 { style: "font-size:16px;font-weight:600;", "Jadwal Shift" }
@@ -524,7 +532,7 @@ pub fn AgendaWorkspaceView() -> Element {
                         }
                     }
 
-                    div { class: "panel-card",
+                    div { class: "editorial-block",
                         h3 { style: "font-size:16px;font-weight:600;", "Pengingat Berdua" }
                         if reminders.is_empty() {
                             span { style: "font-size:13px;color:var(--muted-ink);", "Tidak ada pengingat aktif." }
@@ -545,10 +553,9 @@ pub fn AgendaWorkspaceView() -> Element {
                     }
                 }
 
-                // RIGHT: Cycle Summary & Wishlist Places
-                div { style: "display:flex;flex-direction:column;gap:20px;min-width:0;",
+                div { style: "display:flex;flex-direction:column;gap:28px;min-width:0;",
                     if let Some(latest) = cycles.first() {
-                        div { class: "panel-card",
+                        div { class: "editorial-block",
                             h3 { style: "font-size:16px;font-weight:600;", "Siklus Terakhir" }
                             div { class: "mac-stat-row",
                                 div { class: "mac-stat-cell",
@@ -567,7 +574,7 @@ pub fn AgendaWorkspaceView() -> Element {
                         }
                     }
 
-                    div { class: "panel-card",
+                    div { class: "editorial-block",
                         h3 { style: "font-size:16px;font-weight:600;", "Wishlist Tempat Berdua" }
                         div { style: "display:flex;gap:8px;flex-wrap:wrap;",
                             input {
@@ -689,6 +696,7 @@ pub fn SettingsWorkspaceView() -> Element {
         spawn(async move {
             let auth = AuthClient::new(cfg_now);
             auth.sign_out(&token).await;
+            state.settings_open.set(false);
             state.session.set(None);
             state.profile.set(None);
             state.supabase.set(None);
@@ -696,10 +704,9 @@ pub fn SettingsWorkspaceView() -> Element {
         });
     };
 
-    let font_pct = ((f64::from(prefs.subtitle_appearance.font_size_px) - 16.0) / 18.0 * 100.0)
-        .clamp(0.0, 100.0);
-    let bg_pct =
-        (f64::from(prefs.subtitle_appearance.bg_opacity_pct) / 90.0 * 100.0).clamp(0.0, 100.0);
+    let sub = &prefs.subtitle_appearance;
+    let font_pct = ((f64::from(sub.font_size_px) - 16.0) / 18.0 * 100.0).clamp(0.0, 100.0);
+    let bg_pct = (f64::from(sub.bg_opacity_pct) / 85.0 * 100.0).clamp(0.0, 100.0);
     let dim_pct = (f64::from(prefs.theme.wallpaper_dimming) / 72.0 * 100.0).clamp(0.0, 100.0);
 
     let wp_bg = prefs.theme.chat_wallpaper_css();
@@ -723,13 +730,10 @@ pub fn SettingsWorkspaceView() -> Element {
     let profile_label = profile.map(|p| p.as_str()).unwrap_or("Akun");
 
     rsx! {
-        div { class: "mac-page-scroll stage-fade",
-            div { class: "mac-page-header",
-                div { style: "display:flex;flex-direction:column;gap:4px;",
-                    h1 { class: "mac-page-title", "Pengaturan" }
-                    span { style: "font-size:12px;color:var(--secondary-ink);",
-                        "Tema, wallpaper chat, dan preferensi tersimpan khusus per akun {profile_label}."
-                    }
+        div { class: "settings-content stage-fade",
+            div { style: "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;",
+                span { style: "font-size:12px;color:var(--secondary-ink);",
+                    "Tema, wallpaper chat, kualitas video, dan gaya subtitle tersimpan khusus akun {profile_label}."
                 }
                 span { class: "presence-pill",
                     SvgIcon {
@@ -739,24 +743,23 @@ pub fn SettingsWorkspaceView() -> Element {
                     }
                     span {
                         if cloud_synced {
-                            "Tersimpan di Cloud · {profile_label}"
+                            "Cloud Sync · {profile_label}"
                         } else {
-                            "Akun {profile_label} · v{cfg.app_version}"
+                            "v{cfg.app_version}"
                         }
                     }
                 }
             }
 
             div { class: "split-workspace",
-                // LEFT: 1:1 iOS Color Studio (Live Preview + 6 Presets + Custom Accent & Canvas + Chat Wallpaper Studio)
-                div { style: "display:flex;flex-direction:column;gap:20px;min-width:0;",
-                    div { class: "panel-card",
+                // LEFT: Color & Wallpaper Studio
+                div { style: "display:flex;flex-direction:column;gap:24px;min-width:0;",
+                    div { class: "editorial-block",
                         div { style: "display:flex;align-items:center;gap:8px;",
                             SvgIcon { path: ICON_PALETTE, size: 16 }
-                            h2 { style: "font-size:16px;font-weight:600;", "Studio Warna & Tampilan" }
+                            h2 { style: "font-size:15px;font-weight:600;", "Studio Warna & Tampilan" }
                         }
 
-                        // Live Interactive Chat Bubble Preview (mirrors iOS ColorStudioSheetView)
                         div {
                             class: "studio-chat-preview",
                             style: if wp_is_doodle {
@@ -764,13 +767,11 @@ pub fn SettingsWorkspaceView() -> Element {
                             } else {
                                 format!("background:{wp_bg};")
                             },
-                            div {
-                                style: "position:absolute;inset:0;background:{wp_dim_color};pointer-events:none;",
-                            }
+                            div { style: "position:absolute;inset:0;background:{wp_dim_color};pointer-events:none;" }
                             div { style: "position:relative;z-index:1;display:flex;flex-direction:column;gap:8px;",
                                 div {
                                     style: "align-self:flex-start;max-width:78%;padding:8px 12px;border-radius:14px;border-bottom-left-radius:4px;background:var(--incoming-bubble);color:var(--incoming-ink);border:1px solid var(--separator);font-size:12px;",
-                                    "Tema barunya nyaman banget dilihat"
+                                    "Tema baru tampil tenang dan nyaman di layar laptop"
                                 }
                                 div {
                                     style: "align-self:flex-end;max-width:78%;padding:8px 12px;border-radius:14px;border-bottom-right-radius:4px;background:var(--accent);color:var(--accent-ink);font-size:12px;font-weight:500;",
@@ -779,66 +780,54 @@ pub fn SettingsWorkspaceView() -> Element {
                             }
                         }
 
-                        // 6 Curated iOS Presets
-                        div { style: "display:flex;flex-direction:column;gap:8px;",
-                            span { style: "font-size:12px;font-weight:500;color:var(--secondary-ink);",
-                                "Preset Resmi iPhone"
-                            }
-                            div { style: "display:grid;grid-template-columns:1fr 1fr;gap:8px;",
-                                for preset in CURATED_PRESETS {
-                                    {
-                                        let is_active = prefs.theme.preset_id == preset.id
-                                            && prefs.theme.custom_primary_hex.is_none()
-                                            && prefs.theme.custom_accent_hex.is_none();
-                                        rsx! {
-                                            button {
-                                                key: "{preset.id}",
-                                                class: if is_active { "studio-preset-btn active" } else { "studio-preset-btn" },
-                                                onclick: move |_| {
-                                                    let mut next = (state.prefs)();
-                                                    next.theme.preset_id = preset.id.to_owned();
-                                                    next.theme.theme_mode = if preset.primary.relative_luminance() >= 0.34 {
-                                                        "light".to_owned()
-                                                    } else {
-                                                        "dark".to_owned()
-                                                    };
-                                                    next.theme.custom_primary_hex = None;
-                                                    next.theme.custom_accent_hex = None;
-                                                    next.theme.custom_secondary_hex = None;
-                                                    state.save_prefs(next);
-                                                },
-                                                span {
-                                                    class: "studio-dual-dot",
-                                                    style: "background:{preset.primary.hex_string()};",
-                                                    span {
-                                                        class: "studio-dual-inner",
-                                                        style: "background:{preset.accent.hex_string()};",
-                                                    }
-                                                }
-                                                span { class: "truncate", style: "font-size:13px;font-weight:500;", "{preset.name}" }
+                        div { style: "display:grid;grid-template-columns:1fr 1fr;gap:8px;",
+                            for preset in CURATED_PRESETS {
+                                {
+                                    let is_active = prefs.theme.preset_id == preset.id
+                                        && prefs.theme.custom_primary_hex.is_none()
+                                        && prefs.theme.custom_accent_hex.is_none();
+                                    rsx! {
+                                        button {
+                                            key: "{preset.id}",
+                                            class: if is_active { "studio-preset-btn active" } else { "studio-preset-btn" },
+                                            onclick: move |_| {
+                                                let mut next = (state.prefs)();
+                                                next.theme.preset_id = preset.id.to_owned();
+                                                next.theme.theme_mode = if preset.primary.relative_luminance() >= 0.34 {
+                                                    "light".to_owned()
+                                                } else {
+                                                    "dark".to_owned()
+                                                };
+                                                next.theme.custom_primary_hex = None;
+                                                next.theme.custom_accent_hex = None;
+                                                next.theme.custom_secondary_hex = None;
+                                                state.save_prefs(next);
+                                            },
+                                            div { style: "display:flex;align-items:center;gap:6px;",
+                                                span { style: "width:14px;height:14px;border-radius:50%;background:{preset.primary.hex_string()};border:1px solid var(--separator);" }
+                                                span { style: "width:14px;height:14px;border-radius:50%;background:{preset.accent.hex_string()};" }
                                             }
+                                            span { class: "truncate", style: "font-size:13px;font-weight:500;", "{preset.name}" }
                                         }
                                     }
                                 }
                             }
                         }
 
-                        // Custom Accent Color Swatches (1:1 iOS `accentSwatches`)
+                        // Accent & Primary Swatches
                         div { style: "display:flex;flex-direction:column;gap:8px;",
-                            span { style: "font-size:12px;font-weight:500;color:var(--secondary-ink);",
-                                "Warna Aksen"
-                            }
+                            span { style: "font-size:12px;color:var(--secondary-ink);", "Warna Aksen" }
                             div { class: "studio-swatch-row",
-                                for (name, color) in ACCENT_SWATCHES {
+                                for (name, col) in ACCENT_SWATCHES {
                                     {
-                                        let hex = color.hex_string();
-                                        let is_sel = active_accent_hex.eq_ignore_ascii_case(&hex);
+                                        let hex = col.hex_string();
+                                        let active = active_accent_hex.eq_ignore_ascii_case(&hex);
                                         rsx! {
                                             button {
                                                 key: "acc-{name}",
-                                                class: if is_sel { "studio-swatch active" } else { "studio-swatch" },
-                                                style: "background:{hex};",
+                                                class: if active { "studio-swatch active" } else { "studio-swatch" },
                                                 title: "{name}",
+                                                style: "background:{hex};",
                                                 onclick: move |_| {
                                                     let mut next = (state.prefs)();
                                                     next.theme.custom_accent_hex = Some(hex.clone());
@@ -851,26 +840,23 @@ pub fn SettingsWorkspaceView() -> Element {
                             }
                         }
 
-                        // Custom Canvas Swatches (1:1 iOS `primarySwatches`)
                         div { style: "display:flex;flex-direction:column;gap:8px;",
-                            span { style: "font-size:12px;font-weight:500;color:var(--secondary-ink);",
-                                "Warna Kanvas"
-                            }
+                            span { style: "font-size:12px;color:var(--secondary-ink);", "Warna Kanvas" }
                             div { class: "studio-swatch-row",
-                                for (name, color) in PRIMARY_SWATCHES {
+                                for (name, col) in PRIMARY_SWATCHES {
                                     {
-                                        let hex = color.hex_string();
-                                        let is_sel = active_primary_hex.eq_ignore_ascii_case(&hex);
+                                        let hex = col.hex_string();
+                                        let active = active_primary_hex.eq_ignore_ascii_case(&hex);
                                         rsx! {
                                             button {
                                                 key: "pri-{name}",
-                                                class: if is_sel { "studio-swatch active" } else { "studio-swatch" },
-                                                style: "background:{hex};",
+                                                class: if active { "studio-swatch active" } else { "studio-swatch" },
                                                 title: "{name}",
+                                                style: "background:{hex};",
                                                 onclick: move |_| {
                                                     let mut next = (state.prefs)();
                                                     next.theme.custom_primary_hex = Some(hex.clone());
-                                                    next.theme.theme_mode = if color.relative_luminance() >= 0.34 {
+                                                    next.theme.theme_mode = if col.relative_luminance() >= 0.34 {
                                                         "light".to_owned()
                                                     } else {
                                                         "dark".to_owned()
@@ -884,92 +870,199 @@ pub fn SettingsWorkspaceView() -> Element {
                             }
                         }
                     }
-                }
 
-                // RIGHT: Chat Wallpaper Studio + Cinema Subtitle Studio + Auto-Update + Account
-                div { style: "display:flex;flex-direction:column;gap:20px;min-width:0;",
-                    // Chat Wallpaper Studio (1:1 iOS `ChatWallpaperPreset`)
-                    div { class: "panel-card",
+                    // Chat Wallpaper Studio
+                    div { class: "editorial-block",
                         div { style: "display:flex;align-items:center;gap:8px;",
-                            SvgIcon { path: ICON_WALLPAPER, size: 16 }
-                            h2 { style: "font-size:16px;font-weight:600;", "Wallpaper Ruang Chat" }
+                            SvgIcon { path: ICON_WALLPAPER, size: 15 }
+                            h3 { style: "font-size:15px;font-weight:600;", "Wallpaper Chat" }
                         }
-
-                        div { class: "studio-wp-grid",
+                        div { style: "display:flex;flex-wrap:wrap;gap:6px;",
                             for wp in CHAT_WALLPAPERS {
                                 {
-                                    let is_sel = prefs.theme.chat_wallpaper == wp.id;
-                                    let mut preview_theme = prefs.theme.clone();
-                                    preview_theme.chat_wallpaper = wp.id.to_owned();
-                                    let bg_css = preview_theme.chat_wallpaper_css();
-                                    let is_dot = wp.id == "softDoodle";
+                                    let active = prefs.theme.chat_wallpaper == wp.id;
                                     rsx! {
                                         button {
                                             key: "wp-{wp.id}",
-                                            class: if is_sel { "studio-wp-tile active" } else { "studio-wp-tile" },
+                                            class: if active { "sp-pill active" } else { "sp-pill" },
                                             onclick: move |_| {
                                                 let mut next = (state.prefs)();
                                                 next.theme.chat_wallpaper = wp.id.to_owned();
                                                 state.save_prefs(next);
                                             },
-                                            div {
-                                                class: "studio-wp-swatch",
-                                                style: if is_dot {
-                                                    format!("background-color:var(--canvas);background-image:{bg_css};background-size:14px 14px;")
-                                                } else {
-                                                    format!("background:{bg_css};")
+                                            "{wp.label}"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if prefs.theme.chat_wallpaper != "none" {
+                            div { style: "display:flex;align-items:center;gap:12px;font-size:12px;",
+                                span { style: "color:var(--secondary-ink);", "Redupkan" }
+                                input {
+                                    class: "range-slider",
+                                    style: "background:linear-gradient(90deg, var(--accent) {dim_pct:.1}%, color-mix(in srgb, var(--ink) 16%, transparent) {dim_pct:.1}%);",
+                                    r#type: "range",
+                                    min: "0",
+                                    max: "72",
+                                    value: "{prefs.theme.wallpaper_dimming}",
+                                    oninput: move |ev| {
+                                        if let Ok(v) = ev.value().parse::<u8>() {
+                                            let mut next = (state.prefs)();
+                                            next.theme.wallpaper_dimming = v;
+                                            state.save_prefs(next);
+                                        }
+                                    },
+                                }
+                                span { class: "tnum", style: "width:34px;text-align:right;", "{prefs.theme.wallpaper_dimming}%" }
+                            }
+                        }
+                    }
+                }
+
+                // RIGHT: Cinema Quality + Netflix Subtitle Appearance Studio + Danmaku + Auto-Update
+                div { style: "display:flex;flex-direction:column;gap:24px;min-width:0;",
+                    // Default Video Quality & Danmaku Settings
+                    div { class: "editorial-block",
+                        div { style: "display:flex;align-items:center;gap:8px;",
+                            SvgIcon { path: ICON_QUALITY, size: 16 }
+                            h2 { style: "font-size:15px;font-weight:600;", "Pemutaran Cinema & Kualitas" }
+                        }
+
+                        div { style: "display:flex;flex-direction:column;gap:8px;",
+                            span { style: "font-size:12px;color:var(--secondary-ink);",
+                                "Kualitas Video Default (tersimpan otomatis saat diubah di player)"
+                            }
+                            div { style: "display:flex;gap:6px;flex-wrap:wrap;",
+                                for (q_val, q_lbl) in QUALITY_OPTIONS {
+                                    {
+                                        let active = prefs.preferred_quality.eq_ignore_ascii_case(q_val);
+                                        rsx! {
+                                            button {
+                                                key: "qual-{q_val}",
+                                                class: if active { "sp-pill active" } else { "sp-pill" },
+                                                onclick: move |_| {
+                                                    let mut next = (state.prefs)();
+                                                    next.preferred_quality = q_val.to_owned();
+                                                    state.save_prefs(next);
                                                 },
+                                                "{q_lbl}"
                                             }
-                                            span { class: "truncate", style: "font-size:11px;font-weight:500;", "{wp.label}" }
                                         }
                                     }
                                 }
                             }
                         }
 
-                        if prefs.theme.chat_wallpaper != "none" {
-                            div { class: "mac-inset-list",
-                                div { class: "mac-list-row", style: "flex-direction:column;align-items:stretch;gap:8px;",
-                                    div { style: "display:flex;justify-content:space-between;font-size:13px;",
-                                        span { "Redup latar wallpaper" }
-                                        span { class: "tnum", style: "color:var(--secondary-ink);", "{prefs.theme.wallpaper_dimming}%" }
+                        div { class: "mac-inset-list",
+                            div { class: "mac-list-row",
+                                div { style: "min-width:0;",
+                                    div { style: "font-size:13px;font-weight:500;", "Prioritaskan Subtitle Bawaan Provider" }
+                                    div { style: "font-size:11px;color:var(--muted-ink);",
+                                        "Otomatis fallback ke OpenSubtitles API hanya bila provider tidak punya subtitle"
                                     }
-                                    input {
-                                        class: "range-slider",
-                                        style: "background:linear-gradient(90deg, var(--accent) {dim_pct:.1}%, color-mix(in srgb, var(--ink) 16%, transparent) {dim_pct:.1}%);",
-                                        r#type: "range",
-                                        min: "0",
-                                        max: "72",
-                                        value: "{prefs.theme.wallpaper_dimming}",
-                                        oninput: move |ev| {
-                                            if let Ok(v) = ev.value().parse::<u8>() {
-                                                let mut next = (state.prefs)();
-                                                next.theme.wallpaper_dimming = v;
-                                                state.save_prefs(next);
-                                            }
-                                        },
+                                }
+                                button {
+                                    class: if prefs.prefer_provider_subtitles { "sp-pill active" } else { "sp-pill" },
+                                    onclick: move |_| {
+                                        let mut next = (state.prefs)();
+                                        next.prefer_provider_subtitles = !next.prefer_provider_subtitles;
+                                        state.save_prefs(next);
+                                    },
+                                    if prefs.prefer_provider_subtitles { "Aktif" } else { "Manual" }
+                                }
+                            }
+
+                            div { class: "mac-list-row",
+                                div { style: "display:flex;align-items:center;gap:8px;min-width:0;",
+                                    SvgIcon { path: ICON_DANMAKU, size: 15 }
+                                    div { style: "min-width:0;",
+                                        div { style: "font-size:13px;font-weight:500;", "Live Chat Melayang (Danmaku Chibi)" }
+                                        div { style: "font-size:11px;color:var(--muted-ink);",
+                                            "Gelembung pesan Chibi melintas sesuai detik film"
+                                        }
                                     }
+                                }
+                                button {
+                                    class: if prefs.danmaku_enabled { "sp-pill active" } else { "sp-pill" },
+                                    onclick: move |_| {
+                                        let mut next = (state.prefs)();
+                                        next.danmaku_enabled = !next.danmaku_enabled;
+                                        state.save_prefs(next);
+                                    },
+                                    if prefs.danmaku_enabled { "Nyala" } else { "Mati" }
                                 }
                             }
                         }
                     }
 
-                    // Cinema Subtitle Studio
-                    div { class: "panel-card",
-                        h3 { style: "font-size:16px;font-weight:600;", "Subtitle Cinema" }
-                        div { class: "mac-inset-list",
-                            div { class: "mac-list-row", style: "flex-direction:column;align-items:stretch;gap:8px;",
-                                div { style: "display:flex;justify-content:space-between;font-size:13px;",
-                                    span { "Ukuran teks" }
-                                    span { class: "tnum", style: "color:var(--secondary-ink);", "{prefs.subtitle_appearance.font_size_px}px" }
+                    // Exact Netflix Subtitle Appearance Studio
+                    div { class: "editorial-block",
+                        div { style: "display:flex;align-items:center;gap:8px;",
+                            SvgIcon { path: ICON_SUBTITLES, size: 16 }
+                            h3 { style: "font-size:15px;font-weight:600;", "Gaya Subtitle (Standar Netflix)" }
+                        }
+
+                        // Live Netflix Subtitle Preview Box
+                        div { class: "sub-preview-stage",
+                            span {
+                                style: "font-family:{sub.css_font_stack()};font-size:{sub.font_size_px.min(24)}px;color:{sub.text_color};text-shadow:{sub.css_text_shadow()};background:rgba(0,0,0,{f64::from(sub.bg_opacity_pct) / 100.0:.2});padding:4px 10px;border-radius:6px;font-weight:600;text-align:center;",
+                                "Nonton bareng tetap jernih tanpa kotak mengganggu."
+                            }
+                        }
+
+                        div { style: "display:flex;flex-direction:column;gap:10px;",
+                            div { style: "display:flex;gap:6px;flex-wrap:wrap;",
+                                for f_name in SUB_FONT_OPTIONS {
+                                    button {
+                                        key: "sf-{f_name}",
+                                        class: if sub.font_family == f_name { "sp-pill active" } else { "sp-pill" },
+                                        onclick: move |_| {
+                                            let mut next = (state.prefs)();
+                                            next.subtitle_appearance.font_family = f_name.to_owned();
+                                            state.save_prefs(next);
+                                        },
+                                        "{f_name}"
+                                    }
                                 }
+                            }
+
+                            div { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center;",
+                                for (edge_id, edge_lbl) in SUB_EDGE_OPTIONS {
+                                    button {
+                                        key: "se-{edge_id}",
+                                        class: if sub.edge_style == edge_id { "sp-pill active" } else { "sp-pill" },
+                                        onclick: move |_| {
+                                            let mut next = (state.prefs)();
+                                            next.subtitle_appearance.edge_style = edge_id.to_owned();
+                                            state.save_prefs(next);
+                                        },
+                                        "{edge_lbl}"
+                                    }
+                                }
+                                for (c_hex, c_lbl) in SUB_COLOR_OPTIONS {
+                                    button {
+                                        key: "sc-{c_hex}",
+                                        class: if sub.text_color.eq_ignore_ascii_case(c_hex) { "sp-pill active" } else { "sp-pill" },
+                                        onclick: move |_| {
+                                            let mut next = (state.prefs)();
+                                            next.subtitle_appearance.text_color = c_hex.to_owned();
+                                            state.save_prefs(next);
+                                        },
+                                        "{c_lbl}"
+                                    }
+                                }
+                            }
+
+                            div { style: "display:flex;align-items:center;gap:12px;font-size:12px;",
+                                span { style: "width:92px;color:var(--secondary-ink);", "Ukuran Teks" }
                                 input {
                                     class: "range-slider",
                                     style: "background:linear-gradient(90deg, var(--accent) {font_pct:.1}%, color-mix(in srgb, var(--ink) 16%, transparent) {font_pct:.1}%);",
                                     r#type: "range",
                                     min: "16",
                                     max: "34",
-                                    value: "{prefs.subtitle_appearance.font_size_px}",
+                                    value: "{sub.font_size_px}",
                                     oninput: move |ev| {
                                         if let Ok(v) = ev.value().parse::<u8>() {
                                             let mut next = (state.prefs)();
@@ -978,19 +1071,18 @@ pub fn SettingsWorkspaceView() -> Element {
                                         }
                                     },
                                 }
+                                span { class: "tnum", style: "width:36px;text-align:right;", "{sub.font_size_px}px" }
                             }
-                            div { class: "mac-list-row", style: "flex-direction:column;align-items:stretch;gap:8px;",
-                                div { style: "display:flex;justify-content:space-between;font-size:13px;",
-                                    span { "Opasitas latar" }
-                                    span { class: "tnum", style: "color:var(--secondary-ink);", "{prefs.subtitle_appearance.bg_opacity_pct}%" }
-                                }
+
+                            div { style: "display:flex;align-items:center;gap:12px;font-size:12px;",
+                                span { style: "width:92px;color:var(--secondary-ink);", "Latar Jendela" }
                                 input {
                                     class: "range-slider",
                                     style: "background:linear-gradient(90deg, var(--accent) {bg_pct:.1}%, color-mix(in srgb, var(--ink) 16%, transparent) {bg_pct:.1}%);",
                                     r#type: "range",
                                     min: "0",
-                                    max: "90",
-                                    value: "{prefs.subtitle_appearance.bg_opacity_pct}",
+                                    max: "85",
+                                    value: "{sub.bg_opacity_pct}",
                                     oninput: move |ev| {
                                         if let Ok(v) = ev.value().parse::<u8>() {
                                             let mut next = (state.prefs)();
@@ -999,70 +1091,47 @@ pub fn SettingsWorkspaceView() -> Element {
                                         }
                                     },
                                 }
+                                span { class: "tnum", style: "width:36px;text-align:right;", "{sub.bg_opacity_pct}%" }
                             }
                         }
                     }
 
-                    // Auto-Update & Connected Account
-                    div { class: "panel-card",
-                        h3 { style: "font-size:16px;font-weight:600;", "Pembaruan & Akun" }
-                        div { class: "mac-inset-list",
-                            div { class: "mac-list-row",
-                                span { style: "font-size:13px;color:var(--secondary-ink);", "Versi terpasang" }
-                                span { class: "tnum", style: "font-size:13px;font-weight:500;", "v{cfg.app_version}" }
+                    // Auto-Update & Sign Out
+                    div { class: "editorial-block",
+                        div { style: "display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;",
+                            div {
+                                div { style: "font-size:14px;font-weight:600;", "Savero & Soffie Desktop v{cfg.app_version}" }
+                                div { style: "font-size:12px;color:var(--muted-ink);", "{upd_status}" }
                             }
-                            div { class: "mac-list-row",
-                                span { style: "font-size:13px;color:var(--secondary-ink);", "Status rilis" }
-                                span { style: "font-size:13px;", "{upd_status}" }
-                            }
-                        }
-
-                        div { style: "display:flex;gap:8px;flex-wrap:wrap;",
-                            button {
-                                class: "btn-secondary",
-                                disabled: checking_upd(),
-                                onclick: check_now,
-                                SvgIcon { path: ICON_REFRESH, size: 15 }
-                                if checking_upd() { "Mengecek..." } else { "Cek Update" }
-                            }
-                            if let Some(m) = &available {
-                                button {
-                                    class: "btn-primary",
-                                    disabled: upd_pct.is_some(),
-                                    onclick: install_update,
-                                    SvgIcon { path: ICON_DOWNLOAD, size: 15 }
-                                    if let Some(p) = upd_pct {
-                                        "Mengunduh {p}%"
-                                    } else {
-                                        "Pasang v{m.version}"
-                                    }
-                                }
-                            }
-                        }
-
-                        if let Some(p) = profile {
-                            div { style: "height:1px;background:var(--separator);" }
-                            div { style: "display:flex;align-items:center;justify-content:space-between;gap:12px;",
-                                div { style: "display:flex;align-items:center;gap:12px;min-width:0;",
-                                    img {
-                                        src: state.chibi_url(p, &(state.my_mood)()),
-                                        style: "width:44px;height:44px;border-radius:50%;object-fit:cover;border:1px solid var(--separator);flex-shrink:0;",
-                                    }
-                                    div { style: "min-width:0;",
-                                        div { class: "truncate", style: "font-weight:600;font-size:15px;", "{p.as_str()}" }
-                                        div { class: "truncate", style: "font-size:12px;color:var(--secondary-ink);", "{p.role_subtitle()}" }
-                                    }
-                                }
+                            div { style: "display:flex;gap:8px;flex-wrap:wrap;",
                                 button {
                                     class: "btn-secondary",
+                                    disabled: checking_upd(),
+                                    onclick: check_now,
+                                    SvgIcon { path: ICON_REFRESH, size: 14 }
+                                    if checking_upd() { "Memeriksa..." } else { "Cek Update" }
+                                }
+                                if let Some(upd) = &available {
+                                    button {
+                                        class: "btn-primary",
+                                        disabled: upd_pct.is_some(),
+                                        onclick: install_update,
+                                        SvgIcon { path: ICON_DOWNLOAD, size: 14 }
+                                        if let Some(p) = upd_pct {
+                                            "Mengunduh {p}%"
+                                        } else {
+                                            "Pasang v{upd.version}"
+                                        }
+                                    }
+                                }
+                                button {
+                                    class: "btn-ghost",
+                                    style: "color:var(--sem-danger);",
                                     onclick: sign_out,
-                                    SvgIcon { path: ICON_LOGOUT, size: 15 }
+                                    SvgIcon { path: ICON_LOGOUT, size: 14 }
                                     "Keluar"
                                 }
                             }
-                        }
-                        div { style: "font-size:11px;color:var(--muted-ink);",
-                            "Savero & Soffie Pure Rust Desktop · macOS HIG · unslop by @heydamir"
                         }
                     }
                 }
@@ -1071,34 +1140,46 @@ pub fn SettingsWorkspaceView() -> Element {
     }
 }
 
-fn compute_together_elapsed(anniv_ymd: &str, now_utc_secs: i64) -> (i64, i64, i64, i64) {
-    let start_secs = chrono::NaiveDate::parse_from_str(anniv_ymd, "%Y-%m-%d")
-        .ok()
-        .and_then(|d| d.and_hms_opt(0, 0, 0))
-        .map(|ndt| ndt.and_utc().timestamp() - 7 * 3600) // Asia/Jakarta WIB UTC+7
-        .unwrap_or(now_utc_secs);
-    let diff = (now_utc_secs - start_secs).max(0);
+fn compute_together_elapsed(anniv_ymd: &str, now_ts: i64) -> (i64, i64, i64, i64) {
+    let naive_date = chrono::NaiveDate::parse_from_str(anniv_ymd, "%Y-%m-%d")
+        .unwrap_or_else(|_| chrono::NaiveDate::from_ymd_opt(2026, 8, 26).unwrap_or_default());
+    let start_ts = naive_date
+        .and_hms_opt(0, 0, 0)
+        .map(|dt| dt.and_utc().timestamp() - 7 * 3600)
+        .unwrap_or(now_ts);
+    let diff = (now_ts - start_ts).abs();
     let days = diff / 86_400;
-    let hours = (diff % 86_400) / 3_600;
-    let mins = (diff % 3_600) / 60;
+    let hours = (diff % 86_400) / 3600;
+    let mins = (diff % 3600) / 60;
     let secs = diff % 60;
     (days, hours, mins, secs)
 }
 
 fn format_indonesian_date(ymd: &str) -> String {
-    let Ok(d) = chrono::NaiveDate::parse_from_str(ymd, "%Y-%m-%d") else {
-        return ymd.to_owned();
-    };
     let months = [
-        "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
+        "Januari",
+        "Februari",
+        "Maret",
+        "April",
+        "Mei",
+        "Juni",
+        "Juli",
+        "Agustus",
+        "September",
+        "Oktober",
+        "November",
+        "Desember",
     ];
-    let m = months
-        .get(chrono::Datelike::month0(&d) as usize)
-        .copied()
-        .unwrap_or("Jan");
-    format!(
-        "{} {m} {}",
-        chrono::Datelike::day(&d),
-        chrono::Datelike::year(&d)
-    )
+    let parts: Vec<&str> = ymd.split('-').collect();
+    if parts.len() == 3
+        && let (Ok(y), Ok(m), Ok(d)) = (
+            parts[0].parse::<i32>(),
+            parts[1].parse::<usize>(),
+            parts[2].parse::<u32>(),
+        )
+        && (1..=12).contains(&m)
+    {
+        return format!("Sejak {d} {} {y}", months[m - 1]);
+    }
+    format!("Sejak {ymd}")
 }

@@ -91,12 +91,20 @@ fn main() {
     });
 
     let custom_head = format!(
-        r#"<style>{THEME_CSS}</style>
+        r#"<link rel="preconnect" href="https://image.tmdb.org" crossorigin>
+<link rel="preconnect" href="https://player.vidfast.vc" crossorigin>
+<link rel="preconnect" href="https://vidcore.io" crossorigin>
+<link rel="preconnect" href="https://vidlink.pro" crossorigin>
+<link rel="preconnect" href="https://vidsrc.mov" crossorigin>
+<link rel="preconnect" href="https://vidsrc.sh" crossorigin>
+<link rel="preconnect" href="https://opensubtitles-v3.strem.io" crossorigin>
+<style>{THEME_CSS}</style>
 <script src="http://127.0.0.1:{local_port}/asset/vendor/livekit-client.umd.min.js" defer></script>
 <script>
 (function() {{
   // Layer 4 Popup Shield: suppress stray window.open popups without breaking embed players
   try {{ window.open = function() {{ return null; }}; }} catch (e) {{}}
+
   // Global Music Audio Engine Bridge (smooth seeking, volume & state sync)
   window.__saveroAudio = null;
   window.__saveroSetAudio = function(src, play, vol) {{
@@ -114,6 +122,7 @@ fn main() {
     var el = document.getElementById('savero-global-audio');
     if (el && isFinite(sec)) el.currentTime = Math.max(0, sec);
   }};
+
   // LiveKit WebRTC Desktop Call Bridge
   window.__saveroLiveKitRoom = null;
   window.__saveroJoinCall = async function(url, token, isVideo) {{
@@ -159,19 +168,175 @@ fn main() {
       }}
     }} catch (e) {{}}
   }};
-  // Cinema postMessage telemetry relay (VidFast / VidLink / VidCore / VidSrc.sh)
-  window.__saveroCinemaPos = {{ t: 0, d: 0 }};
+
+  // Full-Duplex Cinema Telemetry + Multi-Provider Command Relay (VidFast / VidLink / VidCore / VidSrc.sh)
+  window.__saveroCinemaPos = {{
+    t: 0,
+    d: 0,
+    playing: true,
+    paused: false,
+    buffering: false,
+    providerHasSub: false,
+    lastTickMs: 0,
+    lastProgressMs: 0
+  }};
+
+  window.__saveroResetCinemaPos = function(startAt) {{
+    window.__saveroCinemaPos = {{
+      t: Number(startAt) || 0,
+      d: 0,
+      playing: true,
+      paused: false,
+      buffering: false,
+      providerHasSub: false,
+      lastTickMs: Date.now(),
+      lastProgressMs: Date.now()
+    }};
+  }};
+
+  function broadcastToCinemaFrames(payloads) {{
+    var frames = document.querySelectorAll('iframe.cinema-player-iframe, iframe.nf-player-iframe');
+    for (var i = 0; i < frames.length; i++) {{
+      var win = frames[i].contentWindow;
+      if (!win) continue;
+      for (var j = 0; j < payloads.length; j++) {{
+        try {{ win.postMessage(payloads[j], '*'); }} catch (e) {{}}
+      }}
+    }}
+  }}
+
+  window.__saveroCinemaCmd = function(action, value) {{
+    var st = window.__saveroCinemaPos;
+    if (action === 'play') {{
+      st.playing = true;
+      st.paused = false;
+      broadcastToCinemaFrames([
+        {{ command: 'play' }},
+        {{ type: 'command', command: 'play' }},
+        {{ event: 'command', func: 'playVideo', args: [] }},
+        {{ action: 'play' }},
+        {{ __savero_ctrl: true, action: 'play' }}
+      ]);
+    }} else if (action === 'pause') {{
+      st.playing = false;
+      st.paused = true;
+      broadcastToCinemaFrames([
+        {{ command: 'pause' }},
+        {{ type: 'command', command: 'pause' }},
+        {{ event: 'command', func: 'pauseVideo', args: [] }},
+        {{ action: 'pause' }},
+        {{ __savero_ctrl: true, action: 'pause' }}
+      ]);
+    }} else if (action === 'seek') {{
+      var sec = Math.max(0, Number(value) || 0);
+      st.t = sec;
+      broadcastToCinemaFrames([
+        {{ command: 'seek', time: sec }},
+        {{ type: 'command', command: 'seek', value: sec }},
+        {{ action: 'seek', time: sec, currentTime: sec }},
+        {{ __savero_ctrl: true, action: 'seek', value: sec }}
+      ]);
+    }} else if (action === 'seekDelta') {{
+      var nextT = Math.max(0, (st.t || 0) + (Number(value) || 0));
+      st.t = nextT;
+      broadcastToCinemaFrames([
+        {{ command: 'seek', time: nextT }},
+        {{ type: 'command', command: 'seek', value: nextT }},
+        {{ action: 'seek', time: nextT, currentTime: nextT }},
+        {{ __savero_ctrl: true, action: 'seekDelta', value: Number(value) || 0 }}
+      ]);
+    }} else if (action === 'setQuality') {{
+      var qStr = String(value || 'auto');
+      var height = parseInt(qStr, 10) || 0;
+      broadcastToCinemaFrames([
+        {{ command: 'quality', quality: qStr, height: height }},
+        {{ type: 'command', command: 'setQuality', value: height }},
+        {{ __savero_ctrl: true, action: 'setQuality', value: height }}
+      ]);
+    }} else if (action === 'setSubtitle') {{
+      broadcastToCinemaFrames([
+        {{ command: 'subtitle', lang: value }},
+        {{ __savero_ctrl: true, action: 'setSubtitle', value: value }}
+      ]);
+    }}
+  }};
+
   window.addEventListener('message', function(ev) {{
     try {{
       var data = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
       if (!data || typeof data !== 'object') return;
       var inner = data.data || data;
-      var t = Number(inner.currentTime || inner.time || inner.position || 0);
-      var d = Number(inner.duration || inner.totalDuration || 0);
-      if (isFinite(t) && t > 0) window.__saveroCinemaPos.t = t;
-      if (isFinite(d) && d > 0) window.__saveroCinemaPos.d = d;
+      var st = window.__saveroCinemaPos;
+      var now = Date.now();
+
+      var evName = String(inner.event || inner.player_status || data.event || '').toLowerCase();
+      if (evName === 'pause' || evName === 'paused') {{
+        st.playing = false;
+        st.paused = true;
+        st.buffering = false;
+      }} else if (evName === 'play' || evName === 'playing') {{
+        st.playing = true;
+        st.paused = false;
+        st.buffering = false;
+      }} else if (evName === 'waiting' || evName === 'buffering') {{
+        st.buffering = true;
+      }}
+
+      if (typeof inner.playing === 'boolean') {{
+        st.playing = inner.playing;
+        st.paused = !inner.playing;
+      }}
+      if (typeof inner.paused === 'boolean') {{
+        st.paused = inner.paused;
+        st.playing = !inner.paused;
+      }}
+
+      if (inner.subtitles && Array.isArray(inner.subtitles) && inner.subtitles.length > 0) {{
+        st.providerHasSub = true;
+      }}
+      if (typeof inner.subtitleCue === 'string' && inner.subtitleCue.trim().length > 0) {{
+        st.providerHasSub = true;
+      }}
+
+      var prog = (inner.progress && typeof inner.progress === 'object') ? inner.progress : inner;
+      var t = Number(prog.watched || prog.currentTime || inner.currentTime || inner.time || inner.position || 0);
+      var d = Number(prog.duration || inner.duration || inner.totalDuration || 0);
+      if (isFinite(t) && t > 0) {{
+        if (Math.abs(t - st.t) > 0.05) {{
+          st.lastProgressMs = now;
+          st.buffering = false;
+        }}
+        st.t = t;
+        st.lastTickMs = now;
+      }}
+      if (isFinite(d) && d > 0) {{
+        st.d = d;
+      }}
     }} catch (e) {{}}
   }});
+
+  // Smooth local clock interpolation between provider timeupdate messages (ensures 60fps Danmaku & exact subtitle sync!)
+  setInterval(function() {{
+    var st = window.__saveroCinemaPos;
+    var now = Date.now();
+    if (st.playing && !st.paused && st.t > 0 && st.lastTickMs > 0) {{
+      var gap = (now - st.lastTickMs) / 1000.0;
+      if (gap > 0.08 && gap < 2.2) {{
+        st.t += gap;
+        st.lastTickMs = now;
+      }}
+      if (st.lastProgressMs > 0 && (now - st.lastProgressMs) > 6500) {{
+        st.buffering = true;
+      }}
+    }}
+  }}, 120);
+
+  // Horizontal wheel scroll helper for cinematic 16:9 shelves
+  window.__saveroScrollRail = function(elId, dir) {{
+    var el = document.getElementById(elId);
+    if (!el) return;
+    el.scrollBy({{ left: dir * Math.max(320, el.clientWidth * 0.78), behavior: 'smooth' }});
+  }};
 }})();
 </script>"#
     );
@@ -181,11 +346,11 @@ fn main() {
     let (init_w, init_h) = {
         #[cfg(debug_assertions)]
         {
-            preview::requested_window_size().unwrap_or((1240.0, 780.0))
+            preview::requested_window_size().unwrap_or((1320.0, 820.0))
         }
         #[cfg(not(debug_assertions))]
         {
-            (1240.0, 780.0)
+            (1320.0, 820.0)
         }
     };
     let mut wb = WindowBuilder::new()
@@ -205,9 +370,18 @@ fn main() {
     let mut cfg = Config::new()
         .with_window(wb)
         .with_menu(None)
-        .with_background_color((20, 19, 18, 255))
+        .with_background_color((10, 10, 12, 255))
         .with_data_directory(storage::app_data_dir().join("webview2-data"))
-        .with_windows_browser_args("--autoplay-policy=no-user-gesture-required")
+        // Anti-buffering & GPU hardware-accelerated decode flags for WebView2 Chromium
+        .with_windows_browser_args(
+            "--autoplay-policy=no-user-gesture-required \
+             --enable-quic \
+             --enable-gpu-rasterization \
+             --ignore-gpu-blocklist \
+             --enable-features=CanvasOopRasterization,HardwareMediaKeyHandling \
+             --disable-background-timer-throttling \
+             --disable-renderer-backgrounding",
+        )
         .with_custom_head(custom_head)
         // Layer 2 Navigation Shield: never allow main window to be hijacked by ad redirects
         .with_navigation_handler(|url| {
@@ -244,7 +418,7 @@ fn app() -> Element {
             return;
         }
         spawn(async move {
-            let mut eval = document::eval("dioxus.send(window.innerWidth || 1240);");
+            let mut eval = document::eval("dioxus.send(window.innerWidth || 1320);");
             if let Ok(vw) = eval.recv::<f64>().await
                 && vw <= 920.0
             {
@@ -283,7 +457,7 @@ fn app() -> Element {
                         style: "width:56px;height:56px;border-radius:14px;object-fit:cover;",
                     }
                     div { class: "spinner" }
-                    span { style: "font-size:13px;color:var(--secondary-ink);", "Menyambungkan ruang Savero & Soffie..." }
+                    span { style: "font-size:13px;color:var(--secondary-ink);", "Menyambungkan ruang Savero & Soffie" }
                 }
             } else if is_ready {
                 DesktopShell {}

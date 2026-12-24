@@ -37,7 +37,6 @@ pub const ICON_CINEMA: &str =
     r#"<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m10 9 5 3-5 3V9z"/>"#;
 pub const ICON_HEART: &str = r#"<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>"#;
 pub const ICON_CALENDAR: &str = r#"<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>"#;
-pub const ICON_SETTINGS: &str = r#"<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>"#;
 pub const ICON_SEARCH: &str =
     r#"<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>"#;
 pub const ICON_SEND: &str =
@@ -77,16 +76,12 @@ pub const ICON_SUN: &str = r#"<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12
 pub const ICON_MOON: &str = r#"<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>"#;
 pub const ICON_LOGOUT: &str = r#"<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>"#;
 pub const ICON_TRASH: &str = r#"<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>"#;
-pub const ICON_SIDEBAR: &str =
-    r#"<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/>"#;
 pub const ICON_PANEL_RIGHT: &str =
     r#"<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/>"#;
 pub const ICON_HOME: &str = r#"<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>"#;
 pub const ICON_CLOCK: &str =
     r#"<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>"#;
 pub const ICON_LIST: &str = r#"<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>"#;
-pub const ICON_LIBRARY: &str =
-    r#"<path d="m16 6 4 14"/><path d="M12 6v14"/><path d="M8 8v12"/><path d="M4 4v16"/>"#;
 pub const ICON_LYRICS: &str = r#"<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>"#;
 pub const ICON_INFO: &str = r#"<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>"#;
 pub const ICON_SLASH: &str =
@@ -99,6 +94,54 @@ pub const ICON_PALETTE: &str = r#"<circle cx="13.5" cy="6.5" r=".5" fill="curren
 pub const ICON_WALLPAPER: &str = r#"<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>"#;
 pub const ICON_ROTATE_CCW: &str =
     r#"<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>"#;
+pub const ICON_CHEVRON_LEFT: &str = r#"<polyline points="15 18 9 12 15 6"/>"#;
+pub const ICON_CHEVRON_RIGHT: &str = r#"<polyline points="9 18 15 12 9 6"/>"#;
+pub const ICON_REWIND_10: &str =
+    r#"<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 8v5l3 2"/>"#;
+pub const ICON_FORWARD_10: &str =
+    r#"<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M12 8v5l-3 2"/>"#;
+pub const ICON_DANMAKU: &str = r#"<rect x="2" y="4" width="20" height="16" rx="3"/><line x1="6" y1="9" x2="13" y2="9"/><line x1="11" y1="14" x2="18" y2="14"/>"#;
+pub const ICON_QUALITY: &str = r#"<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 9v6M11 9v6M7 12h4M15 9h2a2 2 0 0 1 0 6h-2V9z"/>"#;
+pub const ICON_EXPAND: &str = r#"<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>"#;
+pub const ICON_COMPRESS: &str = r#"<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/>"#;
+
+/// Morphing Fullscreen ↔ Exit-Fullscreen icon with smooth Gravi spring transition.
+#[component]
+pub fn MorphFullscreenSvg(is_fullscreen: bool, #[props(default = 15)] size: u32) -> Element {
+    let cls = if is_fullscreen {
+        "morph-pp is-playing"
+    } else {
+        "morph-pp"
+    };
+    rsx! {
+        span { class: "{cls}", style: "width:{size}px;height:{size}px;",
+            svg {
+                class: "morph-pp-play",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.8",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                dangerous_inner_html: "{ICON_FULLSCREEN}",
+            }
+            svg {
+                class: "morph-pp-pause",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.8",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                dangerous_inner_html: "{ICON_EXIT_FULLSCREEN}",
+            }
+        }
+    }
+}
 
 /// Smooth morphing Play ↔ Pause icon (dual layered crossfade + scale + slight spring rotate).
 #[component]

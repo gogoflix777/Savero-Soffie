@@ -105,30 +105,38 @@ impl AppConfig {
     }
 }
 
+fn clean_secret_value(raw: &str) -> String {
+    raw.trim()
+        .trim_matches('"')
+        .trim_matches('\'')
+        .trim()
+        .to_owned()
+}
+
 fn resolve_secret(
     compile_time: Option<&'static str>,
     env_keys: &[&str],
     dotenv: &HashMap<String, String>,
 ) -> String {
     if let Some(val) = compile_time {
-        let trimmed = val.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_owned();
+        let cleaned = clean_secret_value(val);
+        if !cleaned.is_empty() {
+            return cleaned;
         }
     }
     for key in env_keys {
         if let Ok(val) = std::env::var(key) {
-            let trimmed = val.trim();
-            if !trimmed.is_empty() {
-                return trimmed.to_owned();
+            let cleaned = clean_secret_value(&val);
+            if !cleaned.is_empty() {
+                return cleaned;
             }
         }
     }
     for key in env_keys {
         if let Some(val) = dotenv.get(*key) {
-            let trimmed = val.trim();
-            if !trimmed.is_empty() {
-                return trimmed.to_owned();
+            let cleaned = clean_secret_value(val);
+            if !cleaned.is_empty() {
+                return cleaned;
             }
         }
     }

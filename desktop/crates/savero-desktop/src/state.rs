@@ -1,4 +1,7 @@
 //! Centralized reactive Dioxus Signals application state & cloud sync helpers.
+//! Entertainment-first Apple TV macOS shell with Companion Chat Drawer,
+//! TMDB Titled Backdrop / PNG Logo cache, Provider Latency Prober,
+//! Netflix Subtitle Sync Engine, and Cross-Platform Timestamped Chibi Danmaku.
 
 use dioxus::prelude::*;
 use savero_backend::auth::AuthClient;
@@ -10,15 +13,18 @@ use savero_backend::updater::{self, UpdateCheckOutcome};
 use savero_backend::youtube_music::YouTubeMusicClient;
 use savero_core::config::AppConfig;
 use savero_core::models::{
-    AuthSession, CallSessionRecord, ChatMessageRecord, ChatThreadKind, CinemaCatalogItem,
-    CinemaCommentRow, CinemaEpisodeItem, CinemaMediaType, CinemaPlaybackItem, CinemaTitleDetail,
-    CinemaWatchProgressRow, CoupleMusicTrackRow, CoupleProfile, CoupleReminderItem, CycleRecord,
-    DailyCheckin, DailyHeartProgressRow, DesktopTab, EmbedProviderId, GalleryMemoryItem,
-    ListenTogetherPacket, MusicListeningStateRow, MusicPlayHistoryRow, MusicPlayerSkin,
-    MusicPlaylistRow, MusicTrack, SyncedLyricsResult, UpdateManifest, WatchTogetherPacket,
-    WishlistPlace, WorkShiftRecord,
+    AuthSession, CallSessionRecord, ChatMessageRecord, ChatThreadKind, CinemaCardArtwork,
+    CinemaCatalogItem, CinemaCommentRow, CinemaDanmakuRow, CinemaEpisodeItem, CinemaMediaType,
+    CinemaPlaybackItem, CinemaTitleDetail, CinemaWatchProgressRow, CoupleMusicTrackRow,
+    CoupleProfile, CoupleReminderItem, CycleRecord, DailyCheckin, DailyHeartProgressRow,
+    DesktopTab, EmbedProviderId, GalleryMemoryItem, ListenTogetherPacket, MusicListeningStateRow,
+    MusicPlayHistoryRow, MusicPlayerSkin, MusicPlaylistRow, MusicTrack, ProviderHealth,
+    SyncedLyricsResult, UpdateManifest, WatchTogetherPacket, WishlistPlace, WorkShiftRecord,
 };
-use savero_core::subtitles::{CinemaExternalSubtitleTrack, CinemaSubtitleCue};
+use savero_core::subtitles::{
+    CinemaExternalSubtitleTrack, CinemaSubtitleCue, estimate_intro_offset_sec,
+};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
 pub struct AppState {
@@ -27,20 +33,23 @@ pub struct AppState {
     pub prefs: Signal<DesktopPreferences>,
     pub theme_cloud_synced: Signal<bool>,
 
-    // Auth & Session
+    // Auth & Navigation (Entertainment-first: Cinema default + Companion Chat Drawer + Settings Sheet)
     pub bootstrapping: Signal<bool>,
     pub session: Signal<Option<AuthSession>>,
     pub profile: Signal<Option<CoupleProfile>>,
     pub needs_profile_claim: Signal<bool>,
     pub active_tab: Signal<DesktopTab>,
-    pub sidebar_collapsed: Signal<bool>,
+    pub chat_drawer_open: Signal<bool>,
+    pub chat_drawer_expanded: Signal<bool>,
+    pub settings_open: Signal<bool>,
+    pub cinema_search_open: Signal<bool>,
     pub realtime_connected: Signal<bool>,
     pub realtime_handle: Signal<Option<RealtimeHandle>>,
     pub supabase: Signal<Option<SupabaseClient>>,
     pub ytm: Signal<YouTubeMusicClient>,
     pub tmdb: Signal<TmdbCinemaClient>,
 
-    // Chat & Call (WhatsApp Desktop)
+    // Chat & Call (Companion Drawer + Focus Mode)
     pub active_thread: Signal<ChatThreadKind>,
     pub partner_messages: Signal<Vec<ChatMessageRecord>>,
     pub mimo_messages: Signal<Vec<ChatMessageRecord>>,
@@ -51,7 +60,7 @@ pub struct AppState {
     pub livekit_url: Signal<Option<String>>,
     pub livekit_token: Signal<Option<String>>,
 
-    // Music (Spotify Desktop)
+    // Music (Apple Music x Spotify Hybrid)
     pub couple_tracks: Signal<Vec<CoupleMusicTrackRow>>,
     pub playlists: Signal<Vec<MusicPlaylistRow>>,
     pub play_history: Signal<Vec<MusicPlayHistoryRow>>,
@@ -66,7 +75,6 @@ pub struct AppState {
     pub music_muted: Signal<bool>,
     pub music_shuffle: Signal<bool>,
     pub music_repeat: Signal<bool>,
-    pub music_library_collapsed: Signal<bool>,
     pub player_skin: Signal<MusicPlayerSkin>,
     pub lyrics: Signal<Option<SyncedLyricsResult>>,
     pub mv_video_id: Signal<Option<String>>,
@@ -74,7 +82,7 @@ pub struct AppState {
     pub jam_session_id: Signal<Option<String>>,
     pub music_right_open: Signal<bool>,
 
-    // Cinema (Netflix Desktop + Dedicated Laman Player)
+    // Cinema (7Movies x GogoFlix + Full-Canvas Detail + Netflix Pause + Chibi Danmaku + Smart Subtitles)
     pub trending_movies: Signal<Vec<CinemaCatalogItem>>,
     pub trending_tv: Signal<Vec<CinemaCatalogItem>>,
     pub popular_anime: Signal<Vec<CinemaCatalogItem>>,
@@ -83,21 +91,33 @@ pub struct AppState {
     pub latest_comments: Signal<Vec<CinemaCommentRow>>,
     pub selected_platform_id: Signal<Option<String>>,
     pub platform_items: Signal<Vec<CinemaCatalogItem>>,
+    pub card_artworks: Signal<HashMap<(CinemaMediaType, i64), CinemaCardArtwork>>,
+    pub provider_health: Signal<Vec<ProviderHealth>>,
+
+    // Full-Canvas Detail Page
     pub detail_modal: Signal<Option<CinemaTitleDetail>>,
     pub detail_related: Signal<Vec<CinemaCatalogItem>>,
     pub detail_comments: Signal<Vec<CinemaCommentRow>>,
+
+    // Laman Player & True Fullscreen
     pub active_playback: Signal<Option<CinemaPlaybackItem>>,
     pub active_provider: Signal<EmbedProviderId>,
     pub cinema_pip_mode: Signal<bool>,
     pub cinema_fullscreen: Signal<bool>,
+    pub cinema_is_paused: Signal<bool>,
+    pub cinema_buffering: Signal<bool>,
     pub cinema_watch_detail: Signal<Option<CinemaTitleDetail>>,
     pub cinema_watch_episodes: Signal<Vec<CinemaEpisodeItem>>,
     pub cinema_watch_season: Signal<i32>,
     pub cinema_watch_related: Signal<Vec<CinemaCatalogItem>>,
     pub cinema_watch_comments: Signal<Vec<CinemaCommentRow>>,
     pub cinema_floating_reactions: Signal<Vec<(u64, String)>>,
+    pub cinema_danmaku_rows: Signal<Vec<CinemaDanmakuRow>>,
+    pub cinema_danmaku_enabled: Signal<bool>,
     pub cinema_current_sec: Signal<f64>,
     pub cinema_duration_sec: Signal<f64>,
+    pub cinema_provider_has_sub: Signal<bool>,
+    pub cinema_sub_offset_sec: Signal<f64>,
     pub external_subs: Signal<Vec<CinemaExternalSubtitleTrack>>,
     pub active_sub_cues: Signal<Vec<CinemaSubtitleCue>>,
     pub selected_sub_id: Signal<Option<String>>,
@@ -127,6 +147,7 @@ impl AppState {
     pub fn init(config: AppConfig, local_port: u16, ytm: YouTubeMusicClient) -> Self {
         let prefs = storage::load_preferences();
         let default_provider = prefs.preferred_provider;
+        let danmaku_on = prefs.danmaku_enabled;
         let tmdb = TmdbCinemaClient::new(&config);
 
         Self {
@@ -139,8 +160,11 @@ impl AppState {
             session: Signal::new(None),
             profile: Signal::new(None),
             needs_profile_claim: Signal::new(false),
-            active_tab: Signal::new(DesktopTab::Chat),
-            sidebar_collapsed: Signal::new(false),
+            active_tab: Signal::new(DesktopTab::Cinema),
+            chat_drawer_open: Signal::new(false),
+            chat_drawer_expanded: Signal::new(false),
+            settings_open: Signal::new(false),
+            cinema_search_open: Signal::new(false),
             realtime_connected: Signal::new(false),
             realtime_handle: Signal::new(None),
             supabase: Signal::new(None),
@@ -171,7 +195,6 @@ impl AppState {
             music_muted: Signal::new(false),
             music_shuffle: Signal::new(false),
             music_repeat: Signal::new(false),
-            music_library_collapsed: Signal::new(false),
             player_skin: Signal::new(MusicPlayerSkin::Vinyl),
             lyrics: Signal::new(None),
             mv_video_id: Signal::new(None),
@@ -187,21 +210,31 @@ impl AppState {
             latest_comments: Signal::new(Vec::new()),
             selected_platform_id: Signal::new(None),
             platform_items: Signal::new(Vec::new()),
+            card_artworks: Signal::new(HashMap::new()),
+            provider_health: Signal::new(Vec::new()),
+
             detail_modal: Signal::new(None),
             detail_related: Signal::new(Vec::new()),
             detail_comments: Signal::new(Vec::new()),
+
             active_playback: Signal::new(None),
             active_provider: Signal::new(default_provider),
             cinema_pip_mode: Signal::new(false),
             cinema_fullscreen: Signal::new(false),
+            cinema_is_paused: Signal::new(false),
+            cinema_buffering: Signal::new(false),
             cinema_watch_detail: Signal::new(None),
             cinema_watch_episodes: Signal::new(Vec::new()),
             cinema_watch_season: Signal::new(1),
             cinema_watch_related: Signal::new(Vec::new()),
             cinema_watch_comments: Signal::new(Vec::new()),
             cinema_floating_reactions: Signal::new(Vec::new()),
+            cinema_danmaku_rows: Signal::new(Vec::new()),
+            cinema_danmaku_enabled: Signal::new(danmaku_on),
             cinema_current_sec: Signal::new(0.0),
             cinema_duration_sec: Signal::new(0.0),
+            cinema_provider_has_sub: Signal::new(false),
+            cinema_sub_offset_sec: Signal::new(0.0),
             external_subs: Signal::new(Vec::new()),
             active_sub_cues: Signal::new(Vec::new()),
             selected_sub_id: Signal::new(None),
@@ -221,7 +254,7 @@ impl AppState {
 
             available_update: Signal::new(None),
             update_progress: Signal::new(None),
-            update_status: Signal::new("Up to date".to_owned()),
+            update_status: Signal::new("Versi terbaru".to_owned()),
             toast: Signal::new(None),
         }
     }
@@ -251,6 +284,160 @@ impl AppState {
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
             if (self.toast)().as_deref() == Some(text.as_str()) {
                 self.toast.set(None);
+            }
+        });
+    }
+
+    pub fn subtitle_offset_key(item: &CinemaPlaybackItem, provider: EmbedProviderId) -> String {
+        format!(
+            "{}:{}:s{}e{}:{}",
+            item.media_type.as_str(),
+            item.external_id(),
+            item.season.max(1),
+            item.episode.max(1),
+            provider.as_str()
+        )
+    }
+
+    pub fn set_cinema_sub_offset(mut self, offset_sec: f64) {
+        let rounded = (offset_sec * 4.0).round() / 4.0;
+        self.cinema_sub_offset_sec.set(rounded);
+        if let Some(item) = (self.active_playback)() {
+            let key = Self::subtitle_offset_key(&item, (self.active_provider)());
+            let mut next = (self.prefs)();
+            if rounded.abs() < 0.05 {
+                next.subtitle_offsets.remove(&key);
+            } else {
+                next.subtitle_offsets.insert(key, rounded);
+            }
+            self.save_prefs(next);
+        }
+    }
+
+    pub fn set_cinema_fullscreen(mut self, enable: bool) {
+        dioxus_desktop::window().set_fullscreen(enable);
+        self.cinema_fullscreen.set(enable);
+        if enable {
+            self.chat_drawer_open.set(false);
+            self.settings_open.set(false);
+        }
+    }
+
+    pub fn toggle_cinema_play_pause(mut self) {
+        let next_paused = !(self.cinema_is_paused)();
+        self.cinema_is_paused.set(next_paused);
+        let cmd = if next_paused { "pause" } else { "play" };
+        let _ = document::eval(&format!(
+            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('{cmd}');"
+        ));
+    }
+
+    pub fn set_cinema_paused(mut self, paused: bool) {
+        self.cinema_is_paused.set(paused);
+        let cmd = if paused { "pause" } else { "play" };
+        let _ = document::eval(&format!(
+            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('{cmd}');"
+        ));
+    }
+
+    pub fn seek_cinema_delta(mut self, delta_sec: f64) {
+        let next = ((self.cinema_current_sec)() + delta_sec).max(0.0);
+        self.cinema_current_sec.set(next);
+        let _ = document::eval(&format!(
+            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('seekDelta', {delta_sec:.2});"
+        ));
+    }
+
+    /// Sends a timestamped Chibi Danmaku bullet to Supabase + Realtime broadcast with 0ms local echo!
+    pub fn send_cinema_danmaku(mut self, text: String) {
+        let trimmed = text.trim().to_owned();
+        if trimmed.is_empty() {
+            return;
+        }
+        let (Some(item), Some(me)) = ((self.active_playback)(), (self.profile)()) else {
+            return;
+        };
+        let t_sec = (self.cinema_current_sec)().max(0.0);
+        let mood = (self.my_mood)();
+        let optimistic = CinemaDanmakuRow {
+            id: format!("local-{}", uuid::Uuid::new_v4()),
+            profile: me.as_str().to_owned(),
+            media_type: item.media_type.as_str().to_owned(),
+            external_id: item.external_id(),
+            season: item.season.max(1),
+            episode: item.episode.max(1),
+            video_time_sec: t_sec,
+            body: trimmed.clone(),
+            mood: mood.clone(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+        };
+        {
+            let mut rows = self.cinema_danmaku_rows.write();
+            rows.push(optimistic.clone());
+            rows.sort_by(|a, b| a.video_time_sec.total_cmp(&b.video_time_sec));
+        }
+
+        if let Some(rt) = (self.realtime_handle)()
+            && let Ok(val) = serde_json::to_value(&optimistic)
+        {
+            rt.send_broadcast("cinema_danmaku", val);
+        }
+
+        if let Some(supa) = (self.supabase)() {
+            spawn(async move {
+                if let Ok(saved) = supa
+                    .insert_cinema_danmaku(me, &item, t_sec, &trimmed, &mood)
+                    .await
+                {
+                    let mut rows = self.cinema_danmaku_rows.write();
+                    rows.retain(|r| r.id != optimistic.id && r.id != saved.id);
+                    rows.push(saved);
+                    rows.sort_by(|a, b| a.video_time_sec.total_cmp(&b.video_time_sec));
+                }
+            });
+        }
+    }
+
+    /// Opens the Full-Canvas Cinematic Detail Page optimistically (0ms instant render, ZERO API error blocking!).
+    pub fn open_cinema_detail(mut self, item: CinemaCatalogItem) {
+        self.cinema_search_open.set(false);
+        self.active_playback.set(None);
+        self.cinema_fullscreen.set(false);
+        // Instant optimistic render with cached artwork/logo if available
+        let mut fallback = item.to_fallback_detail();
+        if let Some(art) = (self.card_artworks)()
+            .get(&(item.media_type, item.tmdb_id))
+            .cloned()
+        {
+            if fallback.logo_url.is_none() {
+                fallback.logo_url = art.logo_url;
+            }
+            if fallback.trailer_youtube_key.is_none() {
+                fallback.trailer_youtube_key = art.trailer_youtube_key;
+            }
+        }
+        self.detail_modal.set(Some(fallback));
+        self.detail_related.set(Vec::new());
+        self.detail_comments.set(Vec::new());
+
+        let tmdb = (self.tmdb)();
+        let supa = (self.supabase)();
+        let ext_id = format!("tmdb:{}", item.tmdb_id);
+        let mt = item.media_type;
+        let tid = item.tmdb_id;
+        spawn(async move {
+            if let Ok((detail, related)) = tmdb.fetch_title_detail(mt, tid).await
+                && (self.detail_modal)()
+                    .as_ref()
+                    .is_some_and(|d| d.tmdb_id == tid)
+            {
+                self.detail_modal.set(Some(detail));
+                self.detail_related.set(related);
+            }
+            if let Some(s) = supa
+                && let Ok(cm) = s.load_cinema_comments_for(mt.as_str(), &ext_id).await
+            {
+                self.detail_comments.set(cm);
             }
         });
     }
@@ -292,7 +479,7 @@ impl AppState {
                 provider_id: (self.active_provider)().as_str().to_owned(),
                 position_sec: (self.cinema_current_sec)(),
                 anchor_ms: chrono::Utc::now().timestamp_millis() as f64,
-                is_playing: true,
+                is_playing: !(self.cinema_is_paused)(),
                 reaction_emoji: Some(em),
                 updated_by: prof.as_str().to_owned(),
                 sent_at_ms: chrono::Utc::now().timestamp_millis() as f64,
@@ -312,6 +499,7 @@ impl AppState {
             let _ = storage::save_preferences(&next);
         }
         let theme_snapshot = next.theme.clone();
+        self.cinema_danmaku_enabled.set(next.danmaku_enabled);
         self.prefs.set(next);
 
         if let (Some(supa), Some(p)) = ((self.supabase)(), prof) {
@@ -333,10 +521,11 @@ impl AppState {
         spawn(async move {
             match auth.fetch_bound_profile(&sess).await {
                 Ok(Some(prof)) => {
-                    // Instant per-account local theme restore before network completes
                     let local_prof_prefs = storage::load_preferences_for(prof);
                     self.active_provider
                         .set(local_prof_prefs.preferred_provider);
+                    self.cinema_danmaku_enabled
+                        .set(local_prof_prefs.danmaku_enabled);
                     self.prefs.set(local_prof_prefs);
                     self.profile.set(Some(prof));
                     self.needs_profile_claim.set(false);
@@ -357,7 +546,7 @@ impl AppState {
         let cfg = (self.config)();
         let token = (self.session)().map(|s| s.access_token).unwrap_or_default();
 
-        // 0. Per-account Supabase cloud theme sync (each account keeps its own theme & wallpaper!)
+        // 0. Per-account Supabase cloud theme sync
         let supa_theme = supa.clone();
         spawn(async move {
             match supa_theme.load_profile_theme(prof).await {
@@ -422,6 +611,20 @@ impl AppState {
                                 self.cinema_watch_comments.set(wc);
                             }
                         }
+                        "cinema_danmaku_messages" => {
+                            if let Some(item) = (self.active_playback)()
+                                && let Ok(dm) = supa_rt
+                                    .load_cinema_danmaku(
+                                        item.media_type.as_str(),
+                                        &item.external_id(),
+                                        item.season,
+                                        item.episode,
+                                    )
+                                    .await
+                            {
+                                self.cinema_danmaku_rows.set(dm);
+                            }
+                        }
                         "music_listening_state" => {
                             self.reload_partner_listening(&supa_rt, prof).await;
                         }
@@ -450,7 +653,7 @@ impl AppState {
             }
         });
 
-        // 2. Parallel load Tier 1 (Chat, Calls, Cinema Progress, Music, Us & Agenda)
+        // 2. Parallel load Tier 1 (Cinema Catalog + Titled Backdrops + Provider Latency + Chat + Music + Us/Agenda)
         self.reload_chat(&supa, prof).await;
 
         let s1 = supa.clone();
@@ -482,15 +685,38 @@ impl AppState {
             if let Ok(cm) = s2.load_latest_cinema_comments(24).await {
                 self.latest_comments.set(cm);
             }
-            if let Ok(movies) = tmdb.fetch_trending(CinemaMediaType::Movie).await {
+            let (m_res, tv_res, an_res) = tokio::join!(
+                tmdb.fetch_trending(CinemaMediaType::Movie),
+                tmdb.fetch_trending(CinemaMediaType::Tv),
+                tmdb.fetch_popular_anime(),
+            );
+            let mut enrich_batch: Vec<CinemaCatalogItem> = Vec::new();
+            if let Ok(movies) = m_res {
+                enrich_batch.extend(movies.iter().take(12).cloned());
                 self.trending_movies.set(movies);
             }
-            if let Ok(tv) = tmdb.fetch_trending(CinemaMediaType::Tv).await {
+            if let Ok(tv) = tv_res {
+                enrich_batch.extend(tv.iter().take(10).cloned());
                 self.trending_tv.set(tv);
             }
-            if let Ok(anime) = tmdb.fetch_popular_anime().await {
+            if let Ok(anime) = an_res {
+                enrich_batch.extend(anime.iter().take(6).cloned());
                 self.popular_anime.set(anime);
             }
+            // Concurrently enrich TMDB Titled 16:9 Backdrops, official PNG Logos & YouTube Trailers!
+            if !enrich_batch.is_empty() {
+                let enriched = tmdb.enrich_catalog_artworks(&enrich_batch, 28).await;
+                if !enriched.is_empty() {
+                    self.card_artworks.write().extend(enriched);
+                }
+            }
+        });
+
+        // Concurrent Streaming Provider CDN Latency Prober (shows real ms ping & recommends fastest server!)
+        let tmdb_probe = (self.tmdb)();
+        spawn(async move {
+            let health = tmdb_probe.probe_all_providers().await;
+            self.provider_health.set(health);
         });
 
         let s3 = supa.clone();
@@ -602,6 +828,21 @@ impl AppState {
                     ));
                 }
             }
+            "cinema_danmaku" => {
+                if let Ok(dm) = serde_json::from_value::<CinemaDanmakuRow>(payload)
+                    && let Some(active) = (self.active_playback)()
+                    && dm.media_type == active.media_type.as_str()
+                    && dm.external_id == active.external_id()
+                    && dm.season == active.season.max(1)
+                    && dm.episode == active.episode.max(1)
+                {
+                    let mut rows = self.cinema_danmaku_rows.write();
+                    if !rows.iter().any(|r| r.id == dm.id) {
+                        rows.push(dm);
+                        rows.sort_by(|a, b| a.video_time_sec.total_cmp(&b.video_time_sec));
+                    }
+                }
+            }
             "cinema_watch_sync" => {
                 if let Ok(pkt) = serde_json::from_value::<WatchTogetherPacket>(payload)
                     && !pkt.updated_by.eq_ignore_ascii_case(my_profile.as_str())
@@ -709,35 +950,53 @@ impl AppState {
                 .set(Some(uuid::Uuid::new_v4().to_string()));
         }
 
-        let preferred = (self.prefs)().preferred_provider;
+        let prefs = (self.prefs)();
         let provider = if item.media_type == CinemaMediaType::Anime {
             EmbedProviderId::Vidlink
         } else {
-            preferred
+            prefs.preferred_provider
         };
+        let saved_offset = prefs
+            .subtitle_offsets
+            .get(&Self::subtitle_offset_key(&item, provider))
+            .copied()
+            .unwrap_or(0.0);
 
         self.active_provider.set(provider);
         self.cinema_pip_mode.set(false);
         self.cinema_fullscreen.set(false);
+        self.cinema_is_paused.set(false);
+        self.cinema_buffering.set(false);
+        self.cinema_provider_has_sub.set(false);
+        self.cinema_sub_offset_sec.set(saved_offset);
         self.cinema_watch_season.set(item.season.max(1));
         self.cinema_current_sec.set(item.start_at_seconds);
+        self.cinema_danmaku_rows.set(Vec::new());
         self.external_subs.set(Vec::new());
         self.active_sub_cues.set(Vec::new());
         self.selected_sub_id.set(None);
         self.active_playback.set(Some(item.clone()));
         self.detail_modal.set(None);
+        self.cinema_search_open.set(false);
 
-        // Background hydrate Watch Page metadata: full detail, active season episodes, related, comments & OpenSubtitles
+        let _ = document::eval(&format!(
+            "window.__saveroResetCinemaPos && window.__saveroResetCinemaPos({:.2});",
+            item.start_at_seconds
+        ));
+
+        // Background hydrate: full detail (logo + synopsis for Netflix Pause Overlay), episodes, comments,
+        // preloaded Danmaku timeline, and OpenSubtitles fallback tracks!
         let tmdb = (self.tmdb)();
-        let pref_lang = (self.prefs)().auto_subtitle_lang.clone();
+        let pref_lang = prefs.auto_subtitle_lang.clone();
         let item_sub = item.clone();
         let supa_opt = (self.supabase)();
         spawn(async move {
-            // 1. Title detail + episodes + More Like This for Laman Player tabs
+            let mut runtime_hint: Option<i32> = None;
             if let Some(tid) = item_sub.tmdb_id.filter(|id| *id > 0)
                 && let Ok((detail, related)) =
                     tmdb.fetch_title_detail(item_sub.media_type, tid).await
             {
+                runtime_hint = detail.runtime_minutes;
                 let season_eps =
                     if item_sub.media_type != CinemaMediaType::Movie && item_sub.season > 1 {
                         tmdb.fetch_season_episodes(tid, item_sub.season)
@@ -751,16 +1010,26 @@ impl AppState {
                 self.cinema_watch_related.set(related);
             }
 
-            // 2. Live couple comments for this title
-            if let Some(supa_c) = supa_opt
-                && let Ok(cm) = supa_c
-                    .load_cinema_comments_for(item_sub.media_type.as_str(), &item_sub.external_id())
-                    .await
-            {
-                self.cinema_watch_comments.set(cm);
+            if let Some(supa_c) = supa_opt {
+                let ext_id = item_sub.external_id();
+                let (cm_res, dm_res) = tokio::join!(
+                    supa_c.load_cinema_comments_for(item_sub.media_type.as_str(), &ext_id),
+                    supa_c.load_cinema_danmaku(
+                        item_sub.media_type.as_str(),
+                        &ext_id,
+                        item_sub.season,
+                        item_sub.episode
+                    ),
+                );
+                if let Ok(cm) = cm_res {
+                    self.cinema_watch_comments.set(cm);
+                }
+                if let Ok(dm) = dm_res {
+                    self.cinema_danmaku_rows.set(dm);
+                }
             }
 
-            // 3. OpenSubtitles v3 -> v2 external auto-subtitle cascade
+            // OpenSubtitles v3 -> v2 external auto-subtitle cascade
             let tracks = tmdb.fetch_external_subtitles(&item_sub).await;
             if let Some(best) = tracks
                 .iter()
@@ -770,6 +1039,13 @@ impl AppState {
                 .cloned()
             {
                 let cues = tmdb.download_subtitle_cues(&best.url).await;
+                if saved_offset.abs() < 0.05 {
+                    let dur_now = (self.cinema_duration_sec)();
+                    if let Some(auto_off) = estimate_intro_offset_sec(&cues, dur_now, runtime_hint)
+                    {
+                        self.cinema_sub_offset_sec.set(auto_off);
+                    }
+                }
                 self.selected_sub_id.set(Some(best.id));
                 self.active_sub_cues.set(cues);
             }

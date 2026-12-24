@@ -6,10 +6,10 @@ use reqwest::Client;
 use savero_core::config::AppConfig;
 use savero_core::models::{
     CallSessionRecord, ChatMessageRecord, ChatRichCard, CinemaCatalogItem, CinemaCommentRow,
-    CinemaMediaType, CinemaPlaybackItem, CinemaWatchProgressRow, CoupleMusicTrackRow,
-    CoupleProfile, CoupleReminderItem, CycleRecord, DailyCheckin, DailyHeartProgressRow,
-    GalleryMemoryItem, LiveKitTokenResponse, MusicListeningStateRow, MusicPlayHistoryRow,
-    MusicPlaylistRow, MusicTrack, WishlistPlace, WorkShiftRecord,
+    CinemaDanmakuRow, CinemaMediaType, CinemaPlaybackItem, CinemaWatchProgressRow,
+    CoupleMusicTrackRow, CoupleProfile, CoupleReminderItem, CycleRecord, DailyCheckin,
+    DailyHeartProgressRow, GalleryMemoryItem, LiveKitTokenResponse, MusicListeningStateRow,
+    MusicPlayHistoryRow, MusicPlaylistRow, MusicTrack, WishlistPlace, WorkShiftRecord,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -655,6 +655,9 @@ impl SupabaseClient {
                 vote_average: vote,
                 genre_ids: Vec::new(),
                 reason_tag: Some("My List".to_owned()),
+                titled_backdrop_url: None,
+                logo_url: None,
+                trailer_youtube_key: None,
             });
         }
         Ok(items)
@@ -754,6 +757,66 @@ impl SupabaseClient {
             .ok_or_else(|| BackendError::ApiStatus {
                 status: 500,
                 body: "empty comment insert".into(),
+            })
+    }
+
+    pub async fn clear_cinema_watch_progress(&self, profile: CoupleProfile) -> BackendResult<()> {
+        let q = format!(
+            "cinema_watch_progress?profile=eq.{}",
+            urlencoding::encode(profile.as_str())
+        );
+        self.delete_req(&q).await
+    }
+
+    // MARK: - Timestamped Floating Chibi Danmaku (`cinema_danmaku_messages`)
+
+    pub async fn load_cinema_danmaku(
+        &self,
+        media_type: &str,
+        external_id: &str,
+        season: i32,
+        episode: i32,
+    ) -> BackendResult<Vec<CinemaDanmakuRow>> {
+        let q = format!(
+            "cinema_danmaku_messages?select=*&media_type=eq.{}&external_id=eq.{}&season=eq.{}&episode=eq.{}&order=video_time_sec.asc&limit=300",
+            urlencoding::encode(media_type),
+            urlencoding::encode(external_id),
+            season.max(1),
+            episode.max(1)
+        );
+        self.get_json(&q).await
+    }
+
+    pub async fn insert_cinema_danmaku(
+        &self,
+        profile: CoupleProfile,
+        item: &CinemaPlaybackItem,
+        video_time_sec: f64,
+        body: &str,
+        mood: &str,
+    ) -> BackendResult<CinemaDanmakuRow> {
+        let payload = serde_json::json!({
+            "profile": profile.as_str(),
+            "media_type": item.media_type.as_str(),
+            "external_id": item.external_id(),
+            "season": item.season.max(1),
+            "episode": item.episode.max(1),
+            "video_time_sec": video_time_sec.max(0.0),
+            "body": body.trim(),
+            "mood": mood,
+        });
+        let rows: Vec<CinemaDanmakuRow> = self
+            .post_json(
+                "cinema_danmaku_messages?select=*",
+                "return=representation",
+                &payload,
+            )
+            .await?;
+        rows.into_iter()
+            .next()
+            .ok_or_else(|| BackendError::ApiStatus {
+                status: 500,
+                body: "empty danmaku insert".into(),
             })
     }
 

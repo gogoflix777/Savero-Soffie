@@ -5,15 +5,26 @@ use directories::ProjectDirs;
 use savero_core::models::{AuthSession, EmbedProviderId, SubtitleAppearance};
 use savero_core::theme::DesktopThemeSettings;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+const fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DesktopPreferences {
     pub theme: DesktopThemeSettings,
     pub subtitle_appearance: SubtitleAppearance,
     pub preferred_provider: EmbedProviderId,
     pub preferred_quality: String,
     pub auto_subtitle_lang: String,
+    #[serde(default = "default_true")]
+    pub prefer_provider_subtitles: bool,
+    #[serde(default = "default_true")]
+    pub danmaku_enabled: bool,
+    #[serde(default)]
+    pub subtitle_offsets: HashMap<String, f64>,
 }
 
 impl Default for DesktopPreferences {
@@ -24,6 +35,9 @@ impl Default for DesktopPreferences {
             preferred_provider: EmbedProviderId::Vidfast,
             preferred_quality: "auto".to_owned(),
             auto_subtitle_lang: "id".to_owned(),
+            prefer_provider_subtitles: true,
+            danmaku_enabled: true,
+            subtitle_offsets: HashMap::new(),
         }
     }
 }

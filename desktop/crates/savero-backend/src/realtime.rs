@@ -89,6 +89,7 @@ pub fn spawn_realtime(config: AppConfig, access_token: String) -> RealtimeHandle
                         "call_sessions",
                         "cinema_watch_progress",
                         "cinema_comments",
+                        "cinema_danmaku_messages",
                         "music_listening_state",
                         "daily_checkins",
                         "profile_theme_preferences",

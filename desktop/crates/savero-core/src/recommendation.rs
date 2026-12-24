@@ -77,6 +77,9 @@ mod tests {
                 vote_average: 9.0,
                 genre_ids: vec![18],
                 reason_tag: None,
+                titled_backdrop_url: None,
+                logo_url: None,
+                trailer_youtube_key: None,
             },
             CinemaCatalogItem {
                 tmdb_id: 2,
@@ -89,6 +92,9 @@ mod tests {
                 vote_average: 7.5,
                 genre_ids: vec![18, 10749],
                 reason_tag: None,
+                titled_backdrop_url: None,
+                logo_url: None,
+                trailer_youtube_key: None,
             },
             CinemaCatalogItem {
                 tmdb_id: 3,
@@ -101,6 +107,9 @@ mod tests {
                 vote_average: 8.0,
                 genre_ids: vec![27],
                 reason_tag: None,
+                titled_backdrop_url: None,
+                logo_url: None,
+                trailer_youtube_key: None,
             },
         ];
         let history = vec![CinemaWatchProgressRow {

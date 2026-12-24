@@ -1,11 +1,10 @@
-//! Authentic Spotify Desktop 3-Card Inset Music Workspace:
-//! Col 1: Collapsible "Koleksi Kamu" Library + Partner Activity
-//! Col 2: Main Hub (Sticky Pill Search + Quick-Resume Grid + Square Artwork Shelf + Zero-Bleed Track Table)
-//! Col 3: "Sedang Diputar" Stage [Poster | Vinyl | Synced MV + Frameless Blurred Lyrics + Next in Queue]
+//! Borderless Apple Music × Spotify Desktop Hybrid Workspace (Zero Box-in-Box):
+//! Left hairline Library rail + Borderless Ambient Main Canvas + Sleek Right Now Playing Panel
+//! [Poster | Spinning Vinyl + Tonearm | Synced MV + Frameless Blurred Lyrics + Next in Queue].
 
 use crate::icons::{
-    EqualizerBarsSvg, ICON_CLOCK, ICON_CLOSE, ICON_HEART, ICON_HOME, ICON_LIBRARY, ICON_LIST,
-    ICON_MUSIC, ICON_PLAY, ICON_PLUS, ICON_SEARCH, ICON_USERS, SvgIcon, VinylTonearmSvg,
+    EqualizerBarsSvg, ICON_CLOCK, ICON_CLOSE, ICON_HEART, ICON_HOME, ICON_LIST, ICON_MUSIC,
+    ICON_PLAY, ICON_PLUS, ICON_SEARCH, ICON_USERS, SvgIcon, VinylTonearmSvg,
 };
 use crate::state::AppState;
 use dioxus::prelude::*;
@@ -21,18 +20,10 @@ enum MusicSection {
     Playlist(String),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum LibFilter {
-    All,
-    Playlists,
-    History,
-}
-
 #[component]
 pub fn MusicWorkspaceView() -> Element {
     let mut state = use_context::<AppState>();
     let mut section = use_signal(|| MusicSection::Home);
-    let mut lib_filter = use_signal(|| LibFilter::All);
     let mut search_query = use_signal(String::new);
     let mut search_results = use_signal(Vec::<MusicTrack>::new);
     let mut searching = use_signal(|| false);
@@ -50,7 +41,6 @@ pub fn MusicWorkspaceView() -> Element {
     let lyrics = (state.lyrics)();
     let mv_vid = (state.mv_video_id)();
     let right_open = (state.music_right_open)();
-    let lib_collapsed = (state.music_library_collapsed)();
 
     let mut run_search = move || {
         let q = search_query().trim().to_owned();
@@ -145,16 +135,8 @@ pub fn MusicWorkspaceView() -> Element {
         MusicSection::Playlist(ref n) => n.clone(),
     };
 
-    let layout_class = match (lib_collapsed, right_open) {
-        (false, true) => "sp-layout",
-        (true, true) => "sp-layout lib-collapsed",
-        (false, false) => "sp-layout no-right",
-        (true, false) => "sp-layout lib-collapsed no-right",
-    };
-
     let next_in_queue = queue.get(queue_idx + 1).cloned();
 
-    // Extract unique favorite artists for Spotify Circular Artist Shelf (exact iOS MusicHomeFeedView parity)
     let mut fav_artists: Vec<(String, Option<String>)> = Vec::new();
     for row in couple_tracks.iter() {
         let primary_artist = row
@@ -176,81 +158,41 @@ pub fn MusicWorkspaceView() -> Element {
         }
     }
 
+    let layout_cls = if right_open {
+        "music-shell stage-fade"
+    } else {
+        "music-shell no-right stage-fade"
+    };
+
     rsx! {
-        div { class: "{layout_class} stage-fade",
-            // COLUMN 1: Spotify Desktop "Koleksi Kamu" Card
-            aside { class: "sp-card-panel",
-                div { class: "sp-lib-header",
+        div { class: "{layout_cls}",
+            // LEFT HAIRLINE RAIL: Koleksi & Playlist (no boxed card frame!)
+            aside { class: "music-rail",
+                div { class: "music-rail-section",
+                    span { class: "music-rail-heading", "Koleksi" }
                     button {
-                        class: "sp-lib-title",
-                        title: if lib_collapsed { "Perluas Koleksi Kamu" } else { "Ringkas Koleksi Kamu" },
-                        onclick: move |_| state.music_library_collapsed.set(!lib_collapsed),
-                        SvgIcon { path: ICON_LIBRARY, size: 18 }
-                        if !lib_collapsed {
-                            span { class: "truncate sp-lib-expanded-only", "Koleksi Kamu" }
-                        }
+                        class: if section() == MusicSection::Home { "music-nav-row active" } else { "music-nav-row" },
+                        onclick: move |_| section.set(MusicSection::Home),
+                        SvgIcon { path: ICON_HOME, size: 15 }
+                        span { class: "truncate", "Beranda" }
+                    }
+                    button {
+                        class: if section() == MusicSection::Liked { "music-nav-row active" } else { "music-nav-row" },
+                        onclick: move |_| section.set(MusicSection::Liked),
+                        SvgIcon { path: ICON_HEART, size: 15, filled: true }
+                        span { class: "truncate", "Disukai ({liked_count})" }
+                    }
+                    button {
+                        class: if section() == MusicSection::History { "music-nav-row active" } else { "music-nav-row" },
+                        onclick: move |_| section.set(MusicSection::History),
+                        SvgIcon { path: ICON_CLOCK, size: 15 }
+                        span { class: "truncate", "Riwayat" }
                     }
                 }
 
-                if !lib_collapsed {
-                    div { class: "sp-chip-row sp-lib-expanded-only",
-                        for (flt, lbl) in [
-                            (LibFilter::All, "Semua"),
-                            (LibFilter::Playlists, "Playlist"),
-                            (LibFilter::History, "Riwayat"),
-                        ] {
-                            button {
-                                class: if lib_filter() == flt { "sp-pill active" } else { "sp-pill" },
-                                onclick: move |_| lib_filter.set(flt),
-                                "{lbl}"
-                            }
-                        }
-                    }
-                }
-
-                div { class: "sp-lib-scroll",
-                    // Liked Songs Pin
-                    if lib_filter() != LibFilter::History {
-                        button {
-                            class: if section() == MusicSection::Liked { "sp-lib-row active" } else { "sp-lib-row" },
-                            title: "Lagu Disukai",
-                            onclick: move |_| section.set(MusicSection::Liked),
-                            div { class: "sp-lib-thumb liked",
-                                SvgIcon { path: ICON_HEART, size: 18, filled: true }
-                            }
-                            if !lib_collapsed {
-                                div { class: "sp-lib-expanded-only", style: "min-width:0;flex:1;",
-                                    div { class: "truncate", style: "font-size:13px;font-weight:500;", "Lagu Disukai" }
-                                    div { class: "truncate tnum", style: "font-size:11px;color:var(--muted-ink);",
-                                        "Playlist · {liked_count} lagu"
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Recently Played Pin
-                    if lib_filter() != LibFilter::Playlists {
-                        button {
-                            class: if section() == MusicSection::History { "sp-lib-row active" } else { "sp-lib-row" },
-                            title: "Riwayat Putar",
-                            onclick: move |_| section.set(MusicSection::History),
-                            div { class: "sp-lib-thumb",
-                                SvgIcon { path: ICON_CLOCK, size: 17 }
-                            }
-                            if !lib_collapsed {
-                                div { class: "sp-lib-expanded-only", style: "min-width:0;flex:1;",
-                                    div { class: "truncate", style: "font-size:13px;font-weight:500;", "Baru Saja Diputar" }
-                                    div { class: "truncate tnum", style: "font-size:11px;color:var(--muted-ink);",
-                                        "Riwayat · {history.len()} lagu"
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Couple Playlists
-                    if lib_filter() != LibFilter::History {
+                if !playlists.is_empty() {
+                    div { class: "music-rail-section",
+                        span { class: "music-rail-heading", "Playlist Berdua" }
                         for pl in playlists.iter() {
                             {
                                 let pl_name = pl.name.clone();
@@ -258,18 +200,10 @@ pub fn MusicWorkspaceView() -> Element {
                                 rsx! {
                                     button {
                                         key: "{pl.id}",
-                                        class: if active { "sp-lib-row active" } else { "sp-lib-row" },
-                                        title: "{pl.name}",
+                                        class: if active { "music-nav-row active" } else { "music-nav-row" },
                                         onclick: move |_| section.set(MusicSection::Playlist(pl_name.clone())),
-                                        div { class: "sp-lib-thumb",
-                                            SvgIcon { path: ICON_LIST, size: 17 }
-                                        }
-                                        if !lib_collapsed {
-                                            div { class: "sp-lib-expanded-only", style: "min-width:0;flex:1;",
-                                                div { class: "truncate", style: "font-size:13px;font-weight:500;", "{pl.name}" }
-                                                div { class: "truncate", style: "font-size:11px;color:var(--muted-ink);", "Playlist Berdua" }
-                                            }
-                                        }
+                                        SvgIcon { path: ICON_LIST, size: 14 }
+                                        span { class: "truncate", "{pl.name}" }
                                     }
                                 }
                             }
@@ -277,52 +211,46 @@ pub fn MusicWorkspaceView() -> Element {
                     }
                 }
 
-                // Partner Live Listening Activity Card
-                if !lib_collapsed {
-                    if let Some(p_now) = &partner_now {
-                        {
-                            let track_join = MusicTrack {
-                                id: p_now.youtube_video_id.clone(),
-                                youtube_video_id: Some(p_now.youtube_video_id.clone()),
-                                title: p_now.title.clone(),
-                                artist: p_now.artist.clone(),
-                                album: p_now.album.clone(),
-                                duration_seconds: p_now.duration_seconds,
-                                artwork_url: p_now.artwork_url.clone(),
-                            };
-                            rsx! {
-                                div { class: "sp-partner-box sp-lib-expanded-only",
-                                    div { style: "display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:var(--secondary-ink);",
-                                        div { style: "display:flex;align-items:center;gap:6px;min-width:0;",
-                                            span { class: if p_now.is_playing { "presence-dot" } else { "presence-dot offline" } }
-                                            span { class: "truncate", "{p_now.profile} mendengar" }
-                                        }
-                                        if p_now.is_playing {
-                                            EqualizerBarsSvg { size: 11 }
-                                        }
+                if let Some(p_now) = &partner_now {
+                    {
+                        let track_join = MusicTrack {
+                            id: p_now.youtube_video_id.clone(),
+                            youtube_video_id: Some(p_now.youtube_video_id.clone()),
+                            title: p_now.title.clone(),
+                            artist: p_now.artist.clone(),
+                            album: p_now.album.clone(),
+                            duration_seconds: p_now.duration_seconds,
+                            artwork_url: p_now.artwork_url.clone(),
+                        };
+                        rsx! {
+                            div { class: "music-partner-strip",
+                                div { style: "display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:var(--secondary-ink);",
+                                    div { style: "display:flex;align-items:center;gap:6px;min-width:0;",
+                                        span { class: if p_now.is_playing { "presence-dot" } else { "presence-dot offline" } }
+                                        span { class: "truncate", "{p_now.profile}" }
                                     }
-                                    div { style: "display:flex;align-items:center;gap:8px;min-width:0;",
-                                        if let Some(art) = &p_now.artwork_url {
-                                            img {
-                                                src: "{art}",
-                                                style: "width:36px;height:36px;border-radius:6px;object-fit:cover;flex-shrink:0;",
-                                            }
-                                        }
-                                        div { style: "min-width:0;flex:1;",
-                                            div { class: "truncate", style: "font-size:12px;font-weight:500;", "{p_now.title}" }
-                                            div { class: "truncate", style: "font-size:11px;color:var(--muted-ink);", "{p_now.artist}" }
-                                        }
+                                    if p_now.is_playing {
+                                        EqualizerBarsSvg { size: 11 }
                                     }
-                                    button {
-                                        class: "btn-secondary",
-                                        style: "height:30px;font-size:12px;width:100%;",
-                                        onclick: move |_| {
-                                            state.is_jam_active.set(true);
-                                            state.play_track(track_join.clone(), false);
-                                        },
-                                        SvgIcon { path: ICON_USERS, size: 13 }
-                                        "Ikut Dengar"
+                                }
+                                div { style: "display:flex;align-items:center;gap:8px;min-width:0;",
+                                    if let Some(art) = &p_now.artwork_url {
+                                        img { src: "{art}", style: "width:34px;height:34px;border-radius:6px;object-fit:cover;flex-shrink:0;" }
                                     }
+                                    div { style: "min-width:0;flex:1;",
+                                        div { class: "truncate", style: "font-size:12px;font-weight:500;", "{p_now.title}" }
+                                        div { class: "truncate", style: "font-size:11px;color:var(--muted-ink);", "{p_now.artist}" }
+                                    }
+                                }
+                                button {
+                                    class: "btn-secondary",
+                                    style: "height:28px;font-size:11px;width:100%;border-radius:999px;",
+                                    onclick: move |_| {
+                                        state.is_jam_active.set(true);
+                                        state.play_track(track_join.clone(), false);
+                                    },
+                                    SvgIcon { path: ICON_USERS, size: 12 }
+                                    "Ikut Dengar"
                                 }
                             }
                         }
@@ -330,321 +258,250 @@ pub fn MusicWorkspaceView() -> Element {
                 }
             }
 
-            // COLUMN 2: Spotify Desktop Main Hub Card
-            section { class: "sp-card-panel",
-                div { class: "sp-main",
-                    // Sticky Frosted Spotify Header Bar (Home Circle + Pill Search + Filter Pills)
-                    div { class: "sp-sticky-top",
-                        div { class: "sp-search-bar",
-                            button {
-                                class: if section() == MusicSection::Home { "icon-btn active" } else { "icon-btn" },
-                                style: "border-radius:50%;background:var(--surface2);",
-                                title: "Beranda Musik",
-                                onclick: move |_| section.set(MusicSection::Home),
-                                SvgIcon { path: ICON_HOME, size: 16 }
-                            }
-                            div { class: "search-box", style: "flex:1;",
-                                button {
-                                    class: "icon-btn",
-                                    style: "width:22px;height:22px;",
-                                    title: "Cari lagu",
-                                    disabled: searching(),
-                                    onclick: move |_| run_search(),
-                                    SvgIcon { path: ICON_SEARCH, size: 14 }
-                                }
-                                input {
-                                    placeholder: "Apa yang ingin kamu putar?",
-                                    value: "{search_query}",
-                                    oninput: move |ev| search_query.set(ev.value()),
-                                    onkeydown: move |ev| {
-                                        if ev.key() == Key::Enter {
-                                            run_search();
-                                        }
-                                    },
-                                }
-                                if searching() {
-                                    div { class: "spinner", style: "width:14px;height:14px;" }
-                                } else if !search_query().is_empty() {
-                                    button {
-                                        class: "icon-btn",
-                                        style: "width:22px;height:22px;",
-                                        onclick: move |_| {
-                                            search_query.set(String::new());
-                                            search_results.set(Vec::new());
-                                            section.set(MusicSection::Home);
-                                        },
-                                        SvgIcon { path: ICON_CLOSE, size: 12 }
-                                    }
-                                }
-                            }
+            // CENTER: Borderless Ambient Canvas
+            section { class: "music-main",
+                div { class: "music-top-search",
+                    div { class: "search-box", style: "flex:1;max-width:460px;height:38px;",
+                        button {
+                            class: "icon-btn",
+                            style: "width:22px;height:22px;",
+                            disabled: searching(),
+                            onclick: move |_| run_search(),
+                            SvgIcon { path: ICON_SEARCH, size: 14 }
                         }
-
-                        div { style: "display:flex;align-items:center;gap:6px;",
+                        input {
+                            placeholder: "Cari lagu, artis, atau album",
+                            value: "{search_query}",
+                            oninput: move |ev| search_query.set(ev.value()),
+                            onkeydown: move |ev| {
+                                if ev.key() == Key::Enter {
+                                    run_search();
+                                }
+                            },
+                        }
+                        if searching() {
+                            div { class: "spinner", style: "width:14px;height:14px;" }
+                        } else if !search_query().is_empty() {
                             button {
-                                class: if section() == MusicSection::Home { "sp-pill active" } else { "sp-pill" },
-                                onclick: move |_| section.set(MusicSection::Home),
-                                "Semua"
-                            }
-                            button {
-                                class: if section() == MusicSection::Liked { "sp-pill active" } else { "sp-pill" },
-                                onclick: move |_| section.set(MusicSection::Liked),
-                                "Disukai"
-                            }
-                            button {
-                                class: if section() == MusicSection::History { "sp-pill active" } else { "sp-pill" },
-                                onclick: move |_| section.set(MusicSection::History),
-                                "Riwayat"
+                                class: "icon-btn",
+                                style: "width:22px;height:22px;",
+                                onclick: move |_| {
+                                    search_query.set(String::new());
+                                    search_results.set(Vec::new());
+                                    section.set(MusicSection::Home);
+                                },
+                                SvgIcon { path: ICON_CLOSE, size: 12 }
                             }
                         }
                     }
 
-                    // Main Hub Body
-                    div { class: "sp-content-body",
-                        // Live Partner / Listen Together Banner (Exact iOS MusicHomeFeedView.swift parity)
-                        if section() == MusicSection::Home {
-                            if let Some(p_now) = &partner_now {
+                    div { style: "display:flex;align-items:center;gap:6px;",
+                        button {
+                            class: if section() == MusicSection::Home { "sp-pill active" } else { "sp-pill" },
+                            onclick: move |_| section.set(MusicSection::Home),
+                            "Semua"
+                        }
+                        button {
+                            class: if section() == MusicSection::Liked { "sp-pill active" } else { "sp-pill" },
+                            onclick: move |_| section.set(MusicSection::Liked),
+                            "Disukai"
+                        }
+                        button {
+                            class: if section() == MusicSection::History { "sp-pill active" } else { "sp-pill" },
+                            onclick: move |_| section.set(MusicSection::History),
+                            "Riwayat"
+                        }
+                    }
+                }
+
+                div { class: "music-body",
+                    // Quick Resume Grid (borderless tinted tiles)
+                    if section() == MusicSection::Home && !couple_tracks.is_empty() {
+                        div { class: "sp-quick-grid",
+                            for (idx, row) in couple_tracks.iter().take(6).enumerate() {
                                 {
-                                    let p_track = MusicTrack {
-                                        id: p_now.youtube_video_id.clone(),
-                                        youtube_video_id: Some(p_now.youtube_video_id.clone()),
-                                        title: p_now.title.clone(),
-                                        artist: p_now.artist.clone(),
-                                        album: p_now.album.clone(),
-                                        duration_seconds: p_now.duration_seconds,
-                                        artwork_url: p_now.artwork_url.clone(),
-                                    };
+                                    let tracks_all: Vec<MusicTrack> = couple_tracks.iter().map(|r| r.to_track()).collect();
                                     rsx! {
-                                        div { class: "sp-live-banner anim-enter",
-                                            div { style: "position:relative;width:44px;height:44px;border-radius:8px;overflow:hidden;flex-shrink:0;background:var(--surface2);",
-                                                if let Some(art) = &p_now.artwork_url {
-                                                    img { src: "{art}", style: "width:100%;height:100%;object-fit:cover;" }
-                                                }
-                                                if p_now.is_playing {
-                                                    div { style: "position:absolute;inset:0;background:rgba(0,0,0,0.38);display:flex;align-items:center;justify-content:center;",
-                                                        EqualizerBarsSvg { size: 13 }
-                                                    }
-                                                }
-                                            }
-                                            div { style: "min-width:0;flex:1;display:flex;flex-direction:column;gap:2px;",
-                                                div { style: "display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:var(--accent);",
-                                                    span { class: if p_now.is_playing { "presence-dot" } else { "presence-dot offline" } }
-                                                    span {
-                                                        if p_now.is_playing {
-                                                            "{p_now.profile} sedang memutar"
-                                                        } else {
-                                                            "Terakhir diputar {p_now.profile}"
-                                                        }
-                                                    }
-                                                }
-                                                span { class: "truncate", style: "font-size:13px;font-weight:500;",
-                                                    "{p_now.title} · {p_now.artist}"
+                                        button {
+                                            key: "q-{row.id}",
+                                            class: "sp-quick-card",
+                                            onclick: move |_| play_from_list(tracks_all.clone(), idx),
+                                            if let Some(art) = &row.artwork_url {
+                                                img { class: "sp-quick-art", src: "{art}" }
+                                            } else {
+                                                div { class: "sp-quick-art",
+                                                    SvgIcon { path: ICON_MUSIC, size: 18 }
                                                 }
                                             }
-                                            button {
-                                                class: if p_now.is_playing { "btn-primary" } else { "btn-secondary" },
-                                                style: "height:32px;padding:0 14px;border-radius:999px;font-size:12px;",
-                                                onclick: move |_| {
-                                                    state.is_jam_active.set(true);
-                                                    state.play_track(p_track.clone(), false);
-                                                    state.show_toast("Bergabung Listen Together");
-                                                },
-                                                if p_now.is_playing { "Gabung" } else { "Putar" }
+                                            div { style: "min-width:0;flex:1;",
+                                                div { class: "truncate", style: "font-size:13px;font-weight:600;", "{row.title}" }
+                                                div { class: "truncate", style: "font-size:11px;color:var(--secondary-ink);", "{row.artist}" }
+                                            }
+                                            span { class: "sp-fab-play",
+                                                SvgIcon { path: ICON_PLAY, size: 14, filled: true }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
+                    }
 
-                        // Home Quick-Resume 2x3 Spotify Grid
-                        if section() == MusicSection::Home && !couple_tracks.is_empty() {
-                            div { class: "sp-quick-grid",
-                                for (idx, row) in couple_tracks.iter().take(6).enumerate() {
+                    // Recently Played Square Artwork Shelf
+                    if section() == MusicSection::Home && !history_tracks.is_empty() {
+                        div { style: "display:flex;flex-direction:column;gap:12px;min-width:0;",
+                            h2 { class: "atv-row-title", "Baru Saja Diputar" }
+                            div { class: "sp-shelf",
+                                for (idx, tr) in history_tracks.iter().take(10).enumerate() {
                                     {
-                                        let tracks_all: Vec<MusicTrack> = couple_tracks.iter().map(|r| r.to_track()).collect();
+                                        let list_clone = history_tracks.clone();
                                         rsx! {
                                             button {
-                                                key: "q-{row.id}",
-                                                class: "sp-quick-card",
-                                                onclick: move |_| play_from_list(tracks_all.clone(), idx),
-                                                if let Some(art) = &row.artwork_url {
-                                                    img { class: "sp-quick-art", src: "{art}" }
-                                                } else {
-                                                    div { class: "sp-quick-art",
-                                                        SvgIcon { path: ICON_MUSIC, size: 18 }
-                                                    }
-                                                }
-                                                div { style: "min-width:0;flex:1;",
-                                                    div { class: "truncate", style: "font-size:13px;font-weight:600;", "{row.title}" }
-                                                    div { class: "truncate", style: "font-size:11px;color:var(--secondary-ink);", "{row.artist}" }
-                                                }
-                                                span { class: "sp-fab-play",
-                                                    SvgIcon { path: ICON_PLAY, size: 14, filled: true }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Spotify Square Artwork Shelf (Recently Played)
-                        if section() == MusicSection::Home && !history_tracks.is_empty() {
-                            div { style: "display:flex;flex-direction:column;gap:10px;min-width:0;",
-                                h2 { class: "sp-section-heading", "Baru Saja Diputar" }
-                                div { class: "sp-shelf",
-                                    for (idx, tr) in history_tracks.iter().take(10).enumerate() {
-                                        {
-                                            let list_clone = history_tracks.clone();
-                                            rsx! {
-                                                button {
-                                                    key: "sh-{idx}-{tr.id}",
-                                                    class: "sp-album-card",
-                                                    onclick: move |_| play_from_list(list_clone.clone(), idx),
-                                                    div { class: "sp-album-art-wrap",
-                                                        if let Some(art) = &tr.artwork_url {
-                                                            img { src: "{art}" }
-                                                        } else {
-                                                            div {
-                                                                style: "width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:var(--muted-ink);",
-                                                                SvgIcon { path: ICON_MUSIC, size: 28 }
-                                                            }
-                                                        }
-                                                        span { class: "sp-fab-play",
-                                                            SvgIcon { path: ICON_PLAY, size: 16, filled: true }
-                                                        }
-                                                    }
-                                                    div { style: "width:100%;min-width:0;",
-                                                        div { class: "truncate", style: "font-size:13px;font-weight:500;", "{tr.title}" }
-                                                        div { class: "truncate", style: "font-size:12px;color:var(--secondary-ink);", "{tr.artist}" }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Spotify Circular Favorite Artists Shelf (Exact iOS + Spotify Desktop signature)
-                        if section() == MusicSection::Home && !fav_artists.is_empty() {
-                            div { style: "display:flex;flex-direction:column;gap:10px;min-width:0;",
-                                h2 { class: "sp-section-heading", "Artis Favorit" }
-                                div { class: "sp-shelf",
-                                    for (artist_name, art_opt) in fav_artists.iter() {
-                                        {
-                                            let q_name = artist_name.clone();
-                                            rsx! {
-                                                button {
-                                                    key: "art-{artist_name}",
-                                                    class: "sp-artist-card",
-                                                    onclick: move |_| {
-                                                        search_query.set(q_name.clone());
-                                                        run_search();
-                                                    },
-                                                    div { class: "sp-artist-avatar",
-                                                        if let Some(art) = art_opt {
-                                                            img { src: "{art}" }
-                                                        } else {
-                                                            SvgIcon { path: ICON_MUSIC, size: 24 }
-                                                        }
-                                                    }
-                                                    span { class: "truncate", style: "font-size:13px;font-weight:500;text-align:center;", "{artist_name}" }
-                                                    span { style: "font-size:11px;color:var(--muted-ink);", "Artis" }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Section Heading + Zero-Bleed Spotify Track Table
-                        div { style: "display:flex;flex-direction:column;gap:10px;min-width:0;",
-                            h2 { class: "sp-section-heading", "{section_title}" }
-
-                            div { class: "sp-track-table",
-                                if display_tracks.is_empty() {
-                                    div {
-                                        style: "padding:40px 20px;text-align:center;color:var(--muted-ink);font-size:13px;",
-                                        if searching() {
-                                            "Mencari lagu di YouTube Music..."
-                                        } else {
-                                            "Belum ada lagu di daftar ini. Cari judul lagu atau artis di kolom atas."
-                                        }
-                                    }
-                                } else {
-                                    div { class: "sp-track-head",
-                                        span { style: "text-align:center;", "#" }
-                                        span {}
-                                        span { "Judul" }
-                                        span { class: "sp-track-artist-col", "Artis" }
-                                        span { style: "text-align:right;", "Durasi" }
-                                        span {}
-                                    }
-                                    for (idx, tr) in display_tracks.iter().enumerate() {
-                                        {
-                                            let is_cur = current_track
-                                                .as_ref()
-                                                .is_some_and(|c| c.video_id() == tr.video_id());
-                                            let list_clone = display_tracks.clone();
-                                            let tr_like = tr.clone();
-                                            rsx! {
-                                                div {
-                                                    key: "tr-{idx}-{tr.id}",
-                                                    class: if is_cur { "sp-track-row playing" } else { "sp-track-row" },
-                                                    onclick: move |_| play_from_list(list_clone.clone(), idx),
-                                                    div { class: "sp-row-num tnum",
-                                                        if is_cur && is_playing {
-                                                            EqualizerBarsSvg { size: 13 }
-                                                        } else {
-                                                            span {
-                                                                class: "sp-row-idx",
-                                                                style: if is_cur { "color:var(--accent);font-weight:600;" } else { "" },
-                                                                "{idx + 1}"
-                                                            }
-                                                            span { class: "sp-row-play-hover",
-                                                                SvgIcon { path: ICON_PLAY, size: 13, filled: true }
-                                                            }
-                                                        }
-                                                    }
+                                                key: "sh-{idx}-{tr.id}",
+                                                class: "sp-album-card",
+                                                onclick: move |_| play_from_list(list_clone.clone(), idx),
+                                                div { class: "sp-album-art-wrap",
                                                     if let Some(art) = &tr.artwork_url {
-                                                        img { class: "sp-track-cover", src: "{art}" }
+                                                        img { src: "{art}" }
                                                     } else {
                                                         div {
-                                                            class: "sp-track-cover",
-                                                            style: "display:flex;align-items:center;justify-content:center;color:var(--muted-ink);",
-                                                            SvgIcon { path: ICON_MUSIC, size: 15 }
+                                                            style: "width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:var(--muted-ink);",
+                                                            SvgIcon { path: ICON_MUSIC, size: 28 }
                                                         }
                                                     }
-                                                    div { style: "min-width:0;display:flex;flex-direction:column;gap:1px;",
+                                                    span { class: "sp-fab-play",
+                                                        SvgIcon { path: ICON_PLAY, size: 16, filled: true }
+                                                    }
+                                                }
+                                                div { style: "width:100%;min-width:0;",
+                                                    div { class: "truncate", style: "font-size:13px;font-weight:500;", "{tr.title}" }
+                                                    div { class: "truncate", style: "font-size:12px;color:var(--secondary-ink);", "{tr.artist}" }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Circular Favorite Artists Shelf
+                    if section() == MusicSection::Home && !fav_artists.is_empty() {
+                        div { style: "display:flex;flex-direction:column;gap:12px;min-width:0;",
+                            h2 { class: "atv-row-title", "Artis Favorit" }
+                            div { class: "sp-shelf",
+                                for (artist_name, art_opt) in fav_artists.iter() {
+                                    {
+                                        let q_name = artist_name.clone();
+                                        rsx! {
+                                            button {
+                                                key: "art-{artist_name}",
+                                                class: "sp-artist-card",
+                                                onclick: move |_| {
+                                                    search_query.set(q_name.clone());
+                                                    run_search();
+                                                },
+                                                div { class: "sp-artist-avatar",
+                                                    if let Some(art) = art_opt {
+                                                        img { src: "{art}" }
+                                                    } else {
+                                                        SvgIcon { path: ICON_MUSIC, size: 24 }
+                                                    }
+                                                }
+                                                span { class: "truncate", style: "font-size:13px;font-weight:500;text-align:center;", "{artist_name}" }
+                                                span { style: "font-size:11px;color:var(--muted-ink);", "Artis" }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Borderless Hairline Track Table
+                    div { style: "display:flex;flex-direction:column;gap:10px;min-width:0;",
+                        h2 { class: "atv-row-title", "{section_title}" }
+                        div { class: "sp-track-table",
+                            if display_tracks.is_empty() {
+                                div {
+                                    style: "padding:36px 0;color:var(--muted-ink);font-size:13px;",
+                                    if searching() {
+                                        "Mencari lagu di YouTube Music..."
+                                    } else {
+                                        "Belum ada lagu di daftar ini."
+                                    }
+                                }
+                            } else {
+                                div { class: "sp-track-head",
+                                    span { style: "text-align:center;", "#" }
+                                    span {}
+                                    span { "Judul" }
+                                    span { class: "sp-track-artist-col", "Artis" }
+                                    span { style: "text-align:right;", "Durasi" }
+                                    span {}
+                                }
+                                for (idx, tr) in display_tracks.iter().enumerate() {
+                                    {
+                                        let is_cur = current_track
+                                            .as_ref()
+                                            .is_some_and(|c| c.video_id() == tr.video_id());
+                                        let list_clone = display_tracks.clone();
+                                        let tr_like = tr.clone();
+                                        rsx! {
+                                            div {
+                                                key: "tr-{idx}-{tr.id}",
+                                                class: if is_cur { "sp-track-row playing" } else { "sp-track-row" },
+                                                onclick: move |_| play_from_list(list_clone.clone(), idx),
+                                                div { class: "sp-row-num tnum",
+                                                    if is_cur && is_playing {
+                                                        EqualizerBarsSvg { size: 13 }
+                                                    } else {
                                                         span {
-                                                            class: "truncate",
-                                                            style: if is_cur {
-                                                                "font-size:13px;font-weight:600;color:var(--accent);"
-                                                            } else {
-                                                                "font-size:13px;font-weight:500;"
-                                                            },
-                                                            "{tr.title}"
+                                                            class: "sp-row-idx",
+                                                            style: if is_cur { "color:var(--accent);font-weight:600;" } else { "" },
+                                                            "{idx + 1}"
                                                         }
-                                                        span { class: "sp-track-sub-artist", "{tr.artist}" }
+                                                        span { class: "sp-row-play-hover",
+                                                            SvgIcon { path: ICON_PLAY, size: 13, filled: true }
+                                                        }
                                                     }
-                                                    span { class: "sp-track-artist-col", "{tr.artist}" }
+                                                }
+                                                if let Some(art) = &tr.artwork_url {
+                                                    img { class: "sp-track-cover", src: "{art}" }
+                                                } else {
+                                                    div {
+                                                        class: "sp-track-cover",
+                                                        style: "display:flex;align-items:center;justify-content:center;color:var(--muted-ink);",
+                                                        SvgIcon { path: ICON_MUSIC, size: 15 }
+                                                    }
+                                                }
+                                                div { style: "min-width:0;display:flex;flex-direction:column;gap:1px;",
                                                     span {
-                                                        class: "tnum",
-                                                        style: "font-size:12px;color:var(--muted-ink);text-align:right;",
-                                                        "{format_mm_ss(tr.duration_seconds)}"
-                                                    }
-                                                    button {
-                                                        class: "icon-btn",
-                                                        style: "width:28px;height:28px;",
-                                                        title: "Simpan ke Lagu Disukai",
-                                                        onclick: move |ev| {
-                                                            ev.stop_propagation();
-                                                            save_to_liked(tr_like.clone());
+                                                        class: "truncate",
+                                                        style: if is_cur {
+                                                            "font-size:13px;font-weight:600;color:var(--accent);"
+                                                        } else {
+                                                            "font-size:13px;font-weight:500;"
                                                         },
-                                                        SvgIcon { path: ICON_PLUS, size: 14 }
+                                                        "{tr.title}"
                                                     }
+                                                    span { class: "sp-track-sub-artist", "{tr.artist}" }
+                                                }
+                                                span { class: "sp-track-artist-col", "{tr.artist}" }
+                                                span {
+                                                    class: "tnum",
+                                                    style: "font-size:12px;color:var(--muted-ink);text-align:right;",
+                                                    "{format_mm_ss(tr.duration_seconds)}"
+                                                }
+                                                button {
+                                                    class: "icon-btn",
+                                                    style: "width:28px;height:28px;",
+                                                    title: "Simpan ke Lagu Disukai",
+                                                    onclick: move |ev| {
+                                                        ev.stop_propagation();
+                                                        save_to_liked(tr_like.clone());
+                                                    },
+                                                    SvgIcon { path: ICON_PLUS, size: 14 }
                                                 }
                                             }
                                         }
@@ -656,9 +513,9 @@ pub fn MusicWorkspaceView() -> Element {
                 }
             }
 
-            // COLUMN 3: Spotify Desktop "Sedang Diputar" Card [Poster | Vinyl | Synced MV + Frameless Blurred Lyrics + Next in Queue]
+            // RIGHT HAIRLINE PANEL: Sedang Diputar [Poster | Vinyl | Synced MV + Frameless Blurred Lyrics]
             if right_open {
-                aside { class: "sp-card-panel sp-right-panel",
+                aside { class: "music-np-rail",
                     div { class: "sp-right-header",
                         span { style: "font-size:13px;font-weight:600;", "Sedang Diputar" }
                         button {
@@ -725,11 +582,11 @@ pub fn MusicWorkspaceView() -> Element {
                                 );
                                 rsx! {
                                     div {
-                                        style: "width:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#000;border:1px solid var(--separator);",
+                                        style: "width:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#000;",
                                         iframe {
                                             key: "mv-{mv_id}",
                                             src: "{mv_url}",
-                                            style: "width:100%;height:100%;border:none;",
+                                            style: "width:116%;height:116%;margin-left:-8%;margin-top:-8%;border:none;",
                                             allow: "autoplay; encrypted-media",
                                         }
                                     }
@@ -792,23 +649,23 @@ pub fn MusicWorkspaceView() -> Element {
                             }
                         }
 
-                        // Next in Queue Preview Card (Spotify Desktop signature)
                         if let Some(next_tr) = next_in_queue {
-                            div { class: "sp-next-queue-card",
+                            div { style: "padding-top:12px;border-top:1px solid var(--separator);display:flex;flex-direction:column;gap:8px;",
                                 span { style: "font-size:11px;font-weight:500;color:var(--muted-ink);",
                                     "Berikutnya di antrean"
                                 }
                                 button {
-                                    style: "display:flex;align-items:center;gap:10px;width:100%;text-align:left;",
+                                    style: "display:flex;align-items:center;gap:10px;text-align:left;min-width:0;",
                                     onclick: move |_| {
-                                        state.queue_index.set(queue_idx + 1);
-                                        state.play_track(next_tr.clone(), true);
+                                        let q = (state.queue)();
+                                        let next_i = (state.queue_index)() + 1;
+                                        if let Some(t) = q.get(next_i).cloned() {
+                                            state.queue_index.set(next_i);
+                                            state.play_track(t, true);
+                                        }
                                     },
                                     if let Some(art) = &next_tr.artwork_url {
-                                        img {
-                                            src: "{art}",
-                                            style: "width:38px;height:38px;border-radius:6px;object-fit:cover;flex-shrink:0;",
-                                        }
+                                        img { src: "{art}", style: "width:36px;height:36px;border-radius:6px;object-fit:cover;flex-shrink:0;" }
                                     }
                                     div { style: "min-width:0;flex:1;",
                                         div { class: "truncate", style: "font-size:13px;font-weight:500;", "{next_tr.title}" }
@@ -819,9 +676,8 @@ pub fn MusicWorkspaceView() -> Element {
                         }
                     } else {
                         div {
-                            style: "flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:var(--muted-ink);text-align:center;padding:24px 8px;",
-                            SvgIcon { path: ICON_MUSIC, size: 28 }
-                            span { style: "font-size:13px;", "Putar lagu untuk menampilkan Vinyl, MV & Lirik" }
+                            style: "margin:auto;text-align:center;color:var(--muted-ink);font-size:13px;padding:24px 12px;",
+                            "Pilih lagu untuk melihat Vinyl, MV resmi, dan lirik sinkron."
                         }
                     }
                 }

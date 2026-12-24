@@ -6,11 +6,12 @@ use dioxus::prelude::*;
 use savero_backend::supabase::MorningBriefingResponse;
 use savero_core::models::{
     AuthSession, ChatMessageRecord, ChatRichCard, CinemaCastMember, CinemaCatalogItem,
-    CinemaCommentRow, CinemaEpisodeItem, CinemaMediaType, CinemaPlaybackItem, CinemaTitleDetail,
-    CinemaWatchProgressRow, CoupleMusicTrackRow, CoupleProfile, CoupleReminderItem, CycleRecord,
-    DailyCheckin, DailyHeartProgressRow, DesktopTab, GalleryMemoryItem, LyricLine,
-    MusicListeningStateRow, MusicPlayHistoryRow, MusicPlayerSkin, MusicPlaylistRow, MusicTrack,
-    SyncedLyricsResult, WishlistPlace, WorkShiftRecord,
+    CinemaCommentRow, CinemaDanmakuRow, CinemaEpisodeItem, CinemaMediaType, CinemaPlaybackItem,
+    CinemaTitleDetail, CinemaWatchProgressRow, CoupleMusicTrackRow, CoupleProfile,
+    CoupleReminderItem, CycleRecord, DailyCheckin, DailyHeartProgressRow, DesktopTab,
+    EmbedProviderId, GalleryMemoryItem, LyricLine, MusicListeningStateRow, MusicPlayHistoryRow,
+    MusicPlayerSkin, MusicPlaylistRow, MusicTrack, ProviderHealth, SyncedLyricsResult,
+    WishlistPlace, WorkShiftRecord,
 };
 use std::collections::HashMap;
 
@@ -57,6 +58,11 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
     {
         let mut p = (state.prefs)();
         p.theme.preset_id = preset.trim().to_owned();
+        p.theme.custom_primary_hex = None;
+        p.theme.custom_accent_hex = None;
+        p.theme.custom_secondary_hex = None;
+        p.theme.use_custom_surface = false;
+        p.theme.custom_surface_hex = None;
         state.prefs.set(p);
     }
     if let Ok(wp) = std::env::var("SAVERO_UI_WALLPAPER")
@@ -357,6 +363,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             vote_average: 8.7,
             genre_ids: vec![12, 18, 878],
             reason_tag: Some("Pilihan Berdua".to_owned()),
+            titled_backdrop_url: None,
+            logo_url: None,
+            trailer_youtube_key: None,
         },
         CinemaCatalogItem {
             tmdb_id: 693134,
@@ -369,6 +378,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             vote_average: 8.3,
             genre_ids: vec![878, 12],
             reason_tag: None,
+            titled_backdrop_url: None,
+            logo_url: None,
+            trailer_youtube_key: None,
         },
         CinemaCatalogItem {
             tmdb_id: 940551,
@@ -381,6 +393,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             vote_average: 7.9,
             genre_ids: vec![18, 10749],
             reason_tag: None,
+            titled_backdrop_url: None,
+            logo_url: None,
+            trailer_youtube_key: None,
         },
         CinemaCatalogItem {
             tmdb_id: 372058,
@@ -393,6 +408,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             vote_average: 8.5,
             genre_ids: vec![16, 10749],
             reason_tag: None,
+            titled_backdrop_url: None,
+            logo_url: None,
+            trailer_youtube_key: None,
         },
         CinemaCatalogItem {
             tmdb_id: 508947,
@@ -405,6 +423,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             vote_average: 8.0,
             genre_ids: vec![18, 10749, 10402],
             reason_tag: None,
+            titled_backdrop_url: None,
+            logo_url: None,
+            trailer_youtube_key: None,
         },
         CinemaCatalogItem {
             tmdb_id: 129,
@@ -417,6 +438,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             vote_average: 8.5,
             genre_ids: vec![16, 14],
             reason_tag: None,
+            titled_backdrop_url: None,
+            logo_url: None,
+            trailer_youtube_key: None,
         },
     ];
     let series = vec![
@@ -431,6 +455,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             vote_average: 8.6,
             genre_ids: vec![18, 10765],
             reason_tag: None,
+            titled_backdrop_url: None,
+            logo_url: None,
+            trailer_youtube_key: None,
         },
         CinemaCatalogItem {
             tmdb_id: 95396,
@@ -443,6 +470,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             vote_average: 8.4,
             genre_ids: vec![18, 9648, 10765],
             reason_tag: None,
+            titled_backdrop_url: None,
+            logo_url: None,
+            trailer_youtube_key: None,
         },
         CinemaCatalogItem {
             tmdb_id: 136315,
@@ -455,8 +485,33 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             vote_average: 8.3,
             genre_ids: vec![18, 35],
             reason_tag: None,
+            titled_backdrop_url: None,
+            logo_url: None,
+            trailer_youtube_key: None,
         },
     ];
+    state.provider_health.set(vec![
+        ProviderHealth {
+            provider: EmbedProviderId::Vidfast,
+            ping_ms: Some(46),
+            ok: true,
+        },
+        ProviderHealth {
+            provider: EmbedProviderId::Vidcore,
+            ping_ms: Some(58),
+            ok: true,
+        },
+        ProviderHealth {
+            provider: EmbedProviderId::Vidlink,
+            ping_ms: Some(74),
+            ok: true,
+        },
+        ProviderHealth {
+            provider: EmbedProviderId::VidsrcMov,
+            ping_ms: Some(89),
+            ok: true,
+        },
+    ]);
     state.trending_movies.set(movies.clone());
     state.trending_tv.set(series.clone());
     state
@@ -668,7 +723,7 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             state.music_right_open.set(true);
         }
         "cinema" => state.active_tab.set(DesktopTab::Cinema),
-        "cinema-watch" => {
+        "cinema-watch" | "cinema-watch-paused" => {
             state.active_tab.set(DesktopTab::Cinema);
             state.cinema_fullscreen.set(false);
             state.cinema_pip_mode.set(false);
@@ -720,7 +775,8 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                 tagline: None,
                 overview: "Dua puluh tahun setelah peradaban modern runtuh, Joel disewa untuk menyelundupkan Ellie keluar dari zona karantina yang ketat.".to_owned(),
                 poster_url: None,
-                backdrop_url: Some(hero_bg),
+                backdrop_url: Some(hero_bg.clone()),
+                logo_url: None,
                 release_year: Some(2023),
                 vote_average: 8.6,
                 runtime_minutes: Some(53),
@@ -753,6 +809,33 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                 body: "Episode 4 tegang banget tapi candaan Ellie bikin ngakak!".to_owned(),
                 created_at: "2026-12-24T13:00:00Z".to_owned(),
             }]);
+            state.cinema_danmaku_enabled.set(true);
+            state.cinema_danmaku_rows.set(vec![
+                CinemaDanmakuRow {
+                    id: "dm1".to_owned(),
+                    profile: "Soffie".to_owned(),
+                    media_type: "tv".to_owned(),
+                    external_id: "tmdb:100088".to_owned(),
+                    season: 1,
+                    episode: 4,
+                    video_time_sec: 1617.5,
+                    body: "OMG adegan ini tegang banget!".to_owned(),
+                    mood: "semangat".to_owned(),
+                    created_at: "2026-12-25T10:00:00Z".to_owned(),
+                },
+                CinemaDanmakuRow {
+                    id: "dm2".to_owned(),
+                    profile: "Savero".to_owned(),
+                    media_type: "tv".to_owned(),
+                    external_id: "tmdb:100088".to_owned(),
+                    season: 1,
+                    episode: 4,
+                    video_time_sec: 1615.0,
+                    body: "Candaan Ellie selalu masuk di momen kritis haha".to_owned(),
+                    mood: "bahagia".to_owned(),
+                    created_at: "2026-12-25T10:00:05Z".to_owned(),
+                },
+            ]);
             state.active_playback.set(Some(CinemaPlaybackItem {
                 media_type: CinemaMediaType::Tv,
                 tmdb_id: Some(100088),
@@ -760,8 +843,11 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                 mal_id: None,
                 title: "The Last of Us".to_owned(),
                 poster_path: None,
-                backdrop_path: None,
-                overview: None,
+                backdrop_path: Some(hero_bg),
+                overview: Some(
+                    "Joel dan Ellie menyusuri Kansas City sambil menghindari penyergapan."
+                        .to_owned(),
+                ),
                 season: 1,
                 episode: 4,
                 total_seasons: Some(2),
@@ -769,6 +855,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                 anime_audio: None,
                 start_at_seconds: 1620.0,
             }));
+            if screen == "cinema-watch-paused" {
+                state.cinema_is_paused.set(true);
+            }
         }
         "cinema-detail" => {
             state.active_tab.set(DesktopTab::Cinema);
@@ -781,6 +870,7 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                 overview: "Dua puluh tahun setelah peradaban modern runtuh, Joel disewa untuk menyelundupkan Ellie keluar dari zona karantina yang ketat.".to_owned(),
                 poster_url: None,
                 backdrop_url: Some(hero_bg),
+                logo_url: None,
                 release_year: Some(2023),
                 vote_average: 8.6,
                 runtime_minutes: Some(56),
@@ -816,10 +906,21 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             }));
             state.detail_related.set(movies);
         }
+        "cinema-search" => {
+            state.active_tab.set(DesktopTab::Cinema);
+            state.cinema_search_open.set(true);
+        }
+        "chat-drawer" | "chat" => {
+            state.active_tab.set(DesktopTab::Cinema);
+            state.chat_drawer_open.set(true);
+        }
         "us" => state.active_tab.set(DesktopTab::Us),
         "agenda" => state.active_tab.set(DesktopTab::Agenda),
-        "settings" => state.active_tab.set(DesktopTab::Settings),
-        _ => state.active_tab.set(DesktopTab::Chat),
+        "settings" => {
+            state.active_tab.set(DesktopTab::Cinema);
+            state.settings_open.set(true);
+        }
+        _ => state.active_tab.set(DesktopTab::Cinema),
     }
 
     // If automated DOM overflow/bleed audit output path is provided, run geometry audit after paint
@@ -835,13 +936,13 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                 if (docOverflow > 1) {
                   issues.push({ kind: 'doc_horizontal_overflow', delta: docOverflow });
                 }
-                const all = document.querySelectorAll('button, input, h1, h2, h3, .sp-track-row, .sp-quick-card, .sp-live-banner, .sp-artist-card, .nf-poster-card, .nf-cw-card, .cw-player-box, .cw-utility-bar, .kita-chibi-stage, .studio-chat-preview, .wa-msg-row, .panel-card');
+                const all = document.querySelectorAll('button, input, h1, h2, h3, .sp-track-row, .sp-quick-card, .sp-artist-card, .atv-16x9-card, .atv-cw-card, .cw-player-box, .cw-utility-bar, .kita-chibi-stage, .studio-chat-preview, .wa-msg-row, .editorial-block');
                 for (const el of all) {
-                  if (el.closest('#dx-toast, .dx-toast, [id^="dx-"]')) continue;
+                  if (el.closest('#dx-toast, .dx-toast, [id^="dx-"], .danmaku-layer')) continue;
                   const r = el.getBoundingClientRect();
                   if (r.width === 0 || r.height === 0) continue;
                   if (r.right > window.innerWidth + 2) {
-                    const sc = el.closest('.nf-rail, .sp-shelf, .nf-platform-strip, .sp-chip-row, .nf-nav-links');
+                    const sc = el.closest('.atv-rail, .atv-cast-rail, .atv-poster-rail, .atv-platform-strip, .sp-shelf');
                     if (!sc) {
                       issues.push({
                         kind: 'right_viewport_bleed',

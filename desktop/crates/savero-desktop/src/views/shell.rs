@@ -1,28 +1,30 @@
-//! macOS Sequoia/Tahoe Floating Translucent Shell:
-//! Unified Toolbar + Collapsible Vibrancy Sidebar + Concentric Content Stage
-//! + Authentic Spotify Desktop Full-Width Bottom Playback Deck + LiveKit Call + Cinema PiP.
+//! Borderless Apple TV macOS / 7Movies-Inspired Desktop Shell:
+//! Single Floating Top Navigation Bar ([Cinema | Musik | Kita | Agenda])
+//! + 1-Click Companion Slide-Over Chat Drawer (Soffie & Mimo, expandable 380px <-> 720px)
+//! + macOS Glass Settings Sheet (Avatar Chibi)
+//! + True Fullscreen Cinema Gate (hides titlebar, nav, music bar & drawer completely!)
+//! + Compact Spotify Music Deck + LiveKit Call + Cinema PiP.
 
 use crate::icons::{
-    ICON_CALENDAR, ICON_CHAT, ICON_CINEMA, ICON_CLOSE, ICON_DOWNLOAD, ICON_HEART, ICON_LYRICS,
-    ICON_MAXIMIZE, ICON_MINIMIZE, ICON_MOON, ICON_MUSIC, ICON_PANEL_RIGHT, ICON_PHONE, ICON_REPEAT,
-    ICON_SETTINGS, ICON_SHUFFLE, ICON_SIDEBAR, ICON_SKIP_NEXT, ICON_SKIP_PREV, ICON_SUN,
-    ICON_USERS, ICON_VOLUME, ICON_VOLUME_MUTE, MorphPlayPauseSvg, SvgIcon,
+    ICON_CHAT, ICON_CINEMA, ICON_CLOSE, ICON_DOWNLOAD, ICON_LYRICS, ICON_MAXIMIZE, ICON_MINIMIZE,
+    ICON_MOON, ICON_MUSIC, ICON_PANEL_RIGHT, ICON_PHONE, ICON_REPEAT, ICON_SEARCH, ICON_SHUFFLE,
+    ICON_SKIP_NEXT, ICON_SKIP_PREV, ICON_SUN, ICON_USERS, ICON_VOLUME, ICON_VOLUME_MUTE,
+    MorphPlayPauseSvg, SvgIcon,
 };
 use crate::state::AppState;
-use crate::views::chat::ChatWorkspaceView;
+use crate::views::chat::ChatCompanionDrawer;
 use crate::views::cinema::CinemaWorkspaceView;
 use crate::views::music::MusicWorkspaceView;
 use crate::views::us_agenda::{AgendaWorkspaceView, SettingsWorkspaceView, UsWorkspaceView};
 use dioxus::prelude::*;
 use savero_backend::updater;
 use savero_core::embed_providers::{EmbedUrlOptions, build_embed_url};
-use savero_core::models::{DesktopTab, MusicPlayerSkin, format_mm_ss};
+use savero_core::models::{CoupleProfile, DesktopTab, MusicPlayerSkin, format_mm_ss};
 
 #[component]
 pub fn DesktopShell() -> Element {
     let mut state = use_context::<AppState>();
     let active_tab = (state.active_tab)();
-    let sidebar_collapsed = (state.sidebar_collapsed)();
     let profile = (state.profile)();
     let prefs = (state.prefs)();
     let palette = prefs.theme.resolve();
@@ -41,7 +43,14 @@ pub fn DesktopShell() -> Element {
     let call_open = (state.call_overlay_open)();
     let active_cinema = (state.active_playback)();
     let cinema_pip = (state.cinema_pip_mode)();
+    let cinema_fullscreen = (state.cinema_fullscreen)();
+    let chat_drawer_open = (state.chat_drawer_open)();
+    let settings_open = (state.settings_open)();
+    let search_open = (state.cinema_search_open)();
     let toast = (state.toast)();
+
+    let is_true_fullscreen = cinema_fullscreen && active_cinema.is_some() && !cinema_pip;
+    let detail_open = (state.detail_modal)().is_some();
 
     // Keep global HTML5 <audio> synced with reactive Music state
     use_effect(move || {
@@ -108,25 +117,12 @@ pub fn DesktopShell() -> Element {
         });
     };
 
-    let primary_nav: [(DesktopTab, &'static str, &'static str); 3] = [
-        (DesktopTab::Chat, "Pesan", ICON_CHAT),
-        (DesktopTab::Music, "Musik", ICON_MUSIC),
-        (DesktopTab::Cinema, "Cinema", ICON_CINEMA),
+    let nav_items: [(DesktopTab, &'static str); 4] = [
+        (DesktopTab::Cinema, "Cinema"),
+        (DesktopTab::Music, "Musik"),
+        (DesktopTab::Us, "Kita"),
+        (DesktopTab::Agenda, "Agenda"),
     ];
-
-    let couple_nav: [(DesktopTab, &'static str, &'static str); 2] = [
-        (DesktopTab::Us, "Kita", ICON_HEART),
-        (DesktopTab::Agenda, "Agenda", ICON_CALENDAR),
-    ];
-
-    let active_tab_label = match active_tab {
-        DesktopTab::Chat => "Pesan",
-        DesktopTab::Music => "Musik",
-        DesktopTab::Cinema => "Cinema",
-        DesktopTab::Us => "Kita",
-        DesktopTab::Agenda => "Agenda",
-        DesktopTab::Settings => "Pengaturan",
-    };
 
     let mut switch_tab = move |tab: DesktopTab| {
         if active_tab == DesktopTab::Cinema
@@ -137,6 +133,8 @@ pub fn DesktopShell() -> Element {
         } else if tab == DesktopTab::Cinema {
             state.cinema_pip_mode.set(false);
         }
+        state.settings_open.set(false);
+        state.cinema_search_open.set(false);
         state.active_tab.set(tab);
     };
 
@@ -148,14 +146,11 @@ pub fn DesktopShell() -> Element {
     };
     let vol_pct = (effective_vol * 100.0).clamp(0.0, 100.0);
 
-    let stage_cls = if active_tab == DesktopTab::Music {
-        "mac-stage spotify-mode"
-    } else {
-        "mac-stage"
-    };
+    let show_music_bar =
+        !is_true_fullscreen && (current_track.is_some() || active_tab == DesktopTab::Music);
 
     rsx! {
-        // Hidden persistent audio engine (stays alive across every tab)
+        // Hidden persistent audio engine (stays alive across every tab & fullscreen)
         audio {
             id: "savero-global-audio",
             style: "display:none;",
@@ -193,180 +188,162 @@ pub fn DesktopShell() -> Element {
             },
         }
 
-        // Unified macOS Top Toolbar & Drag Region
-        header {
-            class: "mac-titlebar",
-            onmousedown: move |_| {
-                dioxus_desktop::window().drag();
-            },
-            div { class: "mac-titlebar-left",
-                button {
-                    class: "icon-btn",
-                    title: if sidebar_collapsed { "Tampilkan sidebar" } else { "Ringkas sidebar" },
-                    onclick: move |_| state.sidebar_collapsed.set(!sidebar_collapsed),
-                    SvgIcon { path: ICON_SIDEBAR, size: 16 }
-                }
-                img {
-                    class: "titlebar-logo",
-                    src: "{state.asset_url(\"logo-couple-3d.png\")}",
-                }
-                span { class: "mac-titlebar-brand", "Savero & Soffie" }
-                span { class: "mac-titlebar-context", "· {active_tab_label}" }
-            }
-
-            div { class: "mac-titlebar-right",
-                if let Some(upd) = &available_update {
+        // Apple TV macOS / 7Movies Floating Top Navigation Bar (hidden completely in True Fullscreen!)
+        if !is_true_fullscreen {
+            header {
+                class: if detail_open { "atv-topbar overlay-mode" } else { "atv-topbar" },
+                onmousedown: move |_| {
+                    dioxus_desktop::window().drag();
+                },
+                div { class: "atv-topbar-left",
                     button {
-                        class: "update-pill",
-                        onclick: trigger_update_install,
-                        SvgIcon { path: ICON_DOWNLOAD, size: 13 }
-                        if let Some(pct) = update_pct {
-                            span { class: "tnum", "Mengunduh {pct}%" }
-                        } else {
-                            span { "Update v{upd.version}" }
-                        }
-                    }
-                }
-
-                div { class: "presence-pill",
-                    span {
-                        class: if connected { "presence-dot" } else { "presence-dot offline" },
-                    }
-                    span {
-                        if connected { "Tersinkron" } else { "Menyambung..." }
-                    }
-                }
-
-                div { class: "win-controls",
-                    button {
-                        class: "win-btn",
-                        title: "Perkecil",
-                        onclick: move |_| dioxus_desktop::window().set_minimized(true),
-                        SvgIcon { path: ICON_MINIMIZE, size: 14 }
-                    }
-                    button {
-                        class: "win-btn",
-                        title: "Perbesar",
+                        class: "atv-brand-btn",
+                        title: "Savero & Soffie · Beranda Cinema",
+                        onmousedown: move |ev| ev.stop_propagation(),
                         onclick: move |_| {
-                            let w = dioxus_desktop::window();
-                            w.set_maximized(!w.is_maximized());
+                            state.detail_modal.set(None);
+                            state.active_playback.set(None);
+                            state.cinema_search_open.set(false);
+                            switch_tab(DesktopTab::Cinema);
                         },
-                        SvgIcon { path: ICON_MAXIMIZE, size: 13 }
-                    }
-                    button {
-                        class: "win-btn close",
-                        title: "Tutup",
-                        onclick: move |_| dioxus_desktop::window().close(),
-                        SvgIcon { path: ICON_CLOSE, size: 14 }
-                    }
-                }
-            }
-        }
-
-        // Main Floating macOS Body: Translucent Liquid Glass Sidebar + Concentric Content Stage
-        div { class: "mac-body",
-            aside {
-                class: if sidebar_collapsed { "mac-sidebar collapsed" } else { "mac-sidebar" },
-                div { class: "mac-sidebar-section",
-                    if !sidebar_collapsed {
-                        span { class: "mac-sidebar-label first", "Ruang Utama" }
-                    }
-                    for (tab, label, icon_path) in primary_nav {
-                        button {
-                            class: if active_tab == tab { "mac-nav-item active" } else { "mac-nav-item" },
-                            title: "{label}",
-                            onclick: move |_| switch_tab(tab),
-                            SvgIcon { path: icon_path, size: 17 }
-                            if !sidebar_collapsed {
-                                span { class: "truncate mac-sidebar-text", "{label}" }
-                            }
+                        img {
+                            class: "atv-brand-logo",
+                            src: "{state.asset_url(\"logo-couple-3d.png\")}",
                         }
+                        span { class: "atv-brand-name", "Savero & Soffie" }
                     }
 
-                    if !sidebar_collapsed {
-                        span { class: "mac-sidebar-label", "Bersama" }
-                    } else {
-                        div { style: "height:1px;width:28px;background:var(--separator);margin:6px auto;" }
-                    }
-                    for (tab, label, icon_path) in couple_nav {
-                        button {
-                            class: if active_tab == tab { "mac-nav-item active" } else { "mac-nav-item" },
-                            title: "{label}",
-                            onclick: move |_| switch_tab(tab),
-                            SvgIcon { path: icon_path, size: 17 }
-                            if !sidebar_collapsed {
-                                span { class: "truncate mac-sidebar-text", "{label}" }
+                    nav {
+                        class: "atv-nav-pills",
+                        onmousedown: move |ev| ev.stop_propagation(),
+                        for (tab, label) in nav_items {
+                            button {
+                                class: if active_tab == tab && !settings_open { "atv-nav-tab active" } else { "atv-nav-tab" },
+                                onclick: move |_| switch_tab(tab),
+                                "{label}"
                             }
                         }
                     }
                 }
 
-                // Bottom Sidebar Controls + Profile
-                div { class: "mac-sidebar-section",
+                div {
+                    class: "atv-topbar-right",
+                    onmousedown: move |ev| ev.stop_propagation(),
+
+                    if let Some(upd) = &available_update {
+                        button {
+                            class: "update-pill",
+                            onclick: trigger_update_install,
+                            SvgIcon { path: ICON_DOWNLOAD, size: 13 }
+                            if let Some(pct) = update_pct {
+                                span { class: "tnum", "Mengunduh {pct}%" }
+                            } else {
+                                span { "Update v{upd.version}" }
+                            }
+                        }
+                    }
+
+                    // Global Search Trigger (7Movies-style full-canvas Search)
                     button {
-                        class: "mac-nav-item",
-                        title: if palette.is_light { "Mode gelap" } else { "Mode terang" },
+                        class: if search_open { "atv-circle-btn active" } else { "atv-circle-btn" },
+                        title: "Cari Film, Serial, Anime",
+                        onclick: move |_| {
+                            if active_tab != DesktopTab::Cinema {
+                                switch_tab(DesktopTab::Cinema);
+                                state.cinema_search_open.set(true);
+                            } else {
+                                state.cinema_search_open.set(!search_open);
+                            }
+                        },
+                        SvgIcon { path: ICON_SEARCH, size: 16 }
+                    }
+
+                    // Companion Slide-Over Chat Drawer Trigger (Soffie & Mimo)
+                    button {
+                        class: if chat_drawer_open { "atv-circle-btn active" } else { "atv-circle-btn" },
+                        title: "Pesan Pasangan & Mimo",
+                        onclick: move |_| {
+                            state.chat_drawer_open.set(!chat_drawer_open);
+                        },
+                        SvgIcon { path: ICON_CHAT, size: 16 }
+                        span {
+                            class: if connected { "atv-dot online" } else { "atv-dot" },
+                        }
+                    }
+
+                    // Quick Light/Dark Toggle
+                    button {
+                        class: "atv-circle-btn",
+                        title: if palette.is_light { "Mode Gelap" } else { "Mode Terang" },
                         onclick: toggle_light_dark,
                         SvgIcon {
                             path: if palette.is_light { ICON_MOON } else { ICON_SUN },
                             size: 16,
                         }
-                        if !sidebar_collapsed {
-                            span { class: "truncate mac-sidebar-text",
-                                if palette.is_light { "Mode Gelap" } else { "Mode Terang" }
-                            }
-                        }
                     }
 
-                    button {
-                        class: if active_tab == DesktopTab::Settings { "mac-nav-item active" } else { "mac-nav-item" },
-                        title: "Pengaturan",
-                        onclick: move |_| switch_tab(DesktopTab::Settings),
-                        SvgIcon { path: ICON_SETTINGS, size: 16 }
-                        if !sidebar_collapsed {
-                            span { class: "truncate mac-sidebar-text", "Pengaturan" }
-                            if available_update.is_some() {
-                                span { class: "mac-nav-badge mac-sidebar-text", "1" }
-                            }
-                        }
-                    }
-
+                    // Profile Avatar Chibi -> Opens macOS Glass Settings Sheet
                     if let Some(p) = profile {
-                        div { style: "height:1px;background:var(--separator);margin:6px 4px;" }
                         button {
-                            class: "mac-profile-card",
-                            title: "{p.as_str()} · Pengaturan",
-                            onclick: move |_| switch_tab(DesktopTab::Settings),
+                            class: if settings_open { "atv-avatar-btn active" } else { "atv-avatar-btn" },
+                            title: "{p.as_str()} · Pengaturan & Studio Tema",
+                            onclick: move |_| state.settings_open.set(!settings_open),
                             img {
-                                class: "mac-profile-avatar",
                                 src: state.chibi_url(p, &(state.my_mood)()),
                             }
-                            if !sidebar_collapsed {
-                                div { class: "mac-sidebar-text", style: "min-width:0;flex:1;display:flex;flex-direction:column;",
-                                    span { class: "truncate", style: "font-size:13px;font-weight:500;", "{p.as_str()}" }
-                                    span { class: "truncate", style: "font-size:11px;color:var(--muted-ink);", "{p.role_subtitle()}" }
-                                }
-                            }
+                        }
+                    }
+
+                    // Subtle Native Windows Caption Controls
+                    div { class: "win-controls",
+                        button {
+                            class: "win-btn",
+                            title: "Perkecil",
+                            onclick: move |_| dioxus_desktop::window().set_minimized(true),
+                            SvgIcon { path: ICON_MINIMIZE, size: 13 }
+                        }
+                        button {
+                            class: "win-btn",
+                            title: "Perbesar",
+                            onclick: move |_| {
+                                let w = dioxus_desktop::window();
+                                w.set_maximized(!w.is_maximized());
+                            },
+                            SvgIcon { path: ICON_MAXIMIZE, size: 12 }
+                        }
+                        button {
+                            class: "win-btn close",
+                            title: "Tutup",
+                            onclick: move |_| dioxus_desktop::window().close(),
+                            SvgIcon { path: ICON_CLOSE, size: 13 }
                         }
                     }
                 }
             }
+        }
 
-            // Concentric Main Content Stage
-            main { class: "{stage_cls}",
+        // Borderless Full-Bleed Main Workspace + Optional Companion Right Chat Drawer
+        div {
+            class: if is_true_fullscreen { "atv-body fullscreen" } else { "atv-body" },
+            main { class: "atv-stage",
                 match active_tab {
-                    DesktopTab::Chat => rsx! { ChatWorkspaceView {} },
-                    DesktopTab::Music => rsx! { MusicWorkspaceView {} },
                     DesktopTab::Cinema => rsx! { CinemaWorkspaceView {} },
+                    DesktopTab::Music => rsx! { MusicWorkspaceView {} },
                     DesktopTab::Us => rsx! { UsWorkspaceView {} },
                     DesktopTab::Agenda => rsx! { AgendaWorkspaceView {} },
                     DesktopTab::Settings => rsx! { SettingsWorkspaceView {} },
+                    DesktopTab::Chat => rsx! { CinemaWorkspaceView {} },
                 }
+            }
+
+            // Companion Slide-Over Chat Drawer (never leaves Cinema or Music!)
+            if chat_drawer_open && !is_true_fullscreen {
+                ChatCompanionDrawer {}
             }
 
             // Floating LiveKit Call Pill
             if let Some(call) = &active_call {
-                if !call_open {
+                if !call_open && !is_true_fullscreen {
                     div { class: "call-pill",
                         span { class: "presence-dot" }
                         span { style: "font-size:13px;font-weight:500;",
@@ -386,29 +363,60 @@ pub fn DesktopShell() -> Element {
                 }
             }
 
-            if call_open {
+            if call_open && !is_true_fullscreen {
                 CallOverlayModal {}
             }
 
-            if cinema_pip {
+            // macOS Glass Settings Sheet (opened via Avatar Chibi)
+            if settings_open && !is_true_fullscreen {
+                div {
+                    class: "modal-backdrop",
+                    onclick: move |_| state.settings_open.set(false),
+                    div {
+                        class: "settings-sheet anim-modal",
+                        onclick: move |ev| ev.stop_propagation(),
+                        div { class: "settings-sheet-head",
+                            div { style: "display:flex;align-items:center;gap:10px;",
+                                if let Some(p) = profile {
+                                    img {
+                                        src: state.chibi_url(p, &(state.my_mood)()),
+                                        style: "width:30px;height:30px;border-radius:50%;object-fit:cover;",
+                                    }
+                                    span { style: "font-size:15px;font-weight:600;",
+                                        "Pengaturan · {p.as_str()}"
+                                    }
+                                } else {
+                                    span { style: "font-size:15px;font-weight:600;", "Pengaturan" }
+                                }
+                            }
+                            button {
+                                class: "atv-circle-btn",
+                                title: "Tutup Pengaturan",
+                                onclick: move |_| state.settings_open.set(false),
+                                SvgIcon { path: ICON_CLOSE, size: 15 }
+                            }
+                        }
+                        div { class: "settings-sheet-body",
+                            SettingsWorkspaceView {}
+                        }
+                    }
+                }
+            }
+
+            if cinema_pip && !is_true_fullscreen {
                 if let Some(item) = &active_cinema {
                     CinemaPipMiniWindow { item: item.clone() }
                 }
             }
 
             if let Some(msg) = toast {
-                div {
-                    style: "position:fixed;bottom:92px;left:50%;transform:translateX(-50%);padding:10px 18px;border-radius:999px;background:var(--glass-bg);backdrop-filter:blur(20px);border:1px solid var(--glass-border);font-size:13px;box-shadow:var(--card-shadow);z-index:80;",
-                    class: "anim-enter",
-                    "{msg}"
-                }
+                div { class: "atv-toast anim-enter", "{msg}" }
             }
         }
 
-        // Authentic Spotify Desktop Full-Width Persistent Bottom Playback Bar
-        if current_track.is_some() || active_tab == DesktopTab::Music {
+        // Borderless Hairline Bottom Music Playback Bar (hidden in True Fullscreen Cinema!)
+        if show_music_bar {
             footer { class: "sp-deck",
-                // Zone 1 (Left): Track Cover + Title/Artist + Like
                 div { class: "sp-deck-track",
                     if let Some(track) = &current_track {
                         if let Some(art) = &track.artwork_url {
@@ -445,7 +453,6 @@ pub fn DesktopShell() -> Element {
                     }
                 }
 
-                // Zone 2 (Center): Shuffle / Prev / Play-Pause / Next / Repeat + Filled Scrubber
                 div { class: "sp-deck-controls",
                     div { class: "sp-deck-buttons",
                         button {
@@ -477,10 +484,7 @@ pub fn DesktopShell() -> Element {
                                     state.is_playing.set(!is_playing);
                                 }
                             },
-                            MorphPlayPauseSvg {
-                                is_playing,
-                                size: 15,
-                            }
+                            MorphPlayPauseSvg { is_playing, size: 15 }
                         }
                         button {
                             class: "icon-btn",
@@ -528,7 +532,6 @@ pub fn DesktopShell() -> Element {
                     }
                 }
 
-                // Zone 3 (Right): Lyrics/MV + Jam + Volume + Now Playing Toggle
                 div { class: "sp-deck-right",
                     button {
                         class: if (state.player_skin)() == MusicPlayerSkin::Mv { "icon-btn active" } else { "icon-btn" },
@@ -661,11 +664,11 @@ fn CallOverlayModal() -> Element {
 
     rsx! {
         div { class: "modal-backdrop",
-            div { class: "modal-sheet", style: "max-width:560px;padding:24px;display:flex;flex-direction:column;gap:16px;",
+            div { class: "modal-sheet anim-modal", style: "max-width:540px;padding:24px;display:flex;flex-direction:column;gap:16px;",
                 div { style: "display:flex;align-items:center;justify-content:space-between;",
                     div { style: "display:flex;align-items:center;gap:10px;",
                         SvgIcon { path: ICON_PHONE, size: 18 }
-                        h3 { style: "font-size:17px;font-weight:600;",
+                        h3 { style: "font-size:16px;font-weight:600;",
                             if let Some(c) = &call {
                                 "Panggilan · {c.caller_profile} & {c.callee_profile}"
                             } else {
@@ -682,7 +685,7 @@ fn CallOverlayModal() -> Element {
 
                 div {
                     id: "savero-call-remote-media",
-                    style: "height:220px;border-radius:12px;background:var(--surface);border:1px solid var(--separator);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;overflow:hidden;",
+                    style: "height:220px;border-radius:14px;background:var(--surface);border:1px solid var(--separator);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;overflow:hidden;",
                     span { style: "font-size:13px;color:var(--secondary-ink);", "{status_text}" }
                 }
 
@@ -749,9 +752,10 @@ fn CinemaPipMiniWindow(item: savero_core::models::CinemaPlaybackItem) -> Element
     let provider = (state.active_provider)();
     let embed_url =
         build_embed_url(provider, &item, &EmbedUrlOptions::default()).unwrap_or_default();
+    let _me = (state.profile)().unwrap_or(CoupleProfile::Savero);
 
     rsx! {
-        div { class: "nf-pip-window",
+        div { class: "nf-pip-window anim-modal",
             iframe {
                 src: "{embed_url}",
                 style: "width:100%;height:100%;border:none;",
