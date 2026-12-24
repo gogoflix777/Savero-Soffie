@@ -1,0 +1,54 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/savero-core",
+    "crates/savero-backend",
+    "crates/savero-desktop",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+savero-core = { path = "crates/savero-core" }
+savero-backend = { path = "crates/savero-backend" }
+
+dioxus = { version = "0.7", features = ["desktop"] }
+dioxus-desktop = "0.7"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+tokio = { version = "1.44", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util", "fs"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "gzip", "deflate"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+futures-util = "0.3"
+chrono = { version = "0.4", features = ["serde"] }
+url = "2.5"
+urlencoding = "2.1"
+uuid = { version = "1.16", features = ["v4", "serde"] }
+sha2 = "0.10"
+hex = "0.4"
+semver = "1.0"
+base64 = "0.22"
+rand = "0.9"
+directories = "6.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

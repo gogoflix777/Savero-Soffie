@@ -1,0 +1,140 @@
+//! Uniform 1.5px-stroke SVG icon set + animated vector Streak Flame + Vinyl Tonearm.
+//! Strictly zero emoji icons in UI chrome (`unslop` + `impeccable` craft floor).
+
+use dioxus::prelude::*;
+
+#[component]
+pub fn SvgIcon(
+    #[props(default = 18)] size: u32,
+    #[props(default = "currentColor".to_owned())] color: String,
+    #[props(default = false)] filled: bool,
+    path: &'static str,
+) -> Element {
+    let fill = if filled { color.as_str() } else { "none" };
+    rsx! {
+        svg {
+            width: "{size}",
+            height: "{size}",
+            view_box: "0 0 24 24",
+            fill: "{fill}",
+            stroke: "{color}",
+            stroke_width: "1.6",
+            stroke_linecap: "round",
+            stroke_linejoin: "round",
+            dangerous_inner_html: "{path}",
+        }
+    }
+}
+
+pub const ICON_CHAT: &str =
+    r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#;
+pub const ICON_MUSIC: &str =
+    r#"<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>"#;
+pub const ICON_CINEMA: &str =
+    r#"<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m10 9 5 3-5 3V9z"/>"#;
+pub const ICON_HEART: &str = r#"<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>"#;
+pub const ICON_CALENDAR: &str = r#"<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>"#;
+pub const ICON_SETTINGS: &str = r#"<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>"#;
+pub const ICON_SEARCH: &str =
+    r#"<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>"#;
+pub const ICON_SEND: &str =
+    r#"<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>"#;
+pub const ICON_PHONE: &str = r#"<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>"#;
+pub const ICON_VIDEO: &str =
+    r#"<polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/>"#;
+pub const ICON_PLAY: &str = r#"<polygon points="6 4 20 12 6 20 6 4"/>"#;
+pub const ICON_PAUSE: &str = r#"<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>"#;
+pub const ICON_SKIP_PREV: &str =
+    r#"<polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/>"#;
+pub const ICON_SKIP_NEXT: &str =
+    r#"<polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/>"#;
+pub const ICON_VOLUME: &str = r#"<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>"#;
+pub const ICON_USERS: &str = r#"<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>"#;
+pub const ICON_PLUS: &str =
+    r#"<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>"#;
+pub const ICON_CHECK: &str = r#"<polyline points="20 6 9 17 4 12"/>"#;
+pub const ICON_CLOSE: &str =
+    r#"<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>"#;
+pub const ICON_MINIMIZE: &str = r#"<line x1="5" y1="12" x2="19" y2="12"/>"#;
+pub const ICON_MAXIMIZE: &str = r#"<rect x="4" y="4" width="16" height="16" rx="2"/>"#;
+pub const ICON_REFRESH: &str =
+    r#"<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>"#;
+pub const ICON_DOWNLOAD: &str = r#"<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>"#;
+pub const ICON_SUBTITLES: &str = r#"<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 15h4M15 15h2M7 11h2M13 11h4"/>"#;
+pub const ICON_PIP: &str = r#"<rect x="2" y="4" width="20" height="16" rx="2"/><rect x="11" y="11" width="8" height="6" rx="1"/>"#;
+pub const ICON_SHARE: &str = r#"<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>"#;
+pub const ICON_BACK: &str = r#"<polyline points="15 18 9 12 15 6"/>"#;
+pub const ICON_REPLY: &str =
+    r#"<polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>"#;
+pub const ICON_SUN: &str = r#"<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>"#;
+pub const ICON_MOON: &str = r#"<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>"#;
+pub const ICON_LOGOUT: &str = r#"<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>"#;
+pub const ICON_TRASH: &str = r#"<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>"#;
+pub const ICON_PANEL_RIGHT: &str =
+    r#"<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/>"#;
+pub const ICON_HOME: &str = r#"<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>"#;
+pub const ICON_CLOCK: &str =
+    r#"<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>"#;
+pub const ICON_LIST: &str = r#"<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>"#;
+pub const ICON_SLASH: &str =
+    r#"<rect x="3" y="3" width="18" height="18" rx="3"/><line x1="15" y1="8" x2="9" y2="16"/>"#;
+pub const ICON_SERVER: &str = r#"<rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/>"#;
+
+/// Animated TikTok-style multi-layer vector Streak Flame SVG.
+#[component]
+pub fn StreakFlameSvg(#[props(default = 15)] size: u32) -> Element {
+    rsx! {
+        svg {
+            class: "streak-flame-svg",
+            width: "{size}",
+            height: "{size}",
+            view_box: "0 0 24 24",
+            fill: "none",
+            path {
+                d: "M12 2C9.5 6 6.5 8.5 6.5 13.5C6.5 17.5 9 21 12 21C15 21 17.5 17.5 17.5 13.5C17.5 10.8 16.2 8.7 15 7.2C14.8 9.2 13.8 10.3 13 10.5C13.5 7.5 13.2 4.5 12 2Z",
+                fill: "#FF6B2B",
+            }
+            path {
+                d: "M12 9.5C10.5 12 9.2 13.7 9.2 16C9.2 18.2 10.5 19.8 12 19.8C13.5 19.8 14.8 18.2 14.8 16C14.8 14 13.6 12 12 9.5Z",
+                fill: "#FFD059",
+            }
+        }
+    }
+}
+
+/// Geometrically aligned metallic vinyl tonearm SVG.
+#[component]
+pub fn VinylTonearmSvg(engaged: bool) -> Element {
+    let cls = if engaged {
+        "vinyl-tonearm engaged"
+    } else {
+        "vinyl-tonearm"
+    };
+    rsx! {
+        svg {
+            class: "{cls}",
+            view_box: "0 0 82 138",
+            fill: "none",
+            circle { cx: "60", cy: "18", r: "14", fill: "#28282C", stroke: "rgba(255,255,255,0.18)", stroke_width: "1.5" }
+            circle { cx: "60", cy: "18", r: "6", fill: "#606068" }
+            path {
+                d: "M60 18 L55 86 L34 114",
+                stroke: "#C8C8D0",
+                stroke_width: "3.5",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+            }
+            rect {
+                x: "24",
+                y: "108",
+                width: "13",
+                height: "20",
+                rx: "3",
+                transform: "rotate(35 30 118)",
+                fill: "#34343B",
+                stroke: "rgba(255,255,255,0.28)",
+                stroke_width: "1.2",
+            }
+        }
+    }
+}

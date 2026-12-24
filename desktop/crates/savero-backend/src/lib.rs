@@ -1,0 +1,11 @@
+//! Async networking, Supabase Auth/PostgREST/Realtime, YouTube Music InnerTube
+//! + loopback audio proxy, TMDB/OpenSubtitles, DPAPI storage, and GitHub auto-updater.
+
+pub mod auth;
+pub mod error;
+pub mod realtime;
+pub mod storage;
+pub mod supabase;
+pub mod tmdb_cinema;
+pub mod updater;
+pub mod youtube_music;

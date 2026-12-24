@@ -1,0 +1,20 @@
+[application]
+name = "savero-soffie"
+default_platform = "desktop"
+out_dir = "dist"
+asset_dir = "assets"
+
+[bundle]
+identifier = "com.savero.soffie.desktop"
+publisher = "Savero & Soffie"
+icon = ["assets/savero-soffie.ico"]
+resources = ["assets/*"]
+
+[bundle.windows]
+icon_path = "assets/savero-soffie.ico"
+webview_install_mode = "DownloadBootstrapper"
+
+[bundle.windows.nsis]
+installer_icon = "assets/savero-soffie.ico"
+install_mode = "CurrentUser"
+display_language_selector = false

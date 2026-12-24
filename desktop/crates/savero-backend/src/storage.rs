@@ -1,0 +1,204 @@
+//! Local persistent settings & Windows DPAPI-encrypted Auth session storage.
+
+use crate::error::{BackendError, BackendResult};
+use directories::ProjectDirs;
+use savero_core::models::{AuthSession, EmbedProviderId, SubtitleAppearance};
+use savero_core::theme::DesktopThemeSettings;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesktopPreferences {
+    pub theme: DesktopThemeSettings,
+    pub subtitle_appearance: SubtitleAppearance,
+    pub preferred_provider: EmbedProviderId,
+    pub preferred_quality: String,
+    pub auto_subtitle_lang: String,
+}
+
+impl Default for DesktopPreferences {
+    fn default() -> Self {
+        Self {
+            theme: DesktopThemeSettings::default(),
+            subtitle_appearance: SubtitleAppearance::default(),
+            preferred_provider: EmbedProviderId::Vidfast,
+            preferred_quality: "auto".to_owned(),
+            auto_subtitle_lang: "id".to_owned(),
+        }
+    }
+}
+
+#[must_use]
+pub fn app_data_dir() -> PathBuf {
+    if let Some(proj) = ProjectDirs::from("com", "SaveroSoffie", "SaveroSoffieDesktop") {
+        let dir = proj.data_local_dir().to_path_buf();
+        let _ = std::fs::create_dir_all(&dir);
+        return dir;
+    }
+    let fallback = std::env::temp_dir().join("SaveroSoffieDesktop");
+    let _ = std::fs::create_dir_all(&fallback);
+    fallback
+}
+
+#[must_use]
+pub fn audio_cache_dir() -> PathBuf {
+    let dir = app_data_dir().join("audio-cache");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+fn session_file_path() -> PathBuf {
+    app_data_dir().join("session.dpapi")
+}
+
+fn prefs_file_path() -> PathBuf {
+    app_data_dir().join("preferences.json")
+}
+
+pub fn save_preferences(prefs: &DesktopPreferences) -> BackendResult<()> {
+    let bytes = serde_json::to_vec_pretty(prefs)?;
+    std::fs::write(prefs_file_path(), bytes)?;
+    Ok(())
+}
+
+#[must_use]
+pub fn load_preferences() -> DesktopPreferences {
+    std::fs::read(prefs_file_path())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_session(session: &AuthSession) -> BackendResult<()> {
+    let raw = serde_json::to_vec(session)?;
+    let protected = protect_bytes(&raw)?;
+    std::fs::write(session_file_path(), protected)?;
+    Ok(())
+}
+
+#[must_use]
+pub fn load_session() -> Option<AuthSession> {
+    let protected = std::fs::read(session_file_path()).ok()?;
+    let raw = unprotect_bytes(&protected).ok()?;
+    serde_json::from_slice(&raw).ok()
+}
+
+pub fn clear_session() {
+    let _ = std::fs::remove_file(session_file_path());
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn protect_bytes(plain: &[u8]) -> BackendResult<Vec<u8>> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{
+        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData,
+    };
+
+    if plain.is_empty() {
+        return Ok(Vec::new());
+    }
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(plain.len())
+            .map_err(|_| BackendError::Auth("payload too large".into()))?,
+        pbData: plain.as_ptr().cast_mut(),
+    };
+    let mut output = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
+    // SAFETY: `input` points to valid slice memory for the duration of `CryptProtectData`.
+    // Output buffer allocated by Windows DPAPI is copied immediately and freed via `LocalFree`.
+    let ok = unsafe {
+        CryptProtectData(
+            &input,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+    };
+    if ok == 0 || output.pbData.is_null() {
+        return Err(BackendError::Auth("windows dpapi encrypt failed".into()));
+    }
+    // SAFETY: `CryptProtectData` succeeded and returned `cbData` valid initialized bytes.
+    let encrypted = unsafe {
+        let slice = std::slice::from_raw_parts(output.pbData, output.cbData as usize);
+        let vec = slice.to_vec();
+        LocalFree(output.pbData.cast());
+        vec
+    };
+    Ok(encrypted)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn unprotect_bytes(cipher: &[u8]) -> BackendResult<Vec<u8>> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{
+        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptUnprotectData,
+    };
+
+    if cipher.is_empty() {
+        return Ok(Vec::new());
+    }
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(cipher.len())
+            .map_err(|_| BackendError::Auth("payload too large".into()))?,
+        pbData: cipher.as_ptr().cast_mut(),
+    };
+    let mut output = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
+    // SAFETY: `input` points to valid slice memory for the duration of `CryptUnprotectData`.
+    // Decrypted output is copied immediately and freed via `LocalFree`.
+    let ok = unsafe {
+        CryptUnprotectData(
+            &input,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+    };
+    if ok == 0 || output.pbData.is_null() {
+        return Err(BackendError::Auth("windows dpapi decrypt failed".into()));
+    }
+    // SAFETY: `CryptUnprotectData` succeeded and populated `output.pbData` with `cbData` bytes.
+    let plain = unsafe {
+        let slice = std::slice::from_raw_parts(output.pbData, output.cbData as usize);
+        let vec = slice.to_vec();
+        LocalFree(output.pbData.cast());
+        vec
+    };
+    Ok(plain)
+}
+
+#[cfg(not(windows))]
+fn protect_bytes(plain: &[u8]) -> BackendResult<Vec<u8>> {
+    Ok(plain.to_vec())
+}
+
+#[cfg(not(windows))]
+fn unprotect_bytes(cipher: &[u8]) -> BackendResult<Vec<u8>> {
+    Ok(cipher.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dpapi_roundtrip_preserves_secret_bytes() {
+        let secret = b"savero-soffie-dpapi-test-token-12345";
+        let enc = protect_bytes(secret).unwrap_or_default();
+        assert!(!enc.is_empty());
+        let dec = unprotect_bytes(&enc).unwrap_or_default();
+        assert_eq!(dec.as_slice(), secret);
+    }
+}

@@ -22,3 +22,9 @@ ios/Sources/SaveroSoffie/Config/LocalSecrets.swift
 # Local Pure Rust Ops CLI & Cockpit
 tools/savero-ops/target/
 tools/savero-ops/.ops-config.json
+
+# Pure Rust Windows Desktop App
+desktop/target/
+desktop/dist/
+desktop/.env.local
+desktop/installer/*.exe

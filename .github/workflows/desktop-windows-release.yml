@@ -1,0 +1,158 @@
+name: Build & Release Windows Pure Rust Desktop (.exe + Auto-Update)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop-windows-release.yml"
+    tags:
+      - "desktop-v*"
+  workflow_dispatch:
+    inputs:
+      version_override:
+        description: "Opsional: override SemVer (mis. 0.2.0). Kosongkan untuk auto-increment 0.1.<run_number>"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build Pure Rust Windows Installer (.exe) & Publish Release
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+
+      - name: Cache Cargo registry & desktop build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop -> target
+
+      - name: Resolve release SemVer
+        id: ver
+        shell: pwsh
+        run: |
+          $tagRef = "${{ github.ref_name }}"
+          $override = "${{ inputs.version_override }}".Trim()
+          if ($override -match '^\d+\.\d+\.\d+$') {
+            $version = $override
+          } elseif ($tagRef -match '^desktop-v(\d+\.\d+\.\d+)$') {
+            $version = $Matches[1]
+          } else {
+            $cargoToml = Get-Content "desktop/Cargo.toml" -Raw
+            $base = "0.1"
+            if ($cargoToml -match 'version\s*=\s*"(\d+\.\d+)\.\d+"') {
+              $base = $Matches[1]
+            }
+            $version = "$base.${{ github.run_number }}"
+          }
+          $releaseTag = "desktop-v$version"
+          Write-Output "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Output "tag=$releaseTag" >> $env:GITHUB_OUTPUT
+          Write-Host "Resolved Desktop Release Version: v$version (tag: $releaseTag)"
+
+      - name: Verify Rust formatting, clippy & unit tests
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: Validate required GitHub Secrets
+        shell: pwsh
+        env:
+          SAVERO_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SAVERO_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SAVERO_TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: |
+          $missing = @()
+          if (-not $env:SAVERO_SUPABASE_URL) { $missing += "SUPABASE_URL" }
+          if (-not $env:SAVERO_SUPABASE_ANON_KEY) { $missing += "SUPABASE_ANON_KEY" }
+          if (-not $env:SAVERO_TMDB_API_KEY) { $missing += "TMDB_API_KEY" }
+          if ($missing.Count -gt 0) {
+            Write-Error "Missing GitHub Repository Secrets: $($missing -join ', ')"
+            exit 1
+          }
+
+      - name: Build Pure Rust Release Binary (Windows x64 MSVC)
+        shell: pwsh
+        working-directory: desktop
+        env:
+          SAVERO_APP_VERSION: ${{ steps.ver.outputs.version }}
+          SAVERO_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SAVERO_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SAVERO_TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          SAVERO_GITHUB_REPO: ${{ github.repository }}
+        run: |
+          cargo build --release --bin savero-soffie
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+
+      - name: Package One-Click NSIS Installer (.exe) & Generate Auto-Update Manifest
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          $version = "${{ steps.ver.outputs.version }}"
+          $tag = "${{ steps.ver.outputs.tag }}"
+          $repo = "${{ github.repository }}"
+          $outVersioned = "dist\SaveroSoffie-Setup-v$version.exe"
+          $outLatest = "dist\SaveroSoffie-Setup-latest.exe"
+
+          makensis /V3 `
+            "/DAPP_VERSION=$version" `
+            "/DBINARY_PATH=..\target\release\savero-soffie.exe" `
+            "/DOUT_FILE=..\$outVersioned" `
+            "installer\savero-desktop.nsi"
+
+          Copy-Item $outVersioned $outLatest -Force
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $outVersioned).Hash.ToLower()
+          $size = (Get-Item $outVersioned).Length
+          $pubDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          $commitMsg = (git log -1 --pretty=%s)
+
+          $manifest = [ordered]@{
+            version      = $version
+            tag          = $tag
+            sha256       = $hash
+            size_bytes   = $size
+            download_url = "https://github.com/$repo/releases/download/$tag/SaveroSoffie-Setup-v$version.exe"
+            notes        = $commitMsg
+            published_at = $pubDate
+          }
+          $manifest | ConvertTo-Json -Depth 4 | Set-Content -Path "dist\latest.json" -Encoding UTF8
+          Write-Host "Built $outVersioned ($([math]::Round($size / 1MB, 2)) MB) SHA-256=$hash"
+
+      - name: Publish to GitHub Releases (Auto-Update Endpoint)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: "Savero & Soffie Desktop v${{ steps.ver.outputs.version }}"
+          body: |
+            ### Savero & Soffie Desktop (Pure Rust — Windows x64)
+            - **Installer 1-Klik:** Unduh **`SaveroSoffie-Setup-latest.exe`** (otomatis mengecek & mengunduh WebView2 jika belum terpasang, tanpa perlu Admin UAC).
+            - **Auto-Update:** Jika aplikasi sudah terpasang, update **v${{ steps.ver.outputs.version }}** akan terdeteksi, diverifikasi SHA-256, dan terpasang otomatis!
+            - **Perubahan:** ${{ github.event.head_commit.message || 'Rilis desktop terbaru' }}
+          make_latest: true
+          files: |
+            desktop/dist/SaveroSoffie-Setup-v${{ steps.ver.outputs.version }}.exe
+            desktop/dist/SaveroSoffie-Setup-latest.exe
+            desktop/dist/latest.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
