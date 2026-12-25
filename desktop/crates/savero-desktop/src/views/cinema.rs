@@ -28,7 +28,7 @@ use savero_core::models::{
 use savero_core::recommendation::rank_recommendations;
 use savero_core::subtitles::{
     active_cue_at_linear, auto_sync_full_timelines, build_candidate_cues_window,
-    is_near_dialogue_cue, parse_subtitles, pick_dialogue_anchors,
+    format_netflix_lines, is_near_dialogue_cue, parse_subtitles, pick_dialogue_anchors,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2253,14 +2253,30 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                     }
                 }
 
-                // Authentic Netflix-Styled External Subtitle Overlay (lifts smoothly above Pro HUD!)
+                // Authentic Netflix-Styled Subtitle Overlay (max 42ch pyramid wrapping, native <em> italics,
+                // crisp directional Drop Shadow + paint-order stroke fill, proportional 16:9 cqw scaling!)
                 if !show_pause_card
                     && let Some(cue_text) = active_cue
                 {
-                    div {
-                        class: if hud_shown { "nf-subtitle-overlay hud-lifted" } else { "nf-subtitle-overlay" },
-                        style: "{sub_inline_css}",
-                        "{cue_text}"
+                    {
+                        let lines = format_netflix_lines(cue_text);
+                        rsx! {
+                            div {
+                                class: if hud_shown { "nf-subtitle-overlay hud-lifted" } else { "nf-subtitle-overlay" },
+                                style: "{sub_inline_css}",
+                                for (li, spans) in lines.into_iter().enumerate() {
+                                    div { key: "subl-{li}", class: "nf-sub-line",
+                                        for (si, sp) in spans.into_iter().enumerate() {
+                                            if sp.italic {
+                                                em { key: "subs-{li}-{si}", "{sp.text}" }
+                                            } else {
+                                                span { key: "subs-{li}-{si}", "{sp.text}" }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -2574,7 +2590,14 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                         span { class: "pro-seg-label", "Gaya" }
                                         div { class: "pro-seg-group",
                                             button {
-                                                class: if prefs.subtitle_appearance.bg_opacity_pct < 5 { "pro-seg-btn active" } else { "pro-seg-btn" },
+                                                class: if prefs.subtitle_appearance.bg_opacity_pct < 5
+                                                    && prefs.subtitle_appearance.edge_style != "outline"
+                                                    && prefs.subtitle_appearance.edge_style != "uniform"
+                                                {
+                                                    "pro-seg-btn active"
+                                                } else {
+                                                    "pro-seg-btn"
+                                                },
                                                 onclick: move |_| {
                                                     let mut next = (state.prefs)();
                                                     next.subtitle_appearance.bg_opacity_pct = 0;
@@ -2585,10 +2608,28 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                                 "Netflix"
                                             }
                                             button {
+                                                class: if prefs.subtitle_appearance.bg_opacity_pct < 5
+                                                    && (prefs.subtitle_appearance.edge_style == "outline"
+                                                        || prefs.subtitle_appearance.edge_style == "uniform")
+                                                {
+                                                    "pro-seg-btn active"
+                                                } else {
+                                                    "pro-seg-btn"
+                                                },
+                                                onclick: move |_| {
+                                                    let mut next = (state.prefs)();
+                                                    next.subtitle_appearance.bg_opacity_pct = 0;
+                                                    next.subtitle_appearance.edge_style = "outline".to_owned();
+                                                    next.subtitle_appearance.font_family = "Netflix Sans".to_owned();
+                                                    state.save_prefs(next);
+                                                },
+                                                "Outline"
+                                            }
+                                            button {
                                                 class: if prefs.subtitle_appearance.bg_opacity_pct >= 5 { "pro-seg-btn active" } else { "pro-seg-btn" },
                                                 onclick: move |_| {
                                                     let mut next = (state.prefs)();
-                                                    next.subtitle_appearance.bg_opacity_pct = 55;
+                                                    next.subtitle_appearance.bg_opacity_pct = 62;
                                                     state.save_prefs(next);
                                                 },
                                                 "Kotak"

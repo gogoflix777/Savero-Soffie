@@ -26,6 +26,12 @@ pub struct AutoSyncResult {
     pub source: &'static str,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubtitleSpan {
+    pub text: String,
+    pub italic: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SubtitleSyncCandidate {
     pub i: usize,
@@ -34,7 +40,8 @@ pub struct SubtitleSyncCandidate {
     pub t: String,
 }
 
-/// Parses both `.srt` and `.vtt` subtitle text into clean, time-sorted cues.
+/// Parses both `.srt` and `.vtt` subtitle text into clean, time-sorted cues while
+/// preserving Netflix-standard `<i>...</i>` italics (voice-over, lyrics, foreign terms).
 #[must_use]
 pub fn parse_subtitles(raw: &str) -> Vec<CinemaSubtitleCue> {
     let normalized = raw
@@ -51,8 +58,8 @@ pub fn parse_subtitles(raw: &str) -> Vec<CinemaSubtitleCue> {
             i += 1;
             let mut body_lines = Vec::new();
             while i < lines.len() && !lines[i].trim().is_empty() {
-                let cleaned = strip_html_tags(lines[i].trim());
-                if !cleaned.is_empty() {
+                let cleaned = sanitize_subtitle_line(lines[i].trim());
+                if !strip_all_tags(&cleaned).trim().is_empty() {
                     body_lines.push(cleaned);
                 }
                 i += 1;
@@ -71,6 +78,128 @@ pub fn parse_subtitles(raw: &str) -> Vec<CinemaSubtitleCue> {
 
     cues.sort_by(|a, b| a.start.total_cmp(&b.start));
     cues
+}
+
+/// Formats a subtitle cue according to the Netflix Indonesian Timed Text Style Guide:
+/// - Preserves structured `<i>...</i>` spans safely without raw HTML injection.
+/// - Enforces max ~42 characters per line with bottom-heavy pyramid balancing when a single
+///   unwrapped line exceeds 42 characters (never leaving 1-2 orphan words dangling).
+/// - Preserves explicit line breaks & two-speaker `- ` lines.
+#[must_use]
+pub fn format_netflix_lines(raw: &str) -> Vec<Vec<SubtitleSpan>> {
+    let raw_lines: Vec<&str> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|l| !strip_all_tags(l).trim().is_empty())
+        .collect();
+    if raw_lines.is_empty() {
+        return Vec::new();
+    }
+
+    let balanced_lines: Vec<String> = if raw_lines.len() == 1 {
+        let only = raw_lines[0];
+        let plain = strip_all_tags(only);
+        let char_len = plain.chars().count();
+        if char_len > 42 && !only.contains("<i>") && !only.contains("</i>") {
+            balance_pyramid_two_lines(&plain)
+        } else {
+            vec![only.to_owned()]
+        }
+    } else {
+        raw_lines
+            .into_iter()
+            .take(2)
+            .map(ToOwned::to_owned)
+            .collect()
+    };
+
+    let mut out = Vec::with_capacity(balanced_lines.len());
+    let mut italic = false;
+    for line in balanced_lines {
+        let mut spans = Vec::new();
+        let mut buf = String::new();
+        let bytes = line.as_bytes();
+        let mut pos = 0usize;
+        while pos < bytes.len() {
+            if line[pos..].starts_with("<i>") {
+                if !buf.is_empty() {
+                    spans.push(SubtitleSpan {
+                        text: std::mem::take(&mut buf),
+                        italic,
+                    });
+                }
+                italic = true;
+                pos += 3;
+            } else if line[pos..].starts_with("</i>") {
+                if !buf.is_empty() {
+                    spans.push(SubtitleSpan {
+                        text: std::mem::take(&mut buf),
+                        italic,
+                    });
+                }
+                italic = false;
+                pos += 4;
+            } else if let Some(ch) = line[pos..].chars().next() {
+                buf.push(ch);
+                pos += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        if !buf.is_empty() {
+            spans.push(SubtitleSpan { text: buf, italic });
+        }
+        if !spans.is_empty() {
+            out.push(spans);
+        }
+    }
+    out
+}
+
+/// Splits a long single line (`> 42` chars) into two Netflix pyramid-balanced lines
+/// (bottom line slightly longer or equal to top line; avoids 1-2 word orphans).
+fn balance_pyramid_two_lines(plain: &str) -> Vec<String> {
+    let words: Vec<&str> = plain.split_whitespace().collect();
+    if words.len() < 4 {
+        return vec![plain.to_owned()];
+    }
+    let total_chars = plain.chars().count();
+    // Target ~45% on line 1, ~55% on line 2 (classic Netflix bottom-heavy pyramid)
+    let target_top = ((total_chars as f64) * 0.46).round() as isize;
+
+    let mut best_split = words.len() / 2;
+    let mut best_score = i64::MAX;
+
+    for split in 2..=(words.len() - 2) {
+        let top = words[..split].join(" ");
+        let bot = words[split..].join(" ");
+        let top_len = top.chars().count() as isize;
+        let bot_len = bot.chars().count() as isize;
+
+        let mut penalty = (top_len - target_top).abs() as i64 * 10;
+        if top_len > 42 {
+            penalty += ((top_len - 42) as i64) * 40;
+        }
+        if bot_len > 42 {
+            penalty += ((bot_len - 42) as i64) * 40;
+        }
+        // Slight bonus for pyramid shape (bottom >= top)
+        if bot_len < top_len {
+            penalty += 18;
+        }
+        // Prefer breaking right after punctuation (comma, period, question, dash)
+        if let Some(last_w) = words.get(split - 1)
+            && last_w.ends_with([',', '.', '?', '!', ';', ':'])
+        {
+            penalty -= 35;
+        }
+        if penalty < best_score {
+            best_score = penalty;
+            best_split = split;
+        }
+    }
+
+    vec![words[..best_split].join(" "), words[best_split..].join(" ")]
 }
 
 /// Finds the currently active subtitle text at `time_sec` (O(log N) binary search).
@@ -141,7 +270,7 @@ pub fn build_candidate_cues_window(
             i,
             s: (c.start * 100.0).round() / 100.0,
             e: (c.end * 100.0).round() / 100.0,
-            t: c.text.replace('\n', " "),
+            t: strip_all_tags(&c.text).replace('\n', " "),
         })
         .collect();
     if out.len() > max_count {
@@ -157,7 +286,8 @@ pub fn build_candidate_cues_window(
 }
 
 fn is_sdh_only_cue(text: &str) -> bool {
-    let t = text.trim();
+    let plain = strip_all_tags(text);
+    let t = plain.trim();
     if t.is_empty() {
         return true;
     }
@@ -765,7 +895,39 @@ fn parse_timestamp(ts: &str) -> Option<f64> {
     }
 }
 
-fn strip_html_tags(input: &str) -> String {
+/// Sanitizes an SRT/VTT cue line by stripping ASS `{...}` blocks and non-italic HTML tags
+/// while preserving canonical `<i>` and `</i>` tags (Netflix Timed Text italics standard).
+fn sanitize_subtitle_line(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    let mut in_brace = false;
+    while let Some(ch) = chars.next() {
+        match ch {
+            '{' => in_brace = true,
+            '}' => in_brace = false,
+            '<' if !in_brace => {
+                let mut tag = String::new();
+                for tch in chars.by_ref() {
+                    if tch == '>' {
+                        break;
+                    }
+                    tag.push(tch);
+                }
+                let norm = tag.trim().to_ascii_lowercase();
+                if norm == "i" || norm == "em" {
+                    out.push_str("<i>");
+                } else if norm == "/i" || norm == "/em" {
+                    out.push_str("</i>");
+                }
+            }
+            _ if !in_brace => out.push(ch),
+            _ => {}
+        }
+    }
+    out.trim().to_owned()
+}
+
+fn strip_all_tags(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut in_tag = false;
     let mut in_brace = false;
@@ -788,14 +950,14 @@ mod tests {
 
     #[test]
     fn parses_srt_and_resolves_active_cue_with_intro_offset() {
-        let srt = "\u{feff}1\n00:00:10,000 --> 00:00:14,000\n<i>Halo</i> Savero!\n\n2\n00:00:16,000 --> 00:00:19,500\n{\\an8}Nonton bareng yuk.\n";
+        let srt = "\u{feff}1\n00:00:10,000 --> 00:00:14,000\n<i>Halo</i> <font color=\"#fff\">Savero!</font>\n\n2\n00:00:16,000 --> 00:00:19,500\n{\\an8}Nonton bareng yuk.\n";
         let cues = parse_subtitles(srt);
         assert_eq!(cues.len(), 2);
-        assert_eq!(active_cue_at(&cues, 11.0), Some("Halo Savero!"));
+        assert_eq!(active_cue_at(&cues, 11.0), Some("<i>Halo</i> Savero!"));
         // Netflix 4s intro prepended -> dialogue occurs at video t=15s -> offset = -4.0s
         assert_eq!(
             active_cue_at_with_offset(&cues, 15.0, -4.0),
-            Some("Halo Savero!")
+            Some("<i>Halo</i> Savero!")
         );
         assert_eq!(active_cue_at(&cues, 17.0), Some("Nonton bareng yuk."));
     }
@@ -940,5 +1102,31 @@ mod tests {
             assert!((r.scale - 1.0).abs() < 0.001);
             assert!(r.confidence >= 0.85);
         }
+    }
+
+    #[test]
+    fn preserves_netflix_italics_and_balances_long_lines_into_pyramid() {
+        let srt = "1\n00:00:01,000 --> 00:00:04,000\n<i>Sebelumnya di The Last of Us...</i>\n\n2\n00:00:05,000 --> 00:00:09,000\nKita harus sampai ke kota sebelum matahari terbenam malam ini.\n";
+        let cues = parse_subtitles(srt);
+        assert_eq!(cues.len(), 2);
+
+        let l1 = format_netflix_lines(&cues[0].text);
+        assert_eq!(l1.len(), 1);
+        assert_eq!(l1[0].len(), 1);
+        assert!(l1[0][0].italic);
+        assert_eq!(l1[0][0].text, "Sebelumnya di The Last of Us...");
+
+        let l2 = format_netflix_lines(&cues[1].text);
+        assert_eq!(l2.len(), 2);
+        let top_len = l2[0][0].text.chars().count();
+        let bot_len = l2[1][0].text.chars().count();
+        assert!(
+            top_len <= 42 && bot_len <= 42,
+            "top={top_len} bot={bot_len}"
+        );
+        assert!(
+            bot_len >= top_len - 4,
+            "expected pyramid shape: top={top_len} bot={bot_len}"
+        );
     }
 }

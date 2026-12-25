@@ -32,10 +32,17 @@ const QUALITY_OPTIONS: [(&str, &str); 5] = [
     ("360p", "360p"),
 ];
 
-const SUB_FONT_OPTIONS: [&str; 4] = ["Netflix Sans", "Rounded", "Serif", "Mono"];
-const SUB_EDGE_OPTIONS: [(&str, &str); 3] = [
+const SUB_FONT_OPTIONS: [(&str, &str); 4] = [
+    ("Netflix Sans", "Netflix (Arial)"),
+    ("Open Sans", "Open Sans"),
+    ("Consolas", "Consolas"),
+    ("Serif", "Serif"),
+];
+const SUB_EDGE_OPTIONS: [(&str, &str); 5] = [
     ("drop_shadow", "Drop Shadow"),
-    ("outline", "Outline"),
+    ("outline", "Uniform"),
+    ("raised", "Timbul"),
+    ("depressed", "Cekung"),
     ("none", "Polos"),
 ];
 const SUB_COLOR_OPTIONS: [(&str, &str); 3] = [
@@ -1003,31 +1010,35 @@ pub fn SettingsWorkspaceView() -> Element {
                             h3 { style: "font-size:15px;font-weight:600;", "Gaya Subtitle (Standar Netflix)" }
                         }
 
-                        // Live Netflix Subtitle Preview Box
+                        // Live Netflix Subtitle Preview Box (exact Arial Bold + Drop Shadow + stroke parity)
                         div { class: "sub-preview-stage",
                             span {
-                                style: "font-family:{sub.css_font_stack()};font-size:{sub.font_size_px.min(24)}px;color:{sub.text_color};text-shadow:{sub.css_text_shadow()};background:rgba(0,0,0,{f64::from(sub.bg_opacity_pct) / 100.0:.2});padding:4px 10px;border-radius:6px;font-weight:600;text-align:center;",
-                                "Nonton bareng tetap jernih tanpa kotak mengganggu."
+                                style: "font-family:{sub.css_font_stack()};font-size:{sub.font_size_px.clamp(16, 21)}px;color:{sub.text_color};text-shadow:{sub.css_text_shadow()};-webkit-text-stroke:{sub.css_text_stroke()};paint-order:stroke fill;background:rgba(0,0,0,{f64::from(sub.bg_opacity_pct) / 100.0:.2});padding:4px 12px;border-radius:5px;font-weight:700;letter-spacing:0.008em;line-height:1.28;text-align:center;",
+                                "Kita berkendara sepuluh jam"
+                                br {}
+                                em { "dengan satu tangki saja." }
                             }
                         }
 
                         div { style: "display:flex;flex-direction:column;gap:10px;",
-                            div { style: "display:flex;gap:6px;flex-wrap:wrap;",
-                                for f_name in SUB_FONT_OPTIONS {
+                            div { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center;",
+                                span { style: "width:64px;font-size:11.5px;color:var(--secondary-ink);", "Font" }
+                                for (f_id, f_lbl) in SUB_FONT_OPTIONS {
                                     button {
-                                        key: "sf-{f_name}",
-                                        class: if sub.font_family == f_name { "sp-pill active" } else { "sp-pill" },
+                                        key: "sf-{f_id}",
+                                        class: if sub.font_family == f_id { "sp-pill active" } else { "sp-pill" },
                                         onclick: move |_| {
                                             let mut next = (state.prefs)();
-                                            next.subtitle_appearance.font_family = f_name.to_owned();
+                                            next.subtitle_appearance.font_family = f_id.to_owned();
                                             state.save_prefs(next);
                                         },
-                                        "{f_name}"
+                                        "{f_lbl}"
                                     }
                                 }
                             }
 
                             div { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center;",
+                                span { style: "width:64px;font-size:11.5px;color:var(--secondary-ink);", "Bayangan" }
                                 for (edge_id, edge_lbl) in SUB_EDGE_OPTIONS {
                                     button {
                                         key: "se-{edge_id}",
@@ -1040,6 +1051,10 @@ pub fn SettingsWorkspaceView() -> Element {
                                         "{edge_lbl}"
                                     }
                                 }
+                            }
+
+                            div { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center;",
+                                span { style: "width:64px;font-size:11.5px;color:var(--secondary-ink);", "Warna" }
                                 for (c_hex, c_lbl) in SUB_COLOR_OPTIONS {
                                     button {
                                         key: "sc-{c_hex}",

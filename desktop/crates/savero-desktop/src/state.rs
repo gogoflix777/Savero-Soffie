@@ -564,19 +564,15 @@ impl AppState {
         } else {
             "transparent".to_owned()
         };
-        let size_css = format!(
-            "clamp(17px, {:.2}vw, {}px)",
-            (f64::from(sub.font_size_px) * 0.095).clamp(1.8, 3.4),
-            sub.font_size_px.max(22) + 8
-        );
         let payload = serde_json::json!({
             "bg": bg,
             "font": sub.css_font_stack(),
-            "size": size_css,
+            "size": sub.css_responsive_size("vw"),
             "color": sub.text_color,
             "shadow": sub.css_text_shadow(),
-            "pad": if has_box { "5px 14px" } else { "0" },
-            "radius": if has_box { "6px" } else { "0" },
+            "stroke": sub.css_text_stroke(),
+            "pad": if has_box { "0.18em 0.52em" } else { "0" },
+            "radius": if has_box { "5px" } else { "0" },
         });
         let _ = document::eval(&format!(
             "window.__saveroCinemaCmd && window.__saveroCinemaCmd('subtitleStyle', {payload});"

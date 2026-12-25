@@ -1322,6 +1322,7 @@ img {
 
 .cw-player-box {
   position: relative; width: 100%; aspect-ratio: 16 / 9;
+  container-type: inline-size;
   max-height: calc(100vh - 196px);
   border-radius: var(--r-lg); overflow: hidden; background: #000000;
   border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
@@ -1723,27 +1724,32 @@ img {
 }
 .pro-pop-footer-btn:hover { background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.90); }
 
-/* Exact Authentic Netflix Default Subtitle Overlay (borderless floating white + crisp drop shadow) */
+/* Exact Authentic Netflix Indonesian/Web Default Subtitle Overlay:
+   Arial/Helvetica Neue Bold, directional Drop Shadow + stroke-behind-fill,
+   max 42ch pyramid-balanced 2 lines, relative 16:9 container-width scaling (cqw) */
 .nf-subtitle-overlay {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  max-width: min(80%, 860px);
+  max-width: min(76%, 44ch);
+  width: max-content;
   text-align: center;
-  font-weight: 600;
-  letter-spacing: -0.012em;
-  line-height: 1.32;
-  white-space: pre-line;
+  font-weight: 700;
+  letter-spacing: 0.008em;
+  line-height: 1.28;
+  text-wrap: balance;
   pointer-events: none;
   z-index: 14;
   transition: transform 280ms var(--ease-apple);
 }
-.cw-player-box.fullscreen .nf-subtitle-overlay {
-  font-size: clamp(20px, 2.25vw, 34px) !important;
-  bottom: 7.5% !important;
+.nf-sub-line {
+  display: block;
+}
+.nf-subtitle-overlay em {
+  font-style: italic;
 }
 .nf-subtitle-overlay.hud-lifted {
-  transform: translate(-50%, -48px);
+  transform: translate(-50%, -56px);
 }
 
 /* Netflix Authentic Pause Screen Overlay (stays below bottom HUD z-index so scrubber stays clickable!) */
@@ -2437,9 +2443,10 @@ img {
 .studio-swatch.active { border-color: var(--ink); transform: scale(1.12); }
 
 .sub-preview-stage {
-  height: 76px; border-radius: 12px;
-  background: linear-gradient(135deg, #1A2332 0%, #0D1017 100%);
-  display: flex; align-items: center; justify-content: center; padding: 12px;
+  min-height: 88px; border-radius: 12px;
+  background: linear-gradient(135deg, #243347 0%, #101622 55%, #1A2330 100%);
+  display: flex; align-items: center; justify-content: center; padding: 14px 18px;
+  overflow: hidden;
 }
 
 .call-pill {

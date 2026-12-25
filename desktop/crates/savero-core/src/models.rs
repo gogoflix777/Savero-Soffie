@@ -934,13 +934,13 @@ pub struct SubtitleAppearance {
 
 impl Default for SubtitleAppearance {
     fn default() -> Self {
-        // Exact authentic Netflix default subtitle appearance:
-        // Netflix Sans / clean geometric sans-serif, pure white text, 0% transparent window,
-        // crisp multi-layer black drop shadow & safe bottom cinema positioning.
+        // Exact authentic Netflix Indonesian/Web default subtitle appearance:
+        // Proportional clean Sans-Serif (Netflix Sans / Helvetica Neue / Arial), pure white bold text,
+        // 0% transparent window, crisp directional black Drop Shadow, relative 16:9 frame sizing.
         Self {
             font_size_px: 26,
             bg_opacity_pct: 0,
-            bottom_offset_px: 42,
+            bottom_offset_px: 40,
             font_family: "Netflix Sans".to_owned(),
             edge_style: "drop_shadow".to_owned(),
             text_color: "#FFFFFF".to_owned(),
@@ -953,10 +953,11 @@ impl SubtitleAppearance {
     pub fn css_font_stack(&self) -> &'static str {
         match self.font_family.as_str() {
             "Serif" => "Georgia, \"Times New Roman\", serif",
-            "Mono" => "\"Cascadia Code\", \"JetBrains Mono\", Consolas, monospace",
-            "Rounded" => "\"Segoe UI Variable Display\", \"SF Pro Rounded\", system-ui, sans-serif",
+            "Mono" | "Consolas" => "Consolas, \"Lucida Console\", Menlo, Monaco, monospace",
+            "Open Sans" => "\"Open Sans\", \"Noto Sans\", Arial, Helvetica, sans-serif",
+            "Rounded" => "\"Arial Rounded MT Bold\", \"Helvetica Neue\", Arial, sans-serif",
             _ => {
-                "\"Netflix Sans\", \"Segoe UI Variable Display\", \"Helvetica Neue\", Roboto, Arial, sans-serif"
+                "\"Netflix Sans\", \"Helvetica Neue\", Helvetica, Arial, \"Noto Sans\", sans-serif"
             }
         }
     }
@@ -964,14 +965,39 @@ impl SubtitleAppearance {
     #[must_use]
     pub fn css_text_shadow(&self) -> &'static str {
         match self.edge_style.as_str() {
-            "outline" => {
-                "-1.5px -1.5px 0 #000, 1.5px -1.5px 0 #000, -1.5px 1.5px 0 #000, 1.5px 1.5px 0 #000, 0 2px 8px rgba(0,0,0,0.92)"
+            "outline" | "uniform" => {
+                "-1.5px -1.5px 0 #000000, 0 -1.5px 0 #000000, 1.5px -1.5px 0 #000000, -1.5px 0 0 #000000, 1.5px 0 0 #000000, -1.5px 1.5px 0 #000000, 0 1.5px 0 #000000, 1.5px 1.5px 0 #000000, 0 2px 4px rgba(0,0,0,0.88)"
             }
-            "none" => "0 1px 4px rgba(0,0,0,0.65)",
+            "raised" => {
+                "1px 1px 0 rgba(0,0,0,0.96), 2px 2px 0 rgba(0,0,0,0.86), 3px 3px 2px rgba(0,0,0,0.58)"
+            }
+            "depressed" => "-1px -1px 0 rgba(0,0,0,0.95), 1px 1px 1px rgba(255,255,255,0.36)",
+            "none" => "none",
             _ => {
-                "0 2px 4px rgba(0,0,0,0.96), 0 0 2px rgba(0,0,0,0.98), 1px 1px 2px rgba(0,0,0,0.94), -1px -1px 2px rgba(0,0,0,0.88), 0 4px 14px rgba(0,0,0,0.72)"
+                // Authentic Netflix Drop Shadow: sharp directional down-right black shadow + tight legibility contact shadow
+                "2px 2px 2px rgba(0,0,0,0.96), 1px 1px 1px rgba(0,0,0,0.98), 0 1px 3px rgba(0,0,0,0.90), 0 0 3px rgba(0,0,0,0.82)"
             }
         }
+    }
+
+    #[must_use]
+    pub fn css_text_stroke(&self) -> &'static str {
+        match self.edge_style.as_str() {
+            "outline" | "uniform" => "0.06em rgba(0,0,0,0.96)",
+            "drop_shadow" => "0.028em rgba(0,0,0,0.72)",
+            _ => "0px transparent",
+        }
+    }
+
+    /// Relative font size proportional to the 16:9 video frame width (`cqw` on overlay, `vw` in iframe).
+    /// Maps `font_size_px` (16..34, default 26) to Netflix/BBC 16:9 cinema proportions (~2.65% width ≈ 4.7% height).
+    #[must_use]
+    pub fn css_responsive_size(&self, unit: &str) -> String {
+        let clamped = f64::from(self.font_size_px.clamp(16, 36));
+        let scale_pct = (clamped * 0.102).clamp(1.85, 3.65);
+        let min_px = (clamped * 0.62).round().max(14.0) as u32;
+        let max_px = (clamped * 1.95).round().max(32.0) as u32;
+        format!("clamp({min_px}px, {scale_pct:.2}{unit}, {max_px}px)")
     }
 
     #[must_use]
@@ -983,16 +1009,16 @@ impl SubtitleAppearance {
         } else {
             "transparent".to_owned()
         };
-        let pad = if has_box { "5px 14px" } else { "0" };
-        let radius = if has_box { "6px" } else { "0" };
+        let pad = if has_box { "0.18em 0.52em" } else { "0" };
+        let radius = if has_box { "5px" } else { "0" };
+        let bottom_pct = (f64::from(self.bottom_offset_px.clamp(16, 90)) / 5.4).clamp(4.5, 14.0);
         format!(
-            "bottom:{}px;font-size:clamp(16px, {:.2}vw, {}px);font-family:{};color:{};background:{bg};padding:{pad};border-radius:{radius};text-shadow:{};",
-            self.bottom_offset_px,
-            f64::from(self.font_size_px) * 0.088,
-            self.font_size_px,
+            "bottom:{bottom_pct:.1}%;font-size:{};font-family:{};color:{};background:{bg};padding:{pad};border-radius:{radius};text-shadow:{};-webkit-text-stroke:{};paint-order:stroke fill;",
+            self.css_responsive_size("cqw"),
             self.css_font_stack(),
             self.text_color,
             self.css_text_shadow(),
+            self.css_text_stroke(),
         )
     }
 }

@@ -840,7 +840,10 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       'html.savero-pro-hud [data-savero-hidden-ui="1"] {',
       '  opacity: 0 !important; visibility: hidden !important; pointer-events: none !important;',
       '}',
-      // Authentic Netflix Default Subtitle Styling on provider native subtitles (0% dark box, Netflix Sans, crisp drop shadow)
+      // Authentic Netflix Indonesian/Web Default Subtitle Styling on provider native subtitles:
+      // Proportional clean Sans-Serif (Netflix Sans / Helvetica Neue / Arial Bold), pure white text,
+      // 0% transparent window, crisp directional down-right Drop Shadow + paint-order stroke fill,
+      // relative 16:9 frame sizing & balanced max-42ch lines!
       'html.savero-pro-hud:not(.savero-ext-sub-active) .vf-subtitles,',
       'html.savero-pro-hud:not(.savero-ext-sub-active) .vf-subtitles *,',
       'html.savero-pro-hud:not(.savero-ext-sub-active) .jw-captions,',
@@ -850,15 +853,32 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       'html.savero-pro-hud:not(.savero-ext-sub-active) [class*="subtitle" i]:not(button):not([role="button"]):not([class*="button" i]):not([class*="menu" i]):not([class*="panel" i]),',
       'html.savero-pro-hud:not(.savero-ext-sub-active) [class*="caption" i]:not(button):not([role="button"]):not([class*="button" i]):not([class*="menu" i]):not([class*="panel" i]) {',
       '  opacity: 1 !important; visibility: visible !important;',
+      '  font-family: var(--savero-sub-font, "Netflix Sans", "Helvetica Neue", Helvetica, Arial, "Noto Sans", sans-serif) !important;',
+      '  font-size: var(--savero-sub-size, clamp(16px, 2.65vw, 50px)) !important;',
+      '  font-weight: 700 !important; letter-spacing: 0.008em !important; line-height: 1.28 !important;',
+      '  color: var(--savero-sub-color, #FFFFFF) !important;',
+      '  text-shadow: var(--savero-sub-shadow, 2px 2px 2px rgba(0,0,0,0.96), 1px 1px 1px rgba(0,0,0,0.98), 0 1px 3px rgba(0,0,0,0.90), 0 0 3px rgba(0,0,0,0.82)) !important;',
+      '  -webkit-text-stroke: var(--savero-sub-stroke, 0.028em rgba(0,0,0,0.72)) !important;',
+      '  paint-order: stroke fill !important;',
+      '  box-shadow: none !important; text-wrap: balance !important;',
+      '  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1) !important;',
+      '}',
+      'html.savero-pro-hud:not(.savero-ext-sub-active) .vf-subtitles,',
+      'html.savero-pro-hud:not(.savero-ext-sub-active) .jw-captions,',
+      'html.savero-pro-hud:not(.savero-ext-sub-active) .art-subtitle {',
       '  background: var(--savero-sub-bg, transparent) !important;',
       '  background-color: var(--savero-sub-bg, transparent) !important;',
-      '  font-family: var(--savero-sub-font, "Netflix Sans", "Segoe UI Variable Display", "Helvetica Neue", Roboto, Arial, sans-serif) !important;',
-      '  font-size: var(--savero-sub-size, clamp(18px, 2.5vw, 32px)) !important;',
-      '  font-weight: 600 !important; letter-spacing: -0.012em !important; line-height: 1.32 !important;',
-      '  color: var(--savero-sub-color, #FFFFFF) !important;',
-      '  text-shadow: var(--savero-sub-shadow, 0 2px 4px rgba(0,0,0,0.96), 0 0 2px rgba(0,0,0,0.98), 1px 1px 2px rgba(0,0,0,0.94), -1px -1px 2px rgba(0,0,0,0.88), 0 4px 14px rgba(0,0,0,0.72)) !important;',
-      '  padding: var(--savero-sub-pad, 0) !important; border-radius: var(--savero-sub-radius, 0) !important; box-shadow: none !important;',
-      '  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1) !important;',
+      '  padding: var(--savero-sub-pad, 0) !important; border-radius: var(--savero-sub-radius, 0) !important;',
+      '  max-width: min(76%, 44ch) !important; margin-left: auto !important; margin-right: auto !important;',
+      '  bottom: 7.5% !important;',
+      '}',
+      'html.savero-pro-hud:not(.savero-ext-sub-active) .vf-subtitles *,',
+      'html.savero-pro-hud:not(.savero-ext-sub-active) .jw-captions * {',
+      '  background: transparent !important; background-color: transparent !important; padding: 0 !important;',
+      '}',
+      'html.savero-pro-hud:not(.savero-ext-sub-active) .vf-subtitles i,',
+      'html.savero-pro-hud:not(.savero-ext-sub-active) .vf-subtitles em {',
+      '  font-style: italic !important;',
       '}',
       'html.savero-pro-hud.savero-hud-up:not(.savero-ext-sub-active) .vf-subtitles,',
       'html.savero-pro-hud.savero-hud-up:not(.savero-ext-sub-active) .jw-captions,',
@@ -1243,7 +1263,11 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
     v.addEventListener('stalled', function() { isBuffering = true; postTelemetry(v); });
     v.addEventListener('playing', function() { isBuffering = false; postTelemetry(v); });
     v.addEventListener('canplay', function() { isBuffering = false; postTelemetry(v); });
-    v.addEventListener('pause', function() { isBuffering = false; postTelemetry(v); });
+    v.addEventListener('pause', function() {
+      isBuffering = false;
+      document.documentElement.classList.add('savero-hud-up');
+      postTelemetry(v);
+    });
     v.addEventListener('play', function() { postTelemetry(v); });
     v.addEventListener('loadedmetadata', function() { postTelemetry(v); });
     v.addEventListener('volumechange', function() { postTelemetry(v); });
@@ -1291,6 +1315,7 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       if (sc.size) rootStyle.setProperty('--savero-sub-size', String(sc.size));
       if (sc.color) rootStyle.setProperty('--savero-sub-color', String(sc.color));
       if (sc.shadow) rootStyle.setProperty('--savero-sub-shadow', String(sc.shadow));
+      if (sc.stroke) rootStyle.setProperty('--savero-sub-stroke', String(sc.stroke));
       if (sc.pad) rootStyle.setProperty('--savero-sub-pad', String(sc.pad));
       if (sc.radius) rootStyle.setProperty('--savero-sub-radius', String(sc.radius));
       return;
