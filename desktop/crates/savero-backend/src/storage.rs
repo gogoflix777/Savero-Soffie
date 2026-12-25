@@ -12,10 +12,14 @@ const fn default_true() -> bool {
     true
 }
 
+const SUBTITLE_STYLE_CURRENT_VERSION: u8 = 2;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DesktopPreferences {
     pub theme: DesktopThemeSettings,
     pub subtitle_appearance: SubtitleAppearance,
+    #[serde(default)]
+    pub subtitle_style_version: u8,
     pub preferred_provider: EmbedProviderId,
     pub preferred_quality: String,
     pub auto_subtitle_lang: String,
@@ -32,6 +36,7 @@ impl Default for DesktopPreferences {
         Self {
             theme: DesktopThemeSettings::default(),
             subtitle_appearance: SubtitleAppearance::default(),
+            subtitle_style_version: SUBTITLE_STYLE_CURRENT_VERSION,
             preferred_provider: EmbedProviderId::Vidfast,
             preferred_quality: "auto".to_owned(),
             auto_subtitle_lang: "id".to_owned(),
@@ -40,6 +45,17 @@ impl Default for DesktopPreferences {
             subtitle_offsets: HashMap::new(),
         }
     }
+}
+
+fn migrate_preferences(mut prefs: DesktopPreferences) -> (DesktopPreferences, bool) {
+    let mut migrated = false;
+    // One-time upgrade from legacy v0/v1 dark-box subtitles (bg_opacity_pct: 55) to Authentic Netflix Default (0% box + crisp drop shadow)
+    if prefs.subtitle_style_version < SUBTITLE_STYLE_CURRENT_VERSION {
+        prefs.subtitle_appearance = SubtitleAppearance::default();
+        prefs.subtitle_style_version = SUBTITLE_STYLE_CURRENT_VERSION;
+        migrated = true;
+    }
+    (prefs, migrated)
 }
 
 #[must_use]
@@ -94,18 +110,28 @@ pub fn save_preferences_for(
 
 #[must_use]
 pub fn load_preferences() -> DesktopPreferences {
-    std::fs::read(prefs_file_path())
+    let loaded = std::fs::read(prefs_file_path())
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let (migrated_prefs, changed) = migrate_preferences(loaded);
+    if changed {
+        let _ = save_preferences(&migrated_prefs);
+    }
+    migrated_prefs
 }
 
 #[must_use]
 pub fn load_preferences_for(profile: savero_core::models::CoupleProfile) -> DesktopPreferences {
-    std::fs::read(profile_prefs_file_path(profile))
+    let loaded = std::fs::read(profile_prefs_file_path(profile))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_else(load_preferences)
+        .unwrap_or_else(load_preferences);
+    let (migrated_prefs, changed) = migrate_preferences(loaded);
+    if changed {
+        let _ = save_preferences_for(profile, &migrated_prefs);
+    }
+    migrated_prefs
 }
 
 pub fn save_session(session: &AuthSession) -> BackendResult<()> {

@@ -1623,22 +1623,27 @@ img {
 .pro-q-chip.active { background: var(--accent); color: var(--accent-ink); }
 .pro-q-chip:active { transform: scale(0.93); }
 
-/* Exact Netflix Subtitle Overlay (glides cleanly up when HUD is shown!) */
+/* Exact Authentic Netflix Default Subtitle Overlay (borderless floating white + crisp drop shadow) */
 .nf-subtitle-overlay {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  max-width: min(82%, 820px);
+  max-width: min(80%, 860px);
   text-align: center;
   font-weight: 600;
-  line-height: 1.35;
+  letter-spacing: -0.012em;
+  line-height: 1.32;
   white-space: pre-line;
   pointer-events: none;
   z-index: 14;
   transition: transform 280ms var(--ease-apple);
 }
+.cw-player-box.fullscreen .nf-subtitle-overlay {
+  font-size: clamp(20px, 2.25vw, 34px) !important;
+  bottom: 7.5% !important;
+}
 .nf-subtitle-overlay.hud-lifted {
-  transform: translate(-50%, -44px);
+  transform: translate(-50%, -48px);
 }
 
 /* Netflix Authentic Pause Screen Overlay (stays below bottom HUD z-index so scrubber stays clickable!) */

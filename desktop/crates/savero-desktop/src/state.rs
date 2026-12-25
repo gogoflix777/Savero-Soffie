@@ -135,6 +135,10 @@ pub struct AppState {
     pub cinema_native_subs: Signal<Vec<NativeSubtitleTrack>>,
     pub cinema_provider_has_sub: Signal<bool>,
     pub cinema_sub_offset_sec: Signal<f64>,
+    pub cinema_auto_sync_locked: Signal<bool>,
+    pub cinema_auto_sync_status: Signal<String>,
+    pub cinema_vad_samples: Signal<Vec<(f64, f64)>>,
+    pub cinema_ref_intervals: Signal<Vec<(f64, f64)>>,
     pub external_subs: Signal<Vec<CinemaExternalSubtitleTrack>>,
     pub active_sub_cues: Signal<Vec<CinemaSubtitleCue>>,
     pub selected_sub_id: Signal<Option<String>>,
@@ -261,6 +265,10 @@ impl AppState {
             cinema_native_subs: Signal::new(Vec::new()),
             cinema_provider_has_sub: Signal::new(false),
             cinema_sub_offset_sec: Signal::new(0.0),
+            cinema_auto_sync_locked: Signal::new(false),
+            cinema_auto_sync_status: Signal::new(String::new()),
+            cinema_vad_samples: Signal::new(Vec::new()),
+            cinema_ref_intervals: Signal::new(Vec::new()),
             external_subs: Signal::new(Vec::new()),
             active_sub_cues: Signal::new(Vec::new()),
             selected_sub_id: Signal::new(None),
@@ -477,6 +485,58 @@ impl AppState {
             "window.__saveroCinemaCmd && window.__saveroCinemaCmd('hudVisible', {});",
             if visible { "true" } else { "false" }
         ));
+    }
+
+    pub fn cinema_set_auto_sync_mode(&self, active: bool, external_sub: bool) {
+        let _ = document::eval(&format!(
+            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('autoSyncMode', {{ active: {}, externalSub: {} }});",
+            if active { "true" } else { "false" },
+            if external_sub { "true" } else { "false" }
+        ));
+    }
+
+    pub fn cinema_sync_subtitle_style(&self, sub: &savero_core::models::SubtitleAppearance) {
+        let has_box = sub.bg_opacity_pct >= 5;
+        let bg = if has_box {
+            format!(
+                "rgba(0,0,0,{:.2})",
+                f64::from(sub.bg_opacity_pct.min(90)) / 100.0
+            )
+        } else {
+            "transparent".to_owned()
+        };
+        let size_css = format!(
+            "clamp(17px, {:.2}vw, {}px)",
+            (f64::from(sub.font_size_px) * 0.095).clamp(1.8, 3.4),
+            sub.font_size_px.max(22) + 8
+        );
+        let payload = serde_json::json!({
+            "bg": bg,
+            "font": sub.css_font_stack(),
+            "size": size_css,
+            "color": sub.text_color,
+            "shadow": sub.css_text_shadow(),
+            "pad": if has_box { "5px 14px" } else { "0" },
+            "radius": if has_box { "6px" } else { "0" },
+        });
+        let _ = document::eval(&format!(
+            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('subtitleStyle', {payload});"
+        ));
+    }
+
+    pub fn cinema_restart_auto_sync(mut self) {
+        self.cinema_auto_sync_locked.set(false);
+        self.cinema_vad_samples.set(Vec::new());
+        self.cinema_ref_intervals.set(Vec::new());
+        let has_ext = (self.selected_sub_id)().is_some();
+        if has_ext {
+            self.cinema_auto_sync_status
+                .set("Menganalisis dialog otomatis...".to_owned());
+            self.cinema_set_auto_sync_mode(true, true);
+        } else {
+            self.cinema_auto_sync_status.set(String::new());
+            self.cinema_set_auto_sync_mode(false, false);
+        }
     }
 
     /// Sends a timestamped Chibi Danmaku bullet to Supabase + Realtime broadcast with 0ms local echo!
@@ -1129,6 +1189,15 @@ impl AppState {
         self.cinema_provider_has_sub
             .set(provider.has_builtin_subtitles());
         self.cinema_sub_offset_sec.set(saved_offset);
+        self.cinema_auto_sync_locked.set(saved_offset.abs() >= 0.05);
+        self.cinema_auto_sync_status
+            .set(if saved_offset.abs() >= 0.05 {
+                format!("Tersimpan ({saved_offset:+.2}s)")
+            } else {
+                String::new()
+            });
+        self.cinema_vad_samples.set(Vec::new());
+        self.cinema_ref_intervals.set(Vec::new());
         let safe_start = if item.start_at_seconds.is_finite() && item.start_at_seconds > 0.0 {
             item.start_at_seconds
         } else {

@@ -935,12 +935,12 @@ pub struct SubtitleAppearance {
 impl Default for SubtitleAppearance {
     fn default() -> Self {
         // Exact authentic Netflix default subtitle appearance:
-        // Netflix Sans / clean sans-serif, pure white text, transparent window (0% box),
-        // crisp black drop shadow for maximum cinema legibility without blocky bars.
+        // Netflix Sans / clean geometric sans-serif, pure white text, 0% transparent window,
+        // crisp multi-layer black drop shadow & safe bottom cinema positioning.
         Self {
-            font_size_px: 24,
+            font_size_px: 26,
             bg_opacity_pct: 0,
-            bottom_offset_px: 64,
+            bottom_offset_px: 42,
             font_family: "Netflix Sans".to_owned(),
             edge_style: "drop_shadow".to_owned(),
             text_color: "#FFFFFF".to_owned(),
@@ -956,7 +956,7 @@ impl SubtitleAppearance {
             "Mono" => "\"Cascadia Code\", \"JetBrains Mono\", Consolas, monospace",
             "Rounded" => "\"Segoe UI Variable Display\", \"SF Pro Rounded\", system-ui, sans-serif",
             _ => {
-                "\"Netflix Sans\", \"Segoe UI Variable Display\", \"Helvetica Neue\", Arial, sans-serif"
+                "\"Netflix Sans\", \"Segoe UI Variable Display\", \"Helvetica Neue\", Roboto, Arial, sans-serif"
             }
         }
     }
@@ -965,27 +965,30 @@ impl SubtitleAppearance {
     pub fn css_text_shadow(&self) -> &'static str {
         match self.edge_style.as_str() {
             "outline" => {
-                "-1.5px -1.5px 0 #000, 1.5px -1.5px 0 #000, -1.5px 1.5px 0 #000, 1.5px 1.5px 0 #000, 0 2px 6px rgba(0,0,0,0.92)"
+                "-1.5px -1.5px 0 #000, 1.5px -1.5px 0 #000, -1.5px 1.5px 0 #000, 1.5px 1.5px 0 #000, 0 2px 8px rgba(0,0,0,0.92)"
             }
-            "none" => "0 1px 3px rgba(0,0,0,0.55)",
+            "none" => "0 1px 4px rgba(0,0,0,0.65)",
             _ => {
-                "0 2px 4px rgba(0,0,0,0.95), 0 0 8px rgba(0,0,0,0.75), 1px 1px 2px rgba(0,0,0,0.98)"
+                "0 2px 4px rgba(0,0,0,0.96), 0 0 2px rgba(0,0,0,0.98), 1px 1px 2px rgba(0,0,0,0.94), -1px -1px 2px rgba(0,0,0,0.88), 0 4px 14px rgba(0,0,0,0.72)"
             }
         }
     }
 
     #[must_use]
     pub fn inline_css(&self) -> String {
-        let bg_alpha = f64::from(self.bg_opacity_pct.min(90)) / 100.0;
-        let pad = if self.bg_opacity_pct > 5 {
-            "6px 14px"
+        let has_box = self.bg_opacity_pct >= 5;
+        let bg = if has_box {
+            let bg_alpha = f64::from(self.bg_opacity_pct.min(90)) / 100.0;
+            format!("rgba(0,0,0,{bg_alpha:.2})")
         } else {
-            "2px 6px"
+            "transparent".to_owned()
         };
+        let pad = if has_box { "5px 14px" } else { "0" };
+        let radius = if has_box { "6px" } else { "0" };
         format!(
-            "bottom:{}px;font-size:clamp(15px, {:.2}vw, {}px);font-family:{};color:{};background:rgba(0,0,0,{bg_alpha:.2});padding:{pad};border-radius:6px;text-shadow:{};",
+            "bottom:{}px;font-size:clamp(16px, {:.2}vw, {}px);font-family:{};color:{};background:{bg};padding:{pad};border-radius:{radius};text-shadow:{};",
             self.bottom_offset_px,
-            f64::from(self.font_size_px) * 0.11,
+            f64::from(self.font_size_px) * 0.088,
             self.font_size_px,
             self.css_font_stack(),
             self.text_color,

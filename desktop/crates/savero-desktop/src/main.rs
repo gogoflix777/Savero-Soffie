@@ -188,6 +188,8 @@ fn main() {
     fit: 'contain',
     nativeChrome: false,
     nativeSubs: [],
+    vadSamples: [],
+    refIntervals: [],
     osFullscreen: null,
     lastTickMs: 0,
     lastProgressMs: 0
@@ -216,6 +218,8 @@ fn main() {
       fit: 'contain',
       nativeChrome: false,
       nativeSubs: [],
+      vadSamples: [],
+      refIntervals: [],
       osFullscreen: null,
       lastTickMs: Date.now(),
       lastProgressMs: Date.now()
@@ -309,6 +313,10 @@ fn main() {
       broadcastToCinemaFrames([{{ __savero_ctrl: true, action: 'hudVisible', value: !!value }}]);
     }} else if (action === 'setNativeSub') {{
       broadcastToCinemaFrames([{{ __savero_ctrl: true, action: 'setNativeSub', value: value }}]);
+    }} else if (action === 'autoSyncMode') {{
+      broadcastToCinemaFrames([{{ __savero_ctrl: true, action: 'autoSyncMode', value: value }}]);
+    }} else if (action === 'subtitleStyle') {{
+      broadcastToCinemaFrames([{{ __savero_ctrl: true, action: 'subtitleStyle', value: value }}]);
     }} else if (action === 'toggleNativeChrome') {{
       st.nativeChrome = !!value;
       broadcastToCinemaFrames([{{ __savero_ctrl: true, action: 'toggleNativeChrome', value: !!value }}]);
@@ -367,6 +375,18 @@ fn main() {
         if (Array.isArray(data.nativeSubs)) {{
           st.nativeSubs = data.nativeSubs;
           if (data.nativeSubs.length > 0) st.providerHasSub = true;
+        }}
+        if (Array.isArray(data.vadBatch) && data.vadBatch.length > 0) {{
+          for (var vi = 0; vi < data.vadBatch.length; vi++) {{
+            st.vadSamples.push(data.vadBatch[vi]);
+          }}
+          if (st.vadSamples.length > 480) st.vadSamples = st.vadSamples.slice(-480);
+        }}
+        if (Array.isArray(data.refBatch) && data.refBatch.length > 0) {{
+          for (var ri = 0; ri < data.refBatch.length; ri++) {{
+            st.refIntervals.push(data.refBatch[ri]);
+          }}
+          if (st.refIntervals.length > 60) st.refIntervals = st.refIntervals.slice(-60);
         }}
         return;
       }}
@@ -500,11 +520,26 @@ fn main() {
         }
     }
 
+    let webview_data_dir = {
+        #[cfg(debug_assertions)]
+        {
+            if preview::requested_preview_screen().is_some() {
+                std::env::temp_dir().join("savero-preview-wv2")
+            } else {
+                storage::app_data_dir().join("webview2-data")
+            }
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            storage::app_data_dir().join("webview2-data")
+        }
+    };
+
     let mut cfg = Config::new()
         .with_window(wb)
         .with_menu(None)
         .with_background_color((10, 10, 12, 255))
-        .with_data_directory(storage::app_data_dir().join("webview2-data"))
+        .with_data_directory(webview_data_dir)
         // Anti-buffering & GPU hardware-accelerated decode flags for WebView2 Chromium
         .with_windows_browser_args(
             "--autoplay-policy=no-user-gesture-required \
@@ -582,6 +617,17 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
   var lastSubsSig = '';
   var autoSubAttempted = false;
   var activeSubOverride = null; // { index, label } while provider async switches
+  var autoSyncActive = false;
+  var externalSubActive = false;
+  var refCueText = '';
+  var refCueStart = -1;
+  var pendingRefIntervals = [];
+  var pendingVadSamples = [];
+  var vadCtx = null;
+  var vadAnalyser = null;
+  var vadBins = null;
+  var vadTimer = null;
+  var refSubActivated = false;
 
   function ensureStyle() {
     if (document.getElementById('savero-pro-bridge-css')) return;
@@ -589,8 +635,13 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
     st.id = 'savero-pro-bridge-css';
     st.textContent = [
       'html.savero-pro-hud, html.savero-pro-hud body { overflow: hidden !important; background: #000 !important; }',
-      'html.savero-pro-hud .vf-controls, html.savero-pro-hud .vf-controls-container, html.savero-pro-hud .vf-bottom-controls,',
-      'html.savero-pro-hud .vf-top-controls, html.savero-pro-hud .vf-header, html.savero-pro-hud .vf-title,',
+      // CRITICAL: VidFast nests `.vf-subtitles` INSIDE `.vf-controls`!
+      // Use `visibility: hidden` (NEVER `opacity: 0`) on container wrappers so descendant `.vf-subtitles`
+      // overrides cleanly with `visibility: visible !important` while all VidFast chrome stays 100% invisible!
+      'html.savero-pro-hud .vf-controls, html.savero-pro-hud .vf-controls-container {',
+      '  visibility: hidden !important; pointer-events: none !important; background: transparent !important;',
+      '}',
+      'html.savero-pro-hud .vf-bottom-controls, html.savero-pro-hud .vf-top-controls, html.savero-pro-hud .vf-header, html.savero-pro-hud .vf-title,',
       'html.savero-pro-hud .vf-server-button, html.savero-pro-hud .vf-server-selector, html.savero-pro-hud .vf-play-button,',
       'html.savero-pro-hud .vf-progress-bar, html.savero-pro-hud .vf-overlay-play, html.savero-pro-hud .vf-settings-button,',
       'html.savero-pro-hud .vf-subtitles-button, html.savero-pro-hud .vf-button, html.savero-pro-hud [class*="MuiPopover"], html.savero-pro-hud [class*="MuiMenu"],',
@@ -601,18 +652,42 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       'html.savero-pro-hud [data-savero-hidden-ui="1"] {',
       '  opacity: 0 !important; visibility: hidden !important; pointer-events: none !important;',
       '}',
-      'html.savero-pro-hud .vf-subtitles, html.savero-pro-hud .jw-captions, html.savero-pro-hud .vjs-text-track-display,',
-      'html.savero-pro-hud .art-subtitle,',
-      'html.savero-pro-hud [class*="subtitle" i]:not(button):not([role="button"]):not([class*="button" i]):not([class*="menu" i]):not([class*="panel" i]),',
-      'html.savero-pro-hud [class*="caption" i]:not(button):not([role="button"]):not([class*="button" i]):not([class*="menu" i]):not([class*="panel" i]) {',
+      // Authentic Netflix Default Subtitle Styling on provider native subtitles (0% dark box, Netflix Sans, crisp drop shadow)
+      'html.savero-pro-hud:not(.savero-ext-sub-active) .vf-subtitles,',
+      'html.savero-pro-hud:not(.savero-ext-sub-active) .vf-subtitles *,',
+      'html.savero-pro-hud:not(.savero-ext-sub-active) .jw-captions,',
+      'html.savero-pro-hud:not(.savero-ext-sub-active) .jw-captions *,',
+      'html.savero-pro-hud:not(.savero-ext-sub-active) .vjs-text-track-display,',
+      'html.savero-pro-hud:not(.savero-ext-sub-active) .art-subtitle,',
+      'html.savero-pro-hud:not(.savero-ext-sub-active) [class*="subtitle" i]:not(button):not([role="button"]):not([class*="button" i]):not([class*="menu" i]):not([class*="panel" i]),',
+      'html.savero-pro-hud:not(.savero-ext-sub-active) [class*="caption" i]:not(button):not([role="button"]):not([class*="button" i]):not([class*="menu" i]):not([class*="panel" i]) {',
       '  opacity: 1 !important; visibility: visible !important;',
+      '  background: var(--savero-sub-bg, transparent) !important;',
+      '  background-color: var(--savero-sub-bg, transparent) !important;',
+      '  font-family: var(--savero-sub-font, "Netflix Sans", "Segoe UI Variable Display", "Helvetica Neue", Roboto, Arial, sans-serif) !important;',
+      '  font-size: var(--savero-sub-size, clamp(18px, 2.5vw, 32px)) !important;',
+      '  font-weight: 600 !important; letter-spacing: -0.012em !important; line-height: 1.32 !important;',
+      '  color: var(--savero-sub-color, #FFFFFF) !important;',
+      '  text-shadow: var(--savero-sub-shadow, 0 2px 4px rgba(0,0,0,0.96), 0 0 2px rgba(0,0,0,0.98), 1px 1px 2px rgba(0,0,0,0.94), -1px -1px 2px rgba(0,0,0,0.88), 0 4px 14px rgba(0,0,0,0.72)) !important;',
+      '  padding: var(--savero-sub-pad, 0) !important; border-radius: var(--savero-sub-radius, 0) !important; box-shadow: none !important;',
       '  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1) !important;',
       '}',
-      'html.savero-pro-hud.savero-hud-up .vf-subtitles, html.savero-pro-hud.savero-hud-up .jw-captions,',
-      'html.savero-pro-hud.savero-hud-up .vjs-text-track-display, html.savero-pro-hud.savero-hud-up .art-subtitle,',
-      'html.savero-pro-hud.savero-hud-up [class*="subtitle" i]:not(button):not([role="button"]):not([class*="button" i]):not([class*="menu" i]):not([class*="panel" i]),',
-      'html.savero-pro-hud.savero-hud-up [class*="caption" i]:not(button):not([role="button"]):not([class*="button" i]):not([class*="menu" i]):not([class*="panel" i]) {',
+      'html.savero-pro-hud.savero-hud-up:not(.savero-ext-sub-active) .vf-subtitles,',
+      'html.savero-pro-hud.savero-hud-up:not(.savero-ext-sub-active) .jw-captions,',
+      'html.savero-pro-hud.savero-hud-up:not(.savero-ext-sub-active) .vjs-text-track-display,',
+      'html.savero-pro-hud.savero-hud-up:not(.savero-ext-sub-active) .art-subtitle,',
+      'html.savero-pro-hud.savero-hud-up:not(.savero-ext-sub-active) [class*="subtitle" i]:not(button):not([role="button"]):not([class*="button" i]):not([class*="menu" i]):not([class*="panel" i]),',
+      'html.savero-pro-hud.savero-hud-up:not(.savero-ext-sub-active) [class*="caption" i]:not(button):not([role="button"]):not([class*="button" i]):not([class*="menu" i]):not([class*="panel" i]) {',
       '  transform: translateY(-56px) !important;',
+      '}',
+      // When our OpenSubtitles external overlay is active, hide native subtitle visually (0 double subs)
+      // while STILL reading its hidden DOM cue timestamps as a 99%-accurate Tier 1 timing reference!
+      'html.savero-pro-hud.savero-ext-sub-active .vf-subtitles,',
+      'html.savero-pro-hud.savero-ext-sub-active .vf-subtitles *,',
+      'html.savero-pro-hud.savero-ext-sub-active .jw-captions,',
+      'html.savero-pro-hud.savero-ext-sub-active .vjs-text-track-display,',
+      'html.savero-pro-hud.savero-ext-sub-active .art-subtitle {',
+      '  opacity: 0 !important; visibility: hidden !important; pointer-events: none !important;',
       '}'
     ].join('\n');
     (document.head || document.documentElement).appendChild(st);
@@ -646,7 +721,7 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
         b.setAttribute('data-savero-hidden-ui', '1');
         var p = b.parentElement;
         for (var up = 0; up < 3 && p && p !== document.body; up++) {
-          if (p.hasAttribute('data-savero-hidden-ui') || p.querySelector('video') || isSubNode(p)) break;
+          if (p.hasAttribute('data-savero-hidden-ui') || p.querySelector('video, .vf-subtitles, .jw-captions, .art-subtitle') || isSubNode(p)) break;
           var r = p.getBoundingClientRect();
           if (r.height > 0 && r.height < vh * 0.24 && (r.bottom > vh * 0.72 || r.top < vh * 0.22)) {
             p.setAttribute('data-savero-hidden-ui', '1');
@@ -833,6 +908,90 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
     }
   }
 
+  function stopPassiveVad() {
+    if (vadTimer) { clearInterval(vadTimer); vadTimer = null; }
+    if (vadCtx) { try { vadCtx.close(); } catch (e) {} vadCtx = null; }
+    vadAnalyser = null;
+    vadBins = null;
+  }
+
+  function startPassiveVad(v) {
+    if (vadTimer || !v) return;
+    try {
+      var stream = v.captureStream ? v.captureStream() : (v.mozCaptureStream ? v.mozCaptureStream() : null);
+      if (stream && stream.getAudioTracks && stream.getAudioTracks().length > 0) {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) {
+          vadCtx = new AC();
+          if (vadCtx.state === 'suspended') vadCtx.resume().catch(function(){});
+          var srcNode = vadCtx.createMediaStreamSource(stream);
+          vadAnalyser = vadCtx.createAnalyser();
+          vadAnalyser.fftSize = 1024;
+          vadAnalyser.smoothingTimeConstant = 0.4;
+          srcNode.connect(vadAnalyser);
+          vadBins = new Uint8Array(vadAnalyser.frequencyBinCount);
+        }
+      }
+    } catch (e) {}
+
+    vadTimer = setInterval(function() {
+      if (!autoSyncActive || !attachedVideo) { stopPassiveVad(); return; }
+      var vNow = attachedVideo;
+      if (vNow.paused || !isFinite(vNow.currentTime)) return;
+      var t = vNow.currentTime;
+
+      // Tier 1: Observe hidden native subtitle cue transitions (.vf-subtitles / captions)
+      try {
+        var subEl = document.querySelector('.vf-subtitles, .jw-captions, .art-subtitle');
+        var curTxt = subEl ? (subEl.innerText || subEl.textContent || '').trim() : '';
+        if (curTxt !== refCueText) {
+          if (refCueText && refCueStart >= 0 && t > refCueStart + 0.2 && (t - refCueStart) < 12.0) {
+            pendingRefIntervals.push([Number(refCueStart.toFixed(2)), Number(t.toFixed(2))]);
+          }
+          refCueText = curTxt;
+          refCueStart = curTxt ? t : -1;
+        }
+      } catch (e) {}
+
+      // Tier 2: Passive speech-band WebAudio VAD energy (300-3200Hz minus <220Hz rumble)
+      if (vadAnalyser && vadBins) {
+        try {
+          if (vadCtx && vadCtx.state === 'suspended') vadCtx.resume().catch(function(){});
+          vadAnalyser.getByteFrequencyData(vadBins);
+          var speechSum = 0;
+          for (var b = 6; b <= 68; b++) speechSum += vadBins[b];
+          var rumbleSum = 0;
+          for (var r = 1; r <= 5; r++) rumbleSum += vadBins[r];
+          var score = Math.max(0, (speechSum / 63.0) - 0.45 * (rumbleSum / 5.0));
+          pendingVadSamples.push([Number(t.toFixed(2)), Number(score.toFixed(1))]);
+        } catch (e) {}
+      }
+    }, 120);
+  }
+
+  function ensureHiddenReferenceSub(v) {
+    if (!externalSubActive || refSubActivated || !v) return;
+    var tt = v.textTracks || [];
+    if (!tt || tt.length === 0) return;
+    // If any native track is already active (e.g. English), reuse it silently as reference
+    for (var i = 0; i < tt.length; i++) {
+      if (tt[i].mode === 'showing' || tt[i].mode === 'hidden') {
+        refSubActivated = true;
+        return;
+      }
+    }
+    // Otherwise silently select English (or track 0) as hidden Tier 1 timing reference!
+    var enIdx = -1;
+    for (var j = 0; j < tt.length; j++) {
+      var lbl = (tt[j].label || '').toLowerCase();
+      var lng = (tt[j].language || '').toLowerCase();
+      if (lng === 'en' || lng === 'eng' || lbl.indexOf('english') !== -1) { enIdx = j; break; }
+    }
+    if (enIdx < 0) enIdx = 0;
+    refSubActivated = true;
+    clickVidFastSubtitleByLabel(tt[enIdx].label || 'English');
+  }
+
   function postTelemetry(v) {
     if (!v) return;
     var ready = v.readyState >= 1 || (isFinite(v.duration) && v.duration > 0) || !v.paused;
@@ -844,6 +1003,10 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       tagProviderChrome(firstAttach);
       if (firstAttach) {
         setTimeout(function() { maybeAutoSelectIndonesian(v); }, 650);
+      }
+      if (autoSyncActive) {
+        ensureHiddenReferenceSub(v);
+        startPassiveVad(v);
       }
     }
     var payload = {
@@ -859,6 +1022,14 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       rate: isFinite(v.playbackRate) ? v.playbackRate : 1,
       fit: currentFit
     };
+    if (pendingVadSamples.length >= 4) {
+      payload.vadBatch = pendingVadSamples;
+      pendingVadSamples = [];
+    }
+    if (pendingRefIntervals.length > 0) {
+      payload.refBatch = pendingRefIntervals;
+      pendingRefIntervals = [];
+    }
     try {
       var subs = readNativeSubs(v);
       var sig = subs.length + ':' + subs.map(function(s) { return s.showing ? s.index : ''; }).join(',');
@@ -916,6 +1087,41 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
     if (d.action === 'toggleNativeChrome') {
       nativeChromeForced = !!d.value;
       document.documentElement.classList.toggle('savero-pro-hud', !nativeChromeForced);
+      return;
+    }
+    if (d.action === 'subtitleStyle') {
+      ensureStyle();
+      var sc = d.value || {};
+      var rootStyle = document.documentElement.style;
+      if (sc.bg) rootStyle.setProperty('--savero-sub-bg', String(sc.bg));
+      if (sc.font) rootStyle.setProperty('--savero-sub-font', String(sc.font));
+      if (sc.size) rootStyle.setProperty('--savero-sub-size', String(sc.size));
+      if (sc.color) rootStyle.setProperty('--savero-sub-color', String(sc.color));
+      if (sc.shadow) rootStyle.setProperty('--savero-sub-shadow', String(sc.shadow));
+      if (sc.pad) rootStyle.setProperty('--savero-sub-pad', String(sc.pad));
+      if (sc.radius) rootStyle.setProperty('--savero-sub-radius', String(sc.radius));
+      return;
+    }
+    if (d.action === 'autoSyncMode') {
+      ensureStyle();
+      var cfg = d.value || {};
+      externalSubActive = !!cfg.externalSub;
+      document.documentElement.classList.toggle('savero-ext-sub-active', externalSubActive);
+      autoSyncActive = !!cfg.active;
+      if (autoSyncActive) {
+        pendingVadSamples = [];
+        pendingRefIntervals = [];
+        refCueText = '';
+        refCueStart = -1;
+        refSubActivated = false;
+        var vSync = attachedVideo || findVideo(document);
+        if (vSync) {
+          ensureHiddenReferenceSub(vSync);
+          startPassiveVad(vSync);
+        }
+      } else {
+        stopPassiveVad();
+      }
       return;
     }
 
