@@ -105,6 +105,8 @@ pub const ICON_SPEED: &str = r#"<path d="M12 21a9 9 0 1 0-9-9"/><path d="M12 12l
 pub const ICON_FIT_CONTAIN: &str = r#"<rect x="3" y="5" width="18" height="14" rx="2"/><rect x="7" y="8.5" width="10" height="7" rx="1" stroke-dasharray="2 1.5"/>"#;
 pub const ICON_FIT_COVER: &str = r#"<rect x="2.5" y="4.5" width="19" height="15" rx="2"/><polyline points="7 9 7 7 9 7"/><polyline points="17 9 17 7 15 7"/><polyline points="7 15 7 17 9 17"/><polyline points="17 15 17 17 15 17"/>"#;
 pub const ICON_SLIDERS: &str = r#"<line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2" fill="currentColor"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2" fill="currentColor"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="11" cy="18" r="2" fill="currentColor"/>"#;
+pub const ICON_SMILE: &str = r#"<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/>"#;
+pub const ICON_AUDIO_SYNC: &str = r#"<line x1="4" y1="10" x2="4" y2="14"/><line x1="8" y1="6" x2="8" y2="18"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="16" y1="7" x2="16" y2="17"/><line x1="20" y1="10" x2="20" y2="14"/>"#;
 
 /// Morphing Fit (contain) ↔ Fill (cover) icon with crisp Gravi spring transition.
 #[component]

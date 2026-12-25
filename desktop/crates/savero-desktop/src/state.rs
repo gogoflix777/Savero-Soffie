@@ -135,10 +135,15 @@ pub struct AppState {
     pub cinema_native_subs: Signal<Vec<NativeSubtitleTrack>>,
     pub cinema_provider_has_sub: Signal<bool>,
     pub cinema_sub_offset_sec: Signal<f64>,
+    pub cinema_sub_scale: Signal<f64>,
     pub cinema_auto_sync_locked: Signal<bool>,
     pub cinema_auto_sync_status: Signal<String>,
-    pub cinema_vad_samples: Signal<Vec<(f64, f64)>>,
-    pub cinema_ref_intervals: Signal<Vec<(f64, f64)>>,
+    pub cinema_ai_sync_busy: Signal<bool>,
+    pub cinema_ai_sync_seq: Signal<u32>,
+    pub cinema_ai_sync_attempts: Signal<u8>,
+    pub cinema_ai_sync_cooldown_until_ms: Signal<i64>,
+    pub cinema_captured_vtt_cues: Signal<Vec<CinemaSubtitleCue>>,
+    pub cinema_captured_vtt_url: Signal<Option<String>>,
     pub external_subs: Signal<Vec<CinemaExternalSubtitleTrack>>,
     pub active_sub_cues: Signal<Vec<CinemaSubtitleCue>>,
     pub selected_sub_id: Signal<Option<String>>,
@@ -265,10 +270,15 @@ impl AppState {
             cinema_native_subs: Signal::new(Vec::new()),
             cinema_provider_has_sub: Signal::new(false),
             cinema_sub_offset_sec: Signal::new(0.0),
+            cinema_sub_scale: Signal::new(1.0),
             cinema_auto_sync_locked: Signal::new(false),
             cinema_auto_sync_status: Signal::new(String::new()),
-            cinema_vad_samples: Signal::new(Vec::new()),
-            cinema_ref_intervals: Signal::new(Vec::new()),
+            cinema_ai_sync_busy: Signal::new(false),
+            cinema_ai_sync_seq: Signal::new(0),
+            cinema_ai_sync_attempts: Signal::new(0),
+            cinema_ai_sync_cooldown_until_ms: Signal::new(0),
+            cinema_captured_vtt_cues: Signal::new(Vec::new()),
+            cinema_captured_vtt_url: Signal::new(None),
             external_subs: Signal::new(Vec::new()),
             active_sub_cues: Signal::new(Vec::new()),
             selected_sub_id: Signal::new(None),
@@ -347,18 +357,48 @@ impl AppState {
     }
 
     pub fn set_cinema_sub_offset(mut self, offset_sec: f64) {
-        let rounded = (offset_sec * 4.0).round() / 4.0;
+        let rounded = (offset_sec * 20.0).round() / 20.0;
         self.cinema_sub_offset_sec.set(rounded);
         if let Some(item) = (self.active_playback)() {
             let key = Self::subtitle_offset_key(&item, (self.active_provider)());
             let mut next = (self.prefs)();
-            if rounded.abs() < 0.05 {
+            if rounded.abs() < 0.04 {
                 next.subtitle_offsets.remove(&key);
             } else {
                 next.subtitle_offsets.insert(key, rounded);
             }
             self.save_prefs(next);
         }
+    }
+
+    /// Persists an AI-verified subtitle offset (including exact `0.00s`) so replaying the same
+    /// film/episode skips audio transcription and uses 0 API calls.
+    pub fn save_verified_sub_offset(mut self, offset_sec: f64, scale: f64) {
+        let rounded = (offset_sec * 20.0).round() / 20.0;
+        let safe_scale = if scale.is_finite() && (0.9..=1.1).contains(&scale) {
+            scale
+        } else {
+            1.0
+        };
+        self.cinema_sub_offset_sec.set(rounded);
+        self.cinema_sub_scale.set(safe_scale);
+        if let Some(item) = (self.active_playback)() {
+            let key = Self::subtitle_offset_key(&item, (self.active_provider)());
+            let mut next = (self.prefs)();
+            next.subtitle_offsets.insert(key, rounded);
+            self.save_prefs(next);
+        }
+    }
+
+    pub fn cinema_request_audio_clip(mut self, duration_ms: u32) -> u32 {
+        let next_seq = (self.cinema_ai_sync_seq)().wrapping_add(1).max(1);
+        self.cinema_ai_sync_seq.set(next_seq);
+        self.cinema_ai_sync_busy.set(true);
+        let dur = duration_ms.clamp(6000, 14000);
+        let _ = document::eval(&format!(
+            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('captureAudioClip', {{ seq: {next_seq}, durationMs: {dur} }});"
+        ));
+        next_seq
     }
 
     pub fn set_cinema_fullscreen(mut self, enable: bool) {
@@ -460,6 +500,17 @@ impl AppState {
         if idx >= 0 {
             self.selected_sub_id.set(None);
             self.active_sub_cues.set(Vec::new());
+            self.cinema_captured_vtt_cues.set(Vec::new());
+            self.cinema_captured_vtt_url.set(None);
+            self.cinema_sub_scale.set(1.0);
+            self.cinema_auto_sync_locked.set(false);
+            self.cinema_ai_sync_busy.set(false);
+            self.cinema_ai_sync_attempts.set(0);
+            self.cinema_ai_sync_cooldown_until_ms.set(0);
+        } else {
+            self.cinema_auto_sync_locked.set(true);
+            self.cinema_ai_sync_busy.set(false);
+            self.cinema_auto_sync_status.set(String::new());
         }
         let mut tracks = (self.cinema_native_subs)();
         for tr in &mut tracks {
@@ -524,15 +575,26 @@ impl AppState {
         ));
     }
 
-    pub fn cinema_restart_auto_sync(mut self) {
+    pub fn cinema_restart_auto_sync(mut self, clear_cached: bool) {
+        if clear_cached && let Some(item) = (self.active_playback)() {
+            let key = Self::subtitle_offset_key(&item, (self.active_provider)());
+            let mut next = (self.prefs)();
+            if next.subtitle_offsets.remove(&key).is_some() {
+                self.save_prefs(next);
+            }
+        }
         self.cinema_auto_sync_locked.set(false);
-        self.cinema_vad_samples.set(Vec::new());
-        self.cinema_ref_intervals.set(Vec::new());
+        self.cinema_ai_sync_busy.set(false);
+        self.cinema_ai_sync_attempts.set(0);
+        self.cinema_ai_sync_cooldown_until_ms.set(0);
+        self.cinema_sub_scale.set(1.0);
+        let has_target =
+            (self.selected_sub_id)().is_some() || !(self.cinema_captured_vtt_cues)().is_empty();
         let has_ext = (self.selected_sub_id)().is_some();
-        if has_ext {
+        if has_target {
             self.cinema_auto_sync_status
-                .set("Menganalisis dialog otomatis...".to_owned());
-            self.cinema_set_auto_sync_mode(true, true);
+                .set("Mendengarkan dialog...".to_owned());
+            self.cinema_set_auto_sync_mode(true, has_ext);
         } else {
             self.cinema_auto_sync_status.set(String::new());
             self.cinema_set_auto_sync_mode(false, false);
@@ -1168,11 +1230,11 @@ impl AppState {
         } else {
             prefs.preferred_provider
         };
-        let saved_offset = prefs
+        let cached_offset = prefs
             .subtitle_offsets
             .get(&Self::subtitle_offset_key(&item, provider))
-            .copied()
-            .unwrap_or(0.0);
+            .copied();
+        let saved_offset = cached_offset.unwrap_or(0.0);
 
         // Pause background music so movie audio never clashes with music
         if (self.is_playing)() {
@@ -1189,15 +1251,18 @@ impl AppState {
         self.cinema_provider_has_sub
             .set(provider.has_builtin_subtitles());
         self.cinema_sub_offset_sec.set(saved_offset);
-        self.cinema_auto_sync_locked.set(saved_offset.abs() >= 0.05);
-        self.cinema_auto_sync_status
-            .set(if saved_offset.abs() >= 0.05 {
-                format!("Tersimpan ({saved_offset:+.2}s)")
-            } else {
-                String::new()
-            });
-        self.cinema_vad_samples.set(Vec::new());
-        self.cinema_ref_intervals.set(Vec::new());
+        self.cinema_sub_scale.set(1.0);
+        self.cinema_auto_sync_locked.set(cached_offset.is_some());
+        self.cinema_auto_sync_status.set(match cached_offset {
+            Some(off) if off.abs() < 0.04 => "Sinkron Audio".to_owned(),
+            Some(off) => format!("Sinkron ({off:+.2}s)"),
+            None => String::new(),
+        });
+        self.cinema_ai_sync_busy.set(false);
+        self.cinema_ai_sync_attempts.set(0);
+        self.cinema_ai_sync_cooldown_until_ms.set(0);
+        self.cinema_captured_vtt_cues.set(Vec::new());
+        self.cinema_captured_vtt_url.set(None);
         let safe_start = if item.start_at_seconds.is_finite() && item.start_at_seconds > 0.0 {
             item.start_at_seconds
         } else {

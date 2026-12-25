@@ -59,6 +59,21 @@ pub struct MorningBriefingResponse {
     pub highlights: Option<Vec<String>>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubtitleSyncResponse {
+    pub ok: Option<bool>,
+    pub status: Option<String>,
+    pub offset_sec: Option<f64>,
+    pub confidence: Option<f64>,
+    pub matched_count: Option<u32>,
+    pub sample_spoken: Option<String>,
+    pub sample_cue: Option<String>,
+    pub transcript: Option<String>,
+    pub reason: Option<String>,
+    pub error: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct SupabaseClient {
     http: Client,
@@ -1043,6 +1058,36 @@ impl SupabaseClient {
             .await
             .unwrap_or(serde_json::Value::Null);
         Ok(())
+    }
+
+    // MARK: - AI Subtitle Synchronization (`subtitle-sync` Edge Function via Groq Whisper)
+
+    pub async fn sync_subtitle_with_audio(
+        &self,
+        audio_base64: &str,
+        audio_mime: &str,
+        clip_start_sec: f64,
+        clip_duration_sec: f64,
+        cues: &[savero_core::subtitles::SubtitleSyncCandidate],
+    ) -> BackendResult<SubtitleSyncResponse> {
+        let token = self.bearer().await;
+        let url = format!("{}/functions/v1/subtitle-sync", self.config.supabase_url);
+        let payload = serde_json::json!({
+            "audioBase64": audio_base64,
+            "audioMime": audio_mime,
+            "clipStartSec": clip_start_sec,
+            "clipDurationSec": clip_duration_sec,
+            "cues": cues,
+        });
+        let resp = self
+            .http
+            .post(&url)
+            .header("apikey", &self.config.supabase_anon_key)
+            .header("Authorization", format!("Bearer {token}"))
+            .json(&payload)
+            .send()
+            .await?;
+        decode_response(resp).await
     }
 }
 

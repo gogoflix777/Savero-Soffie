@@ -12,7 +12,7 @@ const fn default_true() -> bool {
     true
 }
 
-const SUBTITLE_STYLE_CURRENT_VERSION: u8 = 2;
+const SUBTITLE_STYLE_CURRENT_VERSION: u8 = 3;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DesktopPreferences {
@@ -49,9 +49,14 @@ impl Default for DesktopPreferences {
 
 fn migrate_preferences(mut prefs: DesktopPreferences) -> (DesktopPreferences, bool) {
     let mut migrated = false;
-    // One-time upgrade from legacy v0/v1 dark-box subtitles (bg_opacity_pct: 55) to Authentic Netflix Default (0% box + crisp drop shadow)
-    if prefs.subtitle_style_version < SUBTITLE_STYLE_CURRENT_VERSION {
+    if prefs.subtitle_style_version < 2 {
+        // One-time upgrade from legacy dark-box subtitles to Authentic Netflix Default (0% box + crisp drop shadow)
         prefs.subtitle_appearance = SubtitleAppearance::default();
+        migrated = true;
+    }
+    if prefs.subtitle_style_version < SUBTITLE_STYLE_CURRENT_VERSION {
+        // One-time reset of pre-v3 blind-VAD/manual offsets so Groq Whisper AI Sync computes exact offsets cleanly
+        prefs.subtitle_offsets.clear();
         prefs.subtitle_style_version = SUBTITLE_STYLE_CURRENT_VERSION;
         migrated = true;
     }

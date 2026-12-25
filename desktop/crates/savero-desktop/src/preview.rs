@@ -832,6 +832,34 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                 created_at: "2026-12-24T13:00:00Z".to_owned(),
             }]);
             state.cinema_danmaku_enabled.set(true);
+            state.cinema_bridge_ready.set(true);
+            state.cinema_current_sec.set(1620.0);
+            state.cinema_duration_sec.set(3360.0);
+            state.cinema_buffered_sec.set(2140.0);
+            state.cinema_auto_sync_locked.set(true);
+            state
+                .cinema_auto_sync_status
+                .set("Sinkron Audio (+0.00s)".to_owned());
+            state.cinema_native_subs.set(vec![
+                crate::state::NativeSubtitleTrack {
+                    index: 0,
+                    label: "Indonesian".to_owned(),
+                    lang: "id".to_owned(),
+                    showing: true,
+                },
+                crate::state::NativeSubtitleTrack {
+                    index: 1,
+                    label: "English".to_owned(),
+                    lang: "en".to_owned(),
+                    showing: false,
+                },
+                crate::state::NativeSubtitleTrack {
+                    index: 2,
+                    label: "Malay".to_owned(),
+                    lang: "ms".to_owned(),
+                    showing: false,
+                },
+            ]);
             state.cinema_danmaku_rows.set(vec![
                 CinemaDanmakuRow {
                     id: "dm1".to_owned(),

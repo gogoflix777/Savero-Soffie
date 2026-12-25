@@ -188,8 +188,9 @@ fn main() {
     fit: 'contain',
     nativeChrome: false,
     nativeSubs: [],
-    vadSamples: [],
-    refIntervals: [],
+    capturedSub: null,
+    audioClip: null,
+    audioClipError: null,
     osFullscreen: null,
     lastTickMs: 0,
     lastProgressMs: 0
@@ -218,8 +219,9 @@ fn main() {
       fit: 'contain',
       nativeChrome: false,
       nativeSubs: [],
-      vadSamples: [],
-      refIntervals: [],
+      capturedSub: null,
+      audioClip: null,
+      audioClipError: null,
       osFullscreen: null,
       lastTickMs: Date.now(),
       lastProgressMs: Date.now()
@@ -315,6 +317,10 @@ fn main() {
       broadcastToCinemaFrames([{{ __savero_ctrl: true, action: 'setNativeSub', value: value }}]);
     }} else if (action === 'autoSyncMode') {{
       broadcastToCinemaFrames([{{ __savero_ctrl: true, action: 'autoSyncMode', value: value }}]);
+    }} else if (action === 'captureAudioClip') {{
+      st.audioClip = null;
+      st.audioClipError = null;
+      broadcastToCinemaFrames([{{ __savero_ctrl: true, action: 'captureAudioClip', value: value }}]);
     }} else if (action === 'subtitleStyle') {{
       broadcastToCinemaFrames([{{ __savero_ctrl: true, action: 'subtitleStyle', value: value }}]);
     }} else if (action === 'toggleNativeChrome') {{
@@ -376,17 +382,14 @@ fn main() {
           st.nativeSubs = data.nativeSubs;
           if (data.nativeSubs.length > 0) st.providerHasSub = true;
         }}
-        if (Array.isArray(data.vadBatch) && data.vadBatch.length > 0) {{
-          for (var vi = 0; vi < data.vadBatch.length; vi++) {{
-            st.vadSamples.push(data.vadBatch[vi]);
-          }}
-          if (st.vadSamples.length > 480) st.vadSamples = st.vadSamples.slice(-480);
+        if (data.capturedSub && typeof data.capturedSub.text === 'string' && data.capturedSub.text.length > 20) {{
+          st.capturedSub = data.capturedSub;
         }}
-        if (Array.isArray(data.refBatch) && data.refBatch.length > 0) {{
-          for (var ri = 0; ri < data.refBatch.length; ri++) {{
-            st.refIntervals.push(data.refBatch[ri]);
-          }}
-          if (st.refIntervals.length > 60) st.refIntervals = st.refIntervals.slice(-60);
+        if (data.audioClip && typeof data.audioClip.base64 === 'string') {{
+          st.audioClip = data.audioClip;
+        }}
+        if (data.audioClipError) {{
+          st.audioClipError = data.audioClipError;
         }}
         return;
       }}
@@ -617,17 +620,149 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
   var lastSubsSig = '';
   var autoSubAttempted = false;
   var activeSubOverride = null; // { index, label } while provider async switches
-  var autoSyncActive = false;
   var externalSubActive = false;
-  var refCueText = '';
-  var refCueStart = -1;
-  var pendingRefIntervals = [];
-  var pendingVadSamples = [];
-  var vadCtx = null;
-  var vadAnalyser = null;
-  var vadBins = null;
-  var vadTimer = null;
-  var refSubActivated = false;
+  var seenSubUrls = {};
+  var activeRecorder = null;
+
+  // Passive VTT/SRT subtitle response interceptor + live TextTrack.cues extractor
+  // (captures full provider subtitle timeline for instant alass alignment AND lets Groq Whisper
+  // shift even built-in VidFast subtitles!)
+  function maybeReportCapturedSubtitle(url, text) {
+    try {
+      if (!text || text.length < 40 || text.indexOf('-->') === -1) return;
+      if (text.indexOf('#xywh=') !== -1) return; // Ignore scrubbing thumbnail sprite VTTs
+      var u = String(url || '');
+      if (seenSubUrls[u] === text.length) return;
+      seenSubUrls[u] = text.length;
+      window.top.postMessage({
+        __saveroBridge: true,
+        capturedSub: { url: u.slice(0, 260), text: text.slice(0, 650000) }
+      }, '*');
+    } catch (e) {}
+  }
+
+  function looksLikeSubUrl(url) {
+    var u = String(url || '').toLowerCase();
+    if (!u || u.indexOf('thumb') !== -1 || u.indexOf('sprite') !== -1 || u.indexOf('bif') !== -1) {
+      return false;
+    }
+    if (u.indexOf('/wyzie?') !== -1) return false; // Track list JSON, not VTT body
+    return u.indexOf('.vtt') !== -1 || u.indexOf('.srt') !== -1
+      || u.indexOf('/wyzie/') !== -1 || u.indexOf('subtitle') !== -1
+      || u.indexOf('opensubtitles') !== -1 || u.indexOf('sub.') !== -1;
+  }
+
+  function fmtVttTs(sec) {
+    var s = Math.max(0, Number(sec) || 0);
+    var h = Math.floor(s / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    var rem = s - h * 3600 - m * 60;
+    var hh = (h < 10 ? '0' : '') + h;
+    var mm = (m < 10 ? '0' : '') + m;
+    var ss = (rem < 10 ? '0' : '') + rem.toFixed(3);
+    return hh + ':' + mm + ':' + ss;
+  }
+
+  function extractActiveTrackCues(v) {
+    try {
+      if (!v || !v.textTracks) return false;
+      var tt = v.textTracks;
+      var active = null;
+      for (var i = 0; i < tt.length; i++) {
+        if (tt[i].mode === 'showing') { active = tt[i]; break; }
+      }
+      if (!active) {
+        for (var j = 0; j < tt.length; j++) {
+          if (tt[j].mode === 'hidden' && tt[j].cues && tt[j].cues.length >= 10) {
+            active = tt[j];
+            break;
+          }
+        }
+      }
+      if (!active || !active.cues || active.cues.length < 10) return false;
+      var lines = ['WEBVTT', ''];
+      for (var k = 0; k < active.cues.length; k++) {
+        var c = active.cues[k];
+        var txt = String(c.text || '').trim();
+        if (!txt || c.endTime <= c.startTime) continue;
+        lines.push(fmtVttTs(c.startTime) + ' --> ' + fmtVttTs(c.endTime));
+        lines.push(txt);
+        lines.push('');
+      }
+      if (lines.length > 30) {
+        var vtt = lines.join('\n');
+        var tag = 'texttrack://' + (active.language || active.label || 'active');
+        maybeReportCapturedSubtitle(tag, vtt);
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  try {
+    if (typeof window.fetch === 'function' && !window.__saveroFetchHooked) {
+      window.__saveroFetchHooked = true;
+      var origFetch = window.fetch;
+      window.fetch = function(input, init) {
+        var reqUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+        var p = origFetch.apply(this, arguments);
+        if (looksLikeSubUrl(reqUrl)) {
+          p.then(function(res) {
+            try {
+              if (res && res.ok) {
+                res.clone().text().then(function(txt) {
+                  maybeReportCapturedSubtitle(reqUrl, txt);
+                }).catch(function(){});
+              }
+            } catch (e) {}
+          }).catch(function(){});
+        }
+        return p;
+      };
+    }
+    if (window.XMLHttpRequest && !window.__saveroXhrHooked) {
+      window.__saveroXhrHooked = true;
+      var origOpen = XMLHttpRequest.prototype.open;
+      var origSend = XMLHttpRequest.prototype.send;
+      XMLHttpRequest.prototype.open = function(m, u) {
+        this.__saveroUrl = String(u || '');
+        return origOpen.apply(this, arguments);
+      };
+      XMLHttpRequest.prototype.send = function() {
+        var xhr = this;
+        if (looksLikeSubUrl(xhr.__saveroUrl)) {
+          xhr.addEventListener('load', function() {
+            try {
+              if (xhr.status >= 200 && xhr.status < 300 && typeof xhr.responseText === 'string') {
+                maybeReportCapturedSubtitle(xhr.__saveroUrl, xhr.responseText);
+              }
+            } catch (e) {}
+          });
+        }
+        return origSend.apply(this, arguments);
+      };
+    }
+  } catch (e) {}
+
+  function scanExistingSubResources() {
+    try {
+      if (attachedVideo && extractActiveTrackCues(attachedVideo)) return;
+      var entries = performance.getEntriesByType ? performance.getEntriesByType('resource') : [];
+      var fetched = 0;
+      for (var i = entries.length - 1; i >= 0 && fetched < 4; i--) {
+        var u = entries[i].name || '';
+        if (looksLikeSubUrl(u) && !seenSubUrls[u]) {
+          seenSubUrls[u] = 1;
+          fetched++;
+          (function(targetUrl) {
+            fetch(targetUrl).then(function(r) { return r.ok ? r.text() : ''; }).then(function(t) {
+              if (t) maybeReportCapturedSubtitle(targetUrl, t);
+            }).catch(function(){});
+          })(u);
+        }
+      }
+    } catch (e) {}
+  }
 
   function ensureStyle() {
     if (document.getElementById('savero-pro-bridge-css')) return;
@@ -908,88 +1043,99 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
     }
   }
 
-  function stopPassiveVad() {
-    if (vadTimer) { clearInterval(vadTimer); vadTimer = null; }
-    if (vadCtx) { try { vadCtx.close(); } catch (e) {} vadCtx = null; }
-    vadAnalyser = null;
-    vadBins = null;
-  }
-
-  function startPassiveVad(v) {
-    if (vadTimer || !v) return;
+  function captureAudioAnchorClip(v, seq, durationMs) {
+    if (!v) {
+      window.top.postMessage({ __saveroBridge: true, audioClipError: { seq: seq, reason: 'no_video' } }, '*');
+      return;
+    }
+    if (v.paused || v.readyState < 2) {
+      window.top.postMessage({ __saveroBridge: true, audioClipError: { seq: seq, reason: 'paused' } }, '*');
+      return;
+    }
+    if (v.muted || v.volume < 0.01) {
+      window.top.postMessage({ __saveroBridge: true, audioClipError: { seq: seq, reason: 'muted' } }, '*');
+      return;
+    }
+    if (activeRecorder) {
+      try { activeRecorder.stop(); } catch (e) {}
+      activeRecorder = null;
+    }
     try {
-      var stream = v.captureStream ? v.captureStream() : (v.mozCaptureStream ? v.mozCaptureStream() : null);
-      if (stream && stream.getAudioTracks && stream.getAudioTracks().length > 0) {
-        var AC = window.AudioContext || window.webkitAudioContext;
-        if (AC) {
-          vadCtx = new AC();
-          if (vadCtx.state === 'suspended') vadCtx.resume().catch(function(){});
-          var srcNode = vadCtx.createMediaStreamSource(stream);
-          vadAnalyser = vadCtx.createAnalyser();
-          vadAnalyser.fftSize = 1024;
-          vadAnalyser.smoothingTimeConstant = 0.4;
-          srcNode.connect(vadAnalyser);
-          vadBins = new Uint8Array(vadAnalyser.frequencyBinCount);
-        }
-      }
-    } catch (e) {}
-
-    vadTimer = setInterval(function() {
-      if (!autoSyncActive || !attachedVideo) { stopPassiveVad(); return; }
-      var vNow = attachedVideo;
-      if (vNow.paused || !isFinite(vNow.currentTime)) return;
-      var t = vNow.currentTime;
-
-      // Tier 1: Observe hidden native subtitle cue transitions (.vf-subtitles / captions)
-      try {
-        var subEl = document.querySelector('.vf-subtitles, .jw-captions, .art-subtitle');
-        var curTxt = subEl ? (subEl.innerText || subEl.textContent || '').trim() : '';
-        if (curTxt !== refCueText) {
-          if (refCueText && refCueStart >= 0 && t > refCueStart + 0.2 && (t - refCueStart) < 12.0) {
-            pendingRefIntervals.push([Number(refCueStart.toFixed(2)), Number(t.toFixed(2))]);
-          }
-          refCueText = curTxt;
-          refCueStart = curTxt ? t : -1;
-        }
-      } catch (e) {}
-
-      // Tier 2: Passive speech-band WebAudio VAD energy (300-3200Hz minus <220Hz rumble)
-      if (vadAnalyser && vadBins) {
-        try {
-          if (vadCtx && vadCtx.state === 'suspended') vadCtx.resume().catch(function(){});
-          vadAnalyser.getByteFrequencyData(vadBins);
-          var speechSum = 0;
-          for (var b = 6; b <= 68; b++) speechSum += vadBins[b];
-          var rumbleSum = 0;
-          for (var r = 1; r <= 5; r++) rumbleSum += vadBins[r];
-          var score = Math.max(0, (speechSum / 63.0) - 0.45 * (rumbleSum / 5.0));
-          pendingVadSamples.push([Number(t.toFixed(2)), Number(score.toFixed(1))]);
-        } catch (e) {}
-      }
-    }, 120);
-  }
-
-  function ensureHiddenReferenceSub(v) {
-    if (!externalSubActive || refSubActivated || !v) return;
-    var tt = v.textTracks || [];
-    if (!tt || tt.length === 0) return;
-    // If any native track is already active (e.g. English), reuse it silently as reference
-    for (var i = 0; i < tt.length; i++) {
-      if (tt[i].mode === 'showing' || tt[i].mode === 'hidden') {
-        refSubActivated = true;
+      var rawStream = v.captureStream ? v.captureStream() : (v.mozCaptureStream ? v.mozCaptureStream() : null);
+      var tracks = rawStream && rawStream.getAudioTracks ? rawStream.getAudioTracks() : [];
+      if (!tracks.length || typeof MediaRecorder === 'undefined') {
+        window.top.postMessage({ __saveroBridge: true, audioClipError: { seq: seq, reason: 'no_audio_track' } }, '*');
         return;
       }
+      var audioOnly = new MediaStream(tracks);
+      var mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : (MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '');
+      var opts = mime ? { mimeType: mime, audioBitsPerSecond: 24000 } : { audioBitsPerSecond: 24000 };
+      var rec = new MediaRecorder(audioOnly, opts);
+      activeRecorder = rec;
+      var chunks = [];
+      var startSec = v.currentTime;
+      var startedAtMs = Date.now();
+      var startRate = v.playbackRate || 1.0;
+      var userSeeked = false;
+      var onSeek = function() { userSeeked = true; };
+      v.addEventListener('seeking', onSeek);
+
+      rec.onstart = function() {
+        startSec = v.currentTime;
+        startedAtMs = Date.now();
+        startRate = v.playbackRate || 1.0;
+      };
+      rec.ondataavailable = function(ev) {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+      rec.onstop = function() {
+        v.removeEventListener('seeking', onSeek);
+        if (activeRecorder === rec) activeRecorder = null;
+        if (!chunks.length) {
+          window.top.postMessage({ __saveroBridge: true, audioClipError: { seq: seq, reason: 'empty_audio' } }, '*');
+          return;
+        }
+        var elapsedSec = (Date.now() - startedAtMs) / 1000.0;
+        var videoDelta = (v.currentTime || 0) - startSec;
+        var expectedDelta = elapsedSec * startRate;
+        if (v.paused || userSeeked || videoDelta < 2.0 || Math.abs(videoDelta - expectedDelta) > 3.8) {
+          window.top.postMessage({ __saveroBridge: true, audioClipError: { seq: seq, reason: 'seeked_or_paused' } }, '*');
+          return;
+        }
+        var blob = new Blob(chunks, { type: mime || 'audio/webm' });
+        var reader = new FileReader();
+        reader.onloadend = function() {
+          try {
+            var dataUrl = String(reader.result || '');
+            var comma = dataUrl.indexOf(',');
+            var b64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+            window.top.postMessage({
+              __saveroBridge: true,
+              audioClip: {
+                seq: seq,
+                base64: b64,
+                mime: mime || 'audio/webm',
+                clipStartSec: Number(startSec.toFixed(3)),
+                clipDurationSec: Number(Math.max(elapsedSec, videoDelta).toFixed(2))
+              }
+            }, '*');
+          } catch (e) {
+            window.top.postMessage({ __saveroBridge: true, audioClipError: { seq: seq, reason: 'encode_err' } }, '*');
+          }
+        };
+        reader.readAsDataURL(blob);
+      };
+      rec.start(1000);
+      setTimeout(function() {
+        try {
+          if (rec.state === 'recording') rec.stop();
+        } catch (e) {}
+      }, Math.max(6000, Math.min(14000, Number(durationMs) || 10500)));
+    } catch (e) {
+      window.top.postMessage({ __saveroBridge: true, audioClipError: { seq: seq, reason: String(e) } }, '*');
     }
-    // Otherwise silently select English (or track 0) as hidden Tier 1 timing reference!
-    var enIdx = -1;
-    for (var j = 0; j < tt.length; j++) {
-      var lbl = (tt[j].label || '').toLowerCase();
-      var lng = (tt[j].language || '').toLowerCase();
-      if (lng === 'en' || lng === 'eng' || lbl.indexOf('english') !== -1) { enIdx = j; break; }
-    }
-    if (enIdx < 0) enIdx = 0;
-    refSubActivated = true;
-    clickVidFastSubtitleByLabel(tt[enIdx].label || 'English');
   }
 
   function postTelemetry(v) {
@@ -1003,10 +1149,11 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       tagProviderChrome(firstAttach);
       if (firstAttach) {
         setTimeout(function() { maybeAutoSelectIndonesian(v); }, 650);
+        setTimeout(scanExistingSubResources, 1400);
+        setTimeout(scanExistingSubResources, 4200);
       }
-      if (autoSyncActive) {
-        ensureHiddenReferenceSub(v);
-        startPassiveVad(v);
+      if (!Object.keys(seenSubUrls).length) {
+        extractActiveTrackCues(v);
       }
     }
     var payload = {
@@ -1022,14 +1169,6 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       rate: isFinite(v.playbackRate) ? v.playbackRate : 1,
       fit: currentFit
     };
-    if (pendingVadSamples.length >= 4) {
-      payload.vadBatch = pendingVadSamples;
-      pendingVadSamples = [];
-    }
-    if (pendingRefIntervals.length > 0) {
-      payload.refBatch = pendingRefIntervals;
-      pendingRefIntervals = [];
-    }
     try {
       var subs = readNativeSubs(v);
       var sig = subs.length + ':' + subs.map(function(s) { return s.showing ? s.index : ''; }).join(',');
@@ -1107,21 +1246,12 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       var cfg = d.value || {};
       externalSubActive = !!cfg.externalSub;
       document.documentElement.classList.toggle('savero-ext-sub-active', externalSubActive);
-      autoSyncActive = !!cfg.active;
-      if (autoSyncActive) {
-        pendingVadSamples = [];
-        pendingRefIntervals = [];
-        refCueText = '';
-        refCueStart = -1;
-        refSubActivated = false;
-        var vSync = attachedVideo || findVideo(document);
-        if (vSync) {
-          ensureHiddenReferenceSub(vSync);
-          startPassiveVad(vSync);
-        }
-      } else {
-        stopPassiveVad();
-      }
+      return;
+    }
+    if (d.action === 'captureAudioClip') {
+      var acfg = d.value || {};
+      var vCap = attachedVideo || findVideo(document);
+      captureAudioAnchorClip(vCap, Number(acfg.seq) || 1, Number(acfg.durationMs) || 10500);
       return;
     }
 
