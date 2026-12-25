@@ -448,7 +448,7 @@ impl AppState {
         ));
     }
 
-    pub fn cinema_select_native_sub(mut self, idx: i32) {
+    pub fn cinema_select_native_sub(mut self, idx: i32, label: &str) {
         if idx >= 0 {
             self.selected_sub_id.set(None);
             self.active_sub_cues.set(Vec::new());
@@ -458,8 +458,9 @@ impl AppState {
             tr.showing = tr.index == idx;
         }
         self.cinema_native_subs.set(tracks);
+        let label_json = serde_json::to_string(label).unwrap_or_else(|_| "\"\"".to_owned());
         let _ = document::eval(&format!(
-            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('setNativeSub', {idx});"
+            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('setNativeSub', {{ index: {idx}, label: {label_json} }});"
         ));
     }
 

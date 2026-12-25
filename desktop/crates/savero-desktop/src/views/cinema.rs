@@ -1365,7 +1365,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                             state.cinema_fit_cover.set(v_fit);
                         }
                         if let Some(arr) = v.get("subs").and_then(|x| x.as_array()) {
-                            let parsed_subs: Vec<NativeSubtitleTrack> = arr
+                            let mut parsed_subs: Vec<NativeSubtitleTrack> = arr
                                 .iter()
                                 .filter_map(|item| {
                                     Some(NativeSubtitleTrack {
@@ -1383,8 +1383,48 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                     })
                                 })
                                 .collect();
+                            // Pin Indonesian (#1), English (#2), Malay (#3) & active track to the very top!
+                            parsed_subs.sort_by_key(|tr| {
+                                let l = tr.label.to_ascii_lowercase();
+                                let c = tr.lang.to_ascii_lowercase();
+                                let prio = if c == "id" || c == "ind" || l.contains("indones") {
+                                    0
+                                } else if c == "en" || c == "eng" || l.starts_with("english") {
+                                    1
+                                } else if c == "ms" || l.contains("malay") {
+                                    2
+                                } else if tr.showing {
+                                    3
+                                } else {
+                                    4
+                                };
+                                (prio, l)
+                            });
                             if parsed_subs != (state.cinema_native_subs)() {
-                                state.cinema_native_subs.set(parsed_subs);
+                                state.cinema_native_subs.set(parsed_subs.clone());
+                            }
+                            // Smart Auto-Fallback: if provider loaded tracks (>0) with NO Indonesian track
+                            // and no external track selected yet, auto-enable Indonesian from OpenSubtitles!
+                            let has_provider_indo = parsed_subs.iter().any(|tr| {
+                                let l = tr.label.to_ascii_lowercase();
+                                let c = tr.lang.to_ascii_lowercase();
+                                c == "id" || c == "ind" || l.contains("indones")
+                            });
+                            if !parsed_subs.is_empty()
+                                && !has_provider_indo
+                                && (state.selected_sub_id)().is_none()
+                                && let Some(ext_indo) = (state.external_subs)()
+                                    .into_iter()
+                                    .find(|t| t.language_code.eq_ignore_ascii_case("id"))
+                            {
+                                let tmdb = (state.tmdb)();
+                                let tid = ext_indo.id;
+                                let turl = ext_indo.url;
+                                state.selected_sub_id.set(Some(tid));
+                                spawn(async move {
+                                    let parsed = tmdb.download_subtitle_cues(&turl).await;
+                                    state.active_sub_cues.set(parsed);
+                                });
                             }
                         }
                     } else if !raw_paused && t > 0.5 && (state.cinema_is_paused)() {
@@ -2010,48 +2050,62 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                 div { style: "display:flex;align-items:center;justify-content:space-between;padding:2px 6px;",
                                     span { class: "pro-pop-title", style: "padding:0;", "Subtitle & Sinkronisasi" }
                                     span { class: "tnum", style: "font-size:11px;color:var(--accent);",
-                                        if selected_sub.is_none() && provider_has_sub {
-                                            "Bawaan Server"
+                                        if let Some(active_ns) = native_subs.iter().find(|t| t.showing)
+                                            && selected_sub.is_none()
+                                        {
+                                            "{active_ns.label}"
                                         } else if selected_sub.is_some() {
                                             "Eksternal {sub_offset:+.1}s"
+                                        } else if provider_has_sub && native_subs.is_empty() {
+                                            "Bawaan Server"
                                         } else {
                                             "Mati"
                                         }
                                     }
                                 }
 
-                                // Native <video>.textTracks detected live inside provider
+                                // Native <video>.textTracks detected live inside provider (Indonesian & English pinned at top!)
                                 if !native_subs.is_empty() {
                                     div { class: "pro-pop-section",
                                         span { class: "pro-pop-subhead", "Subtitle Bawaan ({provider.display_name()})" }
-                                        button {
-                                            class: if selected_sub.is_none() && !native_subs.iter().any(|t| t.showing) {
-                                                "pro-pop-item active"
-                                            } else {
-                                                "pro-pop-item"
-                                            },
-                                            onclick: move |_| {
-                                                state.cinema_select_native_sub(-1);
-                                                state.selected_sub_id.set(None);
-                                                state.active_sub_cues.set(Vec::new());
-                                            },
-                                            span { "Nonaktifkan Subtitle Bawaan" }
-                                        }
-                                        for ns in native_subs.iter() {
-                                            {
-                                                let idx = ns.index;
-                                                let is_on = ns.showing && selected_sub.is_none();
-                                                rsx! {
-                                                    button {
-                                                        key: "ns-{idx}",
-                                                        class: if is_on { "pro-pop-item active" } else { "pro-pop-item" },
-                                                        onclick: move |_| {
-                                                            state.cinema_select_native_sub(idx);
-                                                            show_sub_menu.set(false);
-                                                        },
-                                                        span { class: "truncate", "{ns.label}" }
-                                                        if is_on {
-                                                            span { class: "pro-pop-dot" }
+                                        div { style: "display:flex;flex-direction:column;gap:2px;max-height:196px;overflow-y:auto;",
+                                            button {
+                                                class: if selected_sub.is_none() && !native_subs.iter().any(|t| t.showing) {
+                                                    "pro-pop-item active"
+                                                } else {
+                                                    "pro-pop-item"
+                                                },
+                                                onclick: move |_| {
+                                                    state.cinema_select_native_sub(-1, "Off");
+                                                    state.selected_sub_id.set(None);
+                                                    state.active_sub_cues.set(Vec::new());
+                                                    show_sub_menu.set(false);
+                                                    state.show_toast("Subtitle dimatikan");
+                                                },
+                                                span { "Matikan Subtitle" }
+                                                if selected_sub.is_none() && !native_subs.iter().any(|t| t.showing) {
+                                                    span { class: "pro-pop-dot" }
+                                                }
+                                            }
+                                            for ns in native_subs.iter() {
+                                                {
+                                                    let idx = ns.index;
+                                                    let lbl = ns.label.clone();
+                                                    let lbl_click = ns.label.clone();
+                                                    let is_on = ns.showing && selected_sub.is_none();
+                                                    rsx! {
+                                                        button {
+                                                            key: "ns-{idx}",
+                                                            class: if is_on { "pro-pop-item active" } else { "pro-pop-item" },
+                                                            onclick: move |_| {
+                                                                state.cinema_select_native_sub(idx, &lbl_click);
+                                                                show_sub_menu.set(false);
+                                                                state.show_toast(format!("Subtitle: {lbl_click}"));
+                                                            },
+                                                            span { class: "truncate", "{lbl}" }
+                                                            if is_on {
+                                                                span { class: "pro-pop-dot" }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -2118,7 +2172,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                                             let id_c = tid.clone();
                                                             let url_c = turl.clone();
                                                             show_sub_menu.set(false);
-                                                            state.cinema_select_native_sub(-1);
+                                                            state.cinema_select_native_sub(-1, "Off");
                                                             spawn(async move {
                                                                 let parsed = tmdb.download_subtitle_cues(&url_c).await;
                                                                 state.selected_sub_id.set(Some(id_c));

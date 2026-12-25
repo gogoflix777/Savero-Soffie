@@ -580,6 +580,8 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
   var lastTagMs = 0;
   var tagTimer = null;
   var lastSubsSig = '';
+  var autoSubAttempted = false;
+  var activeSubOverride = null; // { index, label } while provider async switches
 
   function ensureStyle() {
     if (document.getElementById('savero-pro-bridge-css')) return;
@@ -591,6 +593,7 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       'html.savero-pro-hud .vf-top-controls, html.savero-pro-hud .vf-header, html.savero-pro-hud .vf-title,',
       'html.savero-pro-hud .vf-server-button, html.savero-pro-hud .vf-server-selector, html.savero-pro-hud .vf-play-button,',
       'html.savero-pro-hud .vf-progress-bar, html.savero-pro-hud .vf-overlay-play, html.savero-pro-hud .vf-settings-button,',
+      'html.savero-pro-hud .vf-subtitles-button, html.savero-pro-hud .vf-button, html.savero-pro-hud [class*="MuiPopover"], html.savero-pro-hud [class*="MuiMenu"],',
       'html.savero-pro-hud .art-bottom, html.savero-pro-hud .art-controls, html.savero-pro-hud .art-mask, html.savero-pro-hud .art-layer-top,',
       'html.savero-pro-hud .jw-controls, html.savero-pro-hud .jw-controls-backdrop,',
       'html.savero-pro-hud .vjs-control-bar, html.savero-pro-hud .vjs-big-play-button,',
@@ -599,13 +602,16 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       '  opacity: 0 !important; visibility: hidden !important; pointer-events: none !important;',
       '}',
       'html.savero-pro-hud .vf-subtitles, html.savero-pro-hud .jw-captions, html.savero-pro-hud .vjs-text-track-display,',
-      'html.savero-pro-hud .art-subtitle, html.savero-pro-hud [class*="subtitle" i], html.savero-pro-hud [class*="caption" i] {',
+      'html.savero-pro-hud .art-subtitle,',
+      'html.savero-pro-hud [class*="subtitle" i]:not(button):not([role="button"]):not([class*="button" i]):not([class*="menu" i]):not([class*="panel" i]),',
+      'html.savero-pro-hud [class*="caption" i]:not(button):not([role="button"]):not([class*="button" i]):not([class*="menu" i]):not([class*="panel" i]) {',
       '  opacity: 1 !important; visibility: visible !important;',
       '  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1) !important;',
       '}',
       'html.savero-pro-hud.savero-hud-up .vf-subtitles, html.savero-pro-hud.savero-hud-up .jw-captions,',
       'html.savero-pro-hud.savero-hud-up .vjs-text-track-display, html.savero-pro-hud.savero-hud-up .art-subtitle,',
-      'html.savero-pro-hud.savero-hud-up [class*="subtitle" i], html.savero-pro-hud.savero-hud-up [class*="caption" i] {',
+      'html.savero-pro-hud.savero-hud-up [class*="subtitle" i]:not(button):not([role="button"]):not([class*="button" i]):not([class*="menu" i]):not([class*="panel" i]),',
+      'html.savero-pro-hud.savero-hud-up [class*="caption" i]:not(button):not([role="button"]):not([class*="button" i]):not([class*="menu" i]):not([class*="panel" i]) {',
       '  transform: translateY(-56px) !important;',
       '}'
     ].join('\n');
@@ -614,10 +620,16 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
 
   function isSubNode(el) {
     if (!el || !el.tagName) return false;
+    var tag = el.tagName.toUpperCase();
+    if (tag === 'BUTTON') return false;
     var cls = typeof el.className === 'string' ? el.className.toLowerCase() : '';
+    if (cls.indexOf('button') !== -1 || cls.indexOf('btn') !== -1 || cls.indexOf('menu') !== -1 || cls.indexOf('popover') !== -1) {
+      return false;
+    }
     var id = (el.id || '').toLowerCase();
-    return cls.indexOf('sub') !== -1 || cls.indexOf('caption') !== -1 || cls.indexOf('cue') !== -1
-      || id.indexOf('sub') !== -1 || id.indexOf('caption') !== -1;
+    return cls.indexOf('vf-subtitles') !== -1 || cls.indexOf('jw-captions') !== -1 || cls.indexOf('vjs-text-track') !== -1
+      || cls.indexOf('art-subtitle') !== -1 || cls.indexOf('subtitle') !== -1 || cls.indexOf('caption') !== -1
+      || id.indexOf('subtitle') !== -1 || id.indexOf('caption') !== -1;
   }
 
   function tagProviderChrome(force) {
@@ -699,19 +711,126 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
     var list = [];
     try {
       var tt = v.textTracks || [];
+      var hasExplicitShowing = false;
+      for (var k = 0; k < tt.length; k++) {
+        if (tt[k].mode === 'showing') { hasExplicitShowing = true; break; }
+      }
       for (var i = 0; i < tt.length; i++) {
         var tr = tt[i];
         if (tr.kind === 'subtitles' || tr.kind === 'captions' || !tr.kind) {
+          // VidFast & custom React players render active track via mode === 'hidden' into .vf-subtitles!
+          var isAct = hasExplicitShowing ? (tr.mode === 'showing') : (tr.mode === 'hidden');
+          if (activeSubOverride !== null) {
+            isAct = (activeSubOverride.index === i);
+          }
           list.push({
             index: i,
             label: tr.label || tr.language || ('Track ' + (i + 1)),
             lang: tr.language || '',
-            showing: tr.mode === 'showing'
+            showing: isAct
           });
         }
       }
     } catch (e) {}
     return list;
+  }
+
+  function clickVidFastSubtitleByLabel(targetLabel) {
+    try {
+      var subBtn = document.querySelector('.vf-subtitles-button');
+      if (!subBtn) return false;
+      var want = String(targetLabel || 'Off').trim().toLowerCase();
+      var findItem = function() {
+        var nodes = document.querySelectorAll('div, li, button, [role="menuitem"]');
+        var exact = null;
+        var partial = null;
+        for (var i = 0; i < nodes.length; i++) {
+          var el = nodes[i];
+          if (!el || el.children.length > 3) continue;
+          var txt = (el.innerText || el.textContent || '').trim().toLowerCase();
+          if (!txt || txt.length > 48) continue;
+          if (txt === want) {
+            // Prefer the outer clickable row container (hasSvg or MuiBox row)
+            if (el.querySelector && el.querySelector('svg')) { exact = el; break; }
+            if (!exact) exact = el;
+          } else if (want === 'indonesian' && txt.indexOf('indones') !== -1 && !partial) {
+            partial = el;
+          }
+        }
+        return exact || partial;
+      };
+
+      // Open VidFast subtitle menu invisibly (hidden by CSS), click target row, then close!
+      subBtn.click();
+      setTimeout(function() {
+        var item = findItem();
+        if (item) {
+          item.click();
+          if (item.parentElement && item.parentElement !== document.body && !item.querySelector('svg')) {
+            try { item.parentElement.click(); } catch (e) {}
+          }
+        }
+        setTimeout(function() {
+          try { subBtn.click(); } catch (e) {}
+          setTimeout(function() {
+            activeSubOverride = null;
+            if (attachedVideo) postTelemetry(attachedVideo);
+          }, 220);
+        }, 140);
+      }, 160);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function selectSubtitleTrack(v, idx, labelHint) {
+    if (!v) return;
+    var tt = v.textTracks || [];
+    var label = labelHint || '';
+    if (!label && idx >= 0 && idx < tt.length) {
+      label = tt[idx].label || tt[idx].language || '';
+    }
+    if (idx < 0) label = 'Off';
+    activeSubOverride = { index: idx, label: label };
+
+    // 1. VidFast React subtitle menu bridge (actually loads & renders VTT into .vf-subtitles!)
+    var usedVidFast = clickVidFastSubtitleByLabel(label);
+
+    // 2. Standard HTML5 <video>.textTracks fallback for VidLink / VidCore / VidSrc
+    if (!usedVidFast) {
+      try {
+        for (var ti = 0; ti < tt.length; ti++) {
+          tt[ti].mode = (ti === idx) ? 'showing' : 'disabled';
+        }
+      } catch (e) {}
+      setTimeout(function() {
+        activeSubOverride = null;
+        postTelemetry(v);
+      }, 150);
+    }
+  }
+
+  function maybeAutoSelectIndonesian(v) {
+    if (autoSubAttempted || !v) return;
+    var tt = v.textTracks || [];
+    if (!tt || tt.length === 0) return;
+    var indoIdx = -1;
+    var alreadyIndoActive = false;
+    for (var i = 0; i < tt.length; i++) {
+      var lbl = (tt[i].label || '').toLowerCase();
+      var lng = (tt[i].language || '').toLowerCase();
+      if (lng === 'id' || lng === 'ind' || lbl.indexOf('indones') !== -1) {
+        if (indoIdx < 0) indoIdx = i;
+        if (tt[i].mode === 'showing' || tt[i].mode === 'hidden') {
+          alreadyIndoActive = true;
+        }
+      }
+    }
+    autoSubAttempted = true;
+    if (indoIdx >= 0 && !alreadyIndoActive) {
+      selectSubtitleTrack(v, indoIdx, tt[indoIdx].label || 'Indonesian');
+    }
   }
 
   function postTelemetry(v) {
@@ -723,6 +842,9 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       document.documentElement.classList.add('savero-pro-hud');
       v.controls = false;
       tagProviderChrome(firstAttach);
+      if (firstAttach) {
+        setTimeout(function() { maybeAutoSelectIndonesian(v); }, 650);
+      }
     }
     var payload = {
       __saveroBridge: true,
@@ -841,11 +963,11 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
         break;
       case 'setNativeSub':
         try {
-          var idx = Number(d.value);
-          var tt = v.textTracks || [];
-          for (var ti = 0; ti < tt.length; ti++) {
-            tt[ti].mode = (ti === idx) ? 'showing' : 'hidden';
-          }
+          var subVal = d.value;
+          var idx = (subVal && typeof subVal === 'object') ? Number(subVal.index) : Number(subVal);
+          var lbl = (subVal && typeof subVal === 'object') ? String(subVal.label || '') : '';
+          autoSubAttempted = true;
+          selectSubtitleTrack(v, isFinite(idx) ? idx : -1, lbl);
         } catch (e) {}
         break;
     }
