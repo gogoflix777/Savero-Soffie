@@ -5,6 +5,7 @@
 
 use dioxus::prelude::*;
 use savero_backend::auth::AuthClient;
+use savero_backend::hls_sync::HlsSyncSource;
 use savero_backend::realtime::{RealtimeEvent, RealtimeHandle, spawn_realtime};
 use savero_backend::storage::{self, DesktopPreferences};
 use savero_backend::supabase::{MorningBriefingResponse, SupabaseClient};
@@ -12,6 +13,7 @@ use savero_backend::tmdb_cinema::TmdbCinemaClient;
 use savero_backend::updater::{self, UpdateCheckOutcome};
 use savero_backend::youtube_music::YouTubeMusicClient;
 use savero_core::config::AppConfig;
+use savero_core::hls_audio::HlsMediaPlaylist;
 use savero_core::models::{
     AuthSession, CallSessionRecord, ChatMessageRecord, ChatThreadKind, CinemaCardArtwork,
     CinemaCatalogItem, CinemaCommentRow, CinemaDanmakuRow, CinemaEpisodeItem, CinemaMediaType,
@@ -144,6 +146,9 @@ pub struct AppState {
     pub cinema_ai_sync_cooldown_until_ms: Signal<i64>,
     pub cinema_captured_vtt_cues: Signal<Vec<CinemaSubtitleCue>>,
     pub cinema_captured_vtt_url: Signal<Option<String>>,
+    pub cinema_hls_source: Signal<Option<HlsSyncSource>>,
+    pub cinema_hls_playlist_cache: Signal<Option<HlsMediaPlaylist>>,
+    pub cinema_hls_failed: Signal<bool>,
     pub external_subs: Signal<Vec<CinemaExternalSubtitleTrack>>,
     pub active_sub_cues: Signal<Vec<CinemaSubtitleCue>>,
     pub selected_sub_id: Signal<Option<String>>,
@@ -279,6 +284,9 @@ impl AppState {
             cinema_ai_sync_cooldown_until_ms: Signal::new(0),
             cinema_captured_vtt_cues: Signal::new(Vec::new()),
             cinema_captured_vtt_url: Signal::new(None),
+            cinema_hls_source: Signal::new(None),
+            cinema_hls_playlist_cache: Signal::new(None),
+            cinema_hls_failed: Signal::new(false),
             external_subs: Signal::new(Vec::new()),
             active_sub_cues: Signal::new(Vec::new()),
             selected_sub_id: Signal::new(None),
@@ -587,13 +595,14 @@ impl AppState {
         self.cinema_ai_sync_busy.set(false);
         self.cinema_ai_sync_attempts.set(0);
         self.cinema_ai_sync_cooldown_until_ms.set(0);
+        self.cinema_hls_failed.set(false);
         self.cinema_sub_scale.set(1.0);
         let has_target =
             (self.selected_sub_id)().is_some() || !(self.cinema_captured_vtt_cues)().is_empty();
         let has_ext = (self.selected_sub_id)().is_some();
         if has_target {
             self.cinema_auto_sync_status
-                .set("Mendengarkan dialog...".to_owned());
+                .set("Mengekstrak audio...".to_owned());
             self.cinema_set_auto_sync_mode(true, has_ext);
         } else {
             self.cinema_auto_sync_status.set(String::new());
@@ -1263,6 +1272,9 @@ impl AppState {
         self.cinema_ai_sync_cooldown_until_ms.set(0);
         self.cinema_captured_vtt_cues.set(Vec::new());
         self.cinema_captured_vtt_url.set(None);
+        self.cinema_hls_source.set(None);
+        self.cinema_hls_playlist_cache.set(None);
+        self.cinema_hls_failed.set(false);
         let safe_start = if item.start_at_seconds.is_finite() && item.start_at_seconds > 0.0 {
             item.start_at_seconds
         } else {

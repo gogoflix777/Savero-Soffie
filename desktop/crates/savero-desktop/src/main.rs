@@ -189,6 +189,7 @@ fn main() {
     nativeChrome: false,
     nativeSubs: [],
     capturedSub: null,
+    capturedHls: null,
     audioClip: null,
     audioClipError: null,
     osFullscreen: null,
@@ -384,6 +385,9 @@ fn main() {
         }}
         if (data.capturedSub && typeof data.capturedSub.text === 'string' && data.capturedSub.text.length > 20) {{
           st.capturedSub = data.capturedSub;
+        }}
+        if (data.capturedHls && typeof data.capturedHls.url === 'string' && data.capturedHls.url.length > 8) {{
+          st.capturedHls = data.capturedHls;
         }}
         if (data.audioClip && typeof data.audioClip.base64 === 'string') {{
           st.audioClip = data.audioClip;
@@ -622,7 +626,37 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
   var activeSubOverride = null; // { index, label } while provider async switches
   var externalSubActive = false;
   var seenSubUrls = {};
+  var seenHlsUrls = {};
   var activeRecorder = null;
+
+  function maybeReportCapturedHls(url, body) {
+    try {
+      var u = String(url || '').trim();
+      if (!u || seenHlsUrls[u]) return;
+      var absUrl = u;
+      try { absUrl = new URL(u, location.href).href; } catch (e) {}
+      if (seenHlsUrls[absUrl]) return;
+      var txt = typeof body === 'string' ? body.trim() : '';
+      if (txt && txt.indexOf('#EXTM3U') === -1) return;
+      seenHlsUrls[u] = 1;
+      seenHlsUrls[absUrl] = 1;
+      window.top.postMessage({
+        __saveroBridge: true,
+        capturedHls: {
+          url: absUrl.slice(0, 600),
+          origin: location.origin || '',
+          referer: location.href || '',
+          body: txt ? txt.slice(0, 260000) : ''
+        }
+      }, '*');
+    } catch (e) {}
+  }
+
+  function looksLikeHlsUrl(url) {
+    var u = String(url || '').toLowerCase();
+    if (!u || u.indexOf('thumb') !== -1 || u.indexOf('sprite') !== -1) return false;
+    return u.indexOf('.m3u8') !== -1 || u.indexOf('master.txt') !== -1 || u.indexOf('playlist.m3u') !== -1;
+  }
 
   // Passive VTT/SRT subtitle response interceptor + live TextTrack.cues extractor
   // (captures full provider subtitle timeline for instant alass alignment AND lets Groq Whisper
@@ -706,12 +740,16 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       window.fetch = function(input, init) {
         var reqUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
         var p = origFetch.apply(this, arguments);
-        if (looksLikeSubUrl(reqUrl)) {
+        if (looksLikeSubUrl(reqUrl) || looksLikeHlsUrl(reqUrl)) {
           p.then(function(res) {
             try {
               if (res && res.ok) {
                 res.clone().text().then(function(txt) {
-                  maybeReportCapturedSubtitle(reqUrl, txt);
+                  if (looksLikeHlsUrl(reqUrl) || (txt && txt.trim().indexOf('#EXTM3U') === 0)) {
+                    maybeReportCapturedHls(reqUrl, txt);
+                  } else {
+                    maybeReportCapturedSubtitle(reqUrl, txt);
+                  }
                 }).catch(function(){});
               }
             } catch (e) {}
@@ -730,11 +768,15 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       };
       XMLHttpRequest.prototype.send = function() {
         var xhr = this;
-        if (looksLikeSubUrl(xhr.__saveroUrl)) {
+        if (looksLikeSubUrl(xhr.__saveroUrl) || looksLikeHlsUrl(xhr.__saveroUrl)) {
           xhr.addEventListener('load', function() {
             try {
               if (xhr.status >= 200 && xhr.status < 300 && typeof xhr.responseText === 'string') {
-                maybeReportCapturedSubtitle(xhr.__saveroUrl, xhr.responseText);
+                if (looksLikeHlsUrl(xhr.__saveroUrl) || xhr.responseText.trim().indexOf('#EXTM3U') === 0) {
+                  maybeReportCapturedHls(xhr.__saveroUrl, xhr.responseText);
+                } else {
+                  maybeReportCapturedSubtitle(xhr.__saveroUrl, xhr.responseText);
+                }
               }
             } catch (e) {}
           });
@@ -746,8 +788,19 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
 
   function scanExistingSubResources() {
     try {
-      if (attachedVideo && extractActiveTrackCues(attachedVideo)) return;
       var entries = performance.getEntriesByType ? performance.getEntriesByType('resource') : [];
+      // 1. Capture HLS master/media `.m3u8` URL immediately for silent background audio extraction
+      if (!Object.keys(seenHlsUrls).length) {
+        for (var h = 0; h < entries.length; h++) {
+          var hu = entries[h].name || '';
+          if (looksLikeHlsUrl(hu)) {
+            maybeReportCapturedHls(hu, '');
+            break;
+          }
+        }
+      }
+      // 2. Capture full subtitle VTT/SRT timeline
+      if (attachedVideo && extractActiveTrackCues(attachedVideo)) return;
       var fetched = 0;
       for (var i = entries.length - 1; i >= 0 && fetched < 4; i--) {
         var u = entries[i].name || '';
@@ -1149,8 +1202,9 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       tagProviderChrome(firstAttach);
       if (firstAttach) {
         setTimeout(function() { maybeAutoSelectIndonesian(v); }, 650);
-        setTimeout(scanExistingSubResources, 1400);
-        setTimeout(scanExistingSubResources, 4200);
+        setTimeout(scanExistingSubResources, 600);
+        setTimeout(scanExistingSubResources, 1800);
+        setTimeout(scanExistingSubResources, 4500);
       }
       if (!Object.keys(seenSubUrls).length) {
         extractActiveTrackCues(v);

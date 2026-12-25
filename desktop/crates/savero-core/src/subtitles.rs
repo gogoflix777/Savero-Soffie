@@ -166,6 +166,103 @@ fn is_sdh_only_cue(text: &str) -> bool {
         || (t.starts_with('♪') && t.ends_with('♪'))
 }
 
+/// Picks up to `max_anchors` optimal movie timestamps (seconds) centered on sustained,
+/// multi-word dialogue scenes so background HLS audio extraction ALWAYS hits crisp human
+/// speech on attempt #1 — even if the subtitle is shifted by up to ±35 seconds!
+#[must_use]
+pub fn pick_dialogue_anchors(
+    cues: &[CinemaSubtitleCue],
+    max_duration_sec: f64,
+    max_anchors: usize,
+) -> Vec<f64> {
+    if cues.is_empty() || max_anchors == 0 {
+        return Vec::new();
+    }
+    let spoken: Vec<(f64, usize)> = cues
+        .iter()
+        .filter_map(|c| {
+            if !c.start.is_finite() || c.start < 4.0 || is_sdh_only_cue(&c.text) {
+                return None;
+            }
+            let words = c.text.split_whitespace().count();
+            if words < 2 {
+                return None;
+            }
+            Some((c.start, words))
+        })
+        .collect();
+
+    if spoken.is_empty() {
+        return cues
+            .first()
+            .map(|c| vec![c.start.max(10.0)])
+            .unwrap_or_default();
+    }
+
+    let upper_limit = if max_duration_sec.is_finite() && max_duration_sec > 180.0 {
+        (max_duration_sec - 30.0).min(1500.0)
+    } else {
+        1500.0
+    };
+
+    // Score each spoken cue by the richness of dialogue inside a ±22s neighborhood around it
+    // (a sustained 44s conversation ensures ±25s shifted subtitles STILL overlap speech!).
+    let mut scored: Vec<(f64, f64)> = Vec::new();
+    for &(t, _) in &spoken {
+        if t > upper_limit {
+            break;
+        }
+        let mut line_count = 0usize;
+        let mut word_sum = 0usize;
+        for &(other_t, other_w) in &spoken {
+            if (other_t - t).abs() <= 22.0 {
+                line_count += 1;
+                word_sum += other_w.min(18);
+            }
+        }
+        // Slight preference for earlier dense dialogue (first 8 minutes) so we sync fast on short episodes too
+        let early_bonus = if t <= 480.0 { 1.15 } else { 1.0 };
+        let score = (line_count as f64 * 3.0 + word_sum as f64 * 0.45) * early_bonus;
+        scored.push((t, score));
+    }
+
+    scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+
+    let mut anchors: Vec<f64> = Vec::with_capacity(max_anchors);
+    for (t, _) in scored {
+        if anchors.iter().all(|&prev| (prev - t).abs() >= 85.0) {
+            // Back off 2.5s so our 12s audio clip opens cleanly before the dialogue line
+            anchors.push((t - 2.5).max(4.0));
+            if anchors.len() >= max_anchors {
+                break;
+            }
+        }
+    }
+    anchors
+}
+
+/// Checks whether `cur_sec` sits within `±window_sec` of at least 2 real spoken cues
+/// (used by Tier B live fallback so we never record silent studio intro logos).
+#[must_use]
+pub fn is_near_dialogue_cue(cues: &[CinemaSubtitleCue], cur_sec: f64, window_sec: f64) -> bool {
+    if cues.is_empty() || !cur_sec.is_finite() {
+        return false;
+    }
+    let lo = (cur_sec - window_sec.abs()).max(0.0);
+    let hi = cur_sec + window_sec.abs();
+    let count = cues
+        .iter()
+        .filter(|c| {
+            c.end >= lo
+                && c.start <= hi
+                && !is_sdh_only_cue(&c.text)
+                && c.text.split_whitespace().count() >= 2
+        })
+        .take(2)
+        .count();
+    count >= 2
+}
+
 /// **Layer 1 Instant Full-Timeline Alignment (`alass`-style Voting + Framerate Drift Detection):**
 /// Aligns an entire external subtitle timeline (`target_cues`) against a full reference subtitle
 /// timeline intercepted from the provider (`ref_cues`, e.g. 500–2,000 cues) in `< 4ms`!

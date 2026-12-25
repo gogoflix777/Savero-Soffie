@@ -12,7 +12,7 @@ const fn default_true() -> bool {
     true
 }
 
-const SUBTITLE_STYLE_CURRENT_VERSION: u8 = 3;
+const SUBTITLE_STYLE_CURRENT_VERSION: u8 = 4;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DesktopPreferences {

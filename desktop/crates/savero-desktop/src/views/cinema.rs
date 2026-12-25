@@ -18,6 +18,7 @@ use crate::icons::{
 };
 use crate::state::{AppState, NativeSubtitleTrack};
 use dioxus::prelude::*;
+use savero_backend::hls_sync::{HlsSyncSource, extract_hls_background_audio};
 use savero_core::embed_providers::{EmbedUrlOptions, build_embed_url, fnv1a64};
 use savero_core::models::{
     CINEMA_PLATFORMS, ChatRichCard, ChatThreadKind, CinemaCatalogItem, CinemaDanmakuRow,
@@ -26,7 +27,8 @@ use savero_core::models::{
 };
 use savero_core::recommendation::rank_recommendations;
 use savero_core::subtitles::{
-    active_cue_at_linear, auto_sync_full_timelines, build_candidate_cues_window, parse_subtitles,
+    active_cue_at_linear, auto_sync_full_timelines, build_candidate_cues_window,
+    is_near_dialogue_cue, parse_subtitles, pick_dialogue_anchors,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1311,6 +1313,8 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                     p.osFullscreen = null;
                     var csub = p.capturedSub || null;
                     p.capturedSub = null;
+                    var chls = p.capturedHls || null;
+                    p.capturedHls = null;
                     var aclip = p.audioClip || null;
                     p.audioClip = null;
                     var aerr = p.audioClipError || null;
@@ -1331,6 +1335,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                       osFs: osFs,
                       subs: Array.isArray(p.nativeSubs) ? p.nativeSubs : [],
                       capturedSub: csub,
+                      capturedHls: chls,
                       audioClip: aclip,
                       audioClipError: aerr
                     }));
@@ -1454,12 +1459,52 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                             }
                         }
 
+                        // Capture HLS master/media `.m3u8` URL for silent Tier A background audio extraction
+                        if let Some(chls) = v.get("capturedHls").and_then(|x| x.as_object())
+                            && let Some(hls_url) = chls.get("url").and_then(|x| x.as_str())
+                            && !hls_url.is_empty()
+                        {
+                            let body = chls
+                                .get("body")
+                                .and_then(|x| x.as_str())
+                                .filter(|s| !s.is_empty())
+                                .map(ToOwned::to_owned);
+                            let next_src = HlsSyncSource {
+                                url: hls_url.to_owned(),
+                                origin: chls
+                                    .get("origin")
+                                    .and_then(|x| x.as_str())
+                                    .unwrap_or("")
+                                    .to_owned(),
+                                referer: chls
+                                    .get("referer")
+                                    .and_then(|x| x.as_str())
+                                    .unwrap_or("")
+                                    .to_owned(),
+                                body,
+                            };
+                            let should_update = match (state.cinema_hls_source)() {
+                                None => true,
+                                Some(prev) => {
+                                    prev.url != next_src.url && !prev.url.contains("master.m3u8")
+                                }
+                            };
+                            if should_update {
+                                state.cinema_hls_source.set(Some(next_src));
+                                state.cinema_hls_playlist_cache.set(None);
+                                state.cinema_hls_failed.set(false);
+                            }
+                        }
+
                         // =================================================================
                         // 100% Automatic Hybrid AI Subtitle Sync Pipeline:
                         // Layer 1 (0ms, Free): Passive VTT interceptor + full-track `alass`
                         //         alignment (intro shift + 23.976/24/25fps drift detection).
-                        // Layer 2 (Exact ±0.05s): 10.5s Opus clip -> Groq Whisper `subtitle-sync`
-                        //         Edge Function + persistent cached offset (0 calls on replay).
+                        // Layer 2 Tier A (~2.5s, Buffering-Proof): Silent background HLS
+                        //         audio-only extraction (~95KB `.m4a` at densest dialogue
+                        //         anchor) -> Groq Whisper word-level alignment.
+                        // Layer 2 Tier B (Fallback): Smart dialogue-window 6.5s Opus clip
+                        //         only if stream is encrypted/non-HLS.
                         // =================================================================
                         if let Some(csub) = v.get("capturedSub").and_then(|x| x.as_object())
                             && let Some(raw_text) = csub.get("text").and_then(|x| x.as_str())
@@ -1608,48 +1653,9 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                                 if resp.status.as_deref() == Some("locked")
                                                     && let Some(raw_off) = resp.offset_sec =>
                                             {
-                                                let intercept =
-                                                    raw_off - clip_start * (cur_scale - 1.0);
-                                                let rounded = (intercept * 20.0).round() / 20.0;
-                                                state.cinema_auto_sync_locked.set(true);
-                                                if (state.selected_sub_id)().is_none() {
-                                                    if rounded.abs() >= 0.35 {
-                                                        let vtt_cues =
-                                                            (state.cinema_captured_vtt_cues)();
-                                                        if !vtt_cues.is_empty() {
-                                                            state.save_verified_sub_offset(
-                                                                rounded, cur_scale,
-                                                            );
-                                                            state.active_sub_cues.set(vtt_cues);
-                                                            state.selected_sub_id.set(Some(
-                                                                "__ai_synced_native__".to_owned(),
-                                                            ));
-                                                            state.cinema_auto_sync_status.set(
-                                                                format!(
-                                                                    "Sinkron Audio ({rounded:+.2}s)"
-                                                                ),
-                                                            );
-                                                            state.show_toast(format!(
-                                                                "Subtitle disinkronkan ({rounded:+.2}s)"
-                                                            ));
-                                                        }
-                                                    } else {
-                                                        state.save_verified_sub_offset(0.0, 1.0);
-                                                        state.cinema_auto_sync_status.set(
-                                                            "Sinkron Audio (0.00s)".to_owned(),
-                                                        );
-                                                    }
-                                                } else {
-                                                    state.save_verified_sub_offset(
-                                                        rounded, cur_scale,
-                                                    );
-                                                    state.cinema_auto_sync_status.set(format!(
-                                                        "Sinkron Audio ({rounded:+.2}s)"
-                                                    ));
-                                                    state.show_toast(format!(
-                                                        "Subtitle disinkronkan ({rounded:+.2}s)"
-                                                    ));
-                                                }
+                                                apply_locked_ai_sync(
+                                                    state, raw_off, clip_start, cur_scale,
+                                                );
                                             }
                                             Ok(_) => {
                                                 let next_att = (state.cinema_ai_sync_attempts)()
@@ -1686,26 +1692,159 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                         }
 
                         // Automatic Layer 2 Audio Sync Trigger (runs once per film, caches forever)
-                        let has_ext_cues = (state.selected_sub_id)().is_some()
-                            && !(state.active_sub_cues)().is_empty();
-                        let has_native_vtt = (state.selected_sub_id)().is_none()
-                            && (state.cinema_native_subs)().iter().any(|s| s.showing)
-                            && !(state.cinema_captured_vtt_cues)().is_empty();
-                        if !raw_paused
-                            && !v_muted
-                            && v_vol > 0.01
-                            && t > 2.5
+                        let sel_now = (state.selected_sub_id)();
+                        let target_cues = if sel_now.is_some() {
+                            (state.active_sub_cues)()
+                        } else if (state.cinema_native_subs)().iter().any(|s| s.showing) {
+                            (state.cinema_captured_vtt_cues)()
+                        } else {
+                            Vec::new()
+                        };
+
+                        if !target_cues.is_empty()
                             && !(state.cinema_auto_sync_locked)()
                             && !(state.cinema_ai_sync_busy)()
-                            && (state.cinema_ai_sync_attempts)() < 4
                             && now_ms >= (state.cinema_ai_sync_cooldown_until_ms)()
-                            && (state.supabase)().is_some()
-                            && (has_ext_cues || has_native_vtt)
+                            && let Some(supa_ai) = (state.supabase)()
                         {
-                            state
-                                .cinema_auto_sync_status
-                                .set("Mendengarkan dialog...".to_owned());
-                            state.cinema_request_audio_clip(10500);
+                            let hls_src_opt = (state.cinema_hls_source)();
+                            let hls_failed = (state.cinema_hls_failed)();
+                            let attempts = (state.cinema_ai_sync_attempts)();
+
+                            // TIER A: Silent Background HLS Audio Extraction (~2.5s total,
+                            // 0s realtime wait, works even while paused/muted/in studio intro!)
+                            if let Some(hls_src) = hls_src_opt
+                                && !hls_failed
+                                && attempts < 3
+                            {
+                                let seq = (state.cinema_ai_sync_seq)().wrapping_add(1).max(1);
+                                state.cinema_ai_sync_seq.set(seq);
+                                state.cinema_ai_sync_busy.set(true);
+                                state
+                                    .cinema_auto_sync_status
+                                    .set("Mengekstrak audio...".to_owned());
+
+                                let cached_pl = (state.cinema_hls_playlist_cache)();
+                                let dur_hint = (state.cinema_duration_sec)();
+                                let cur_scale = (state.cinema_sub_scale)();
+                                let cur_off = (state.cinema_sub_offset_sec)();
+                                let anchors = pick_dialogue_anchors(&target_cues, dur_hint, 3);
+                                let anchor_sec = anchors
+                                    .get(usize::from(attempts))
+                                    .or_else(|| anchors.first())
+                                    .copied()
+                                    .unwrap_or(60.0);
+
+                                spawn(async move {
+                                    match extract_hls_background_audio(
+                                        &hls_src, cached_pl, anchor_sec, 12.0,
+                                    )
+                                    .await
+                                    {
+                                        Ok(ext) => {
+                                            if (state.cinema_ai_sync_seq)() != seq {
+                                                return;
+                                            }
+                                            state
+                                                .cinema_hls_playlist_cache
+                                                .set(Some(ext.media_playlist));
+                                            let center = ext.clip_start_sec * cur_scale + cur_off;
+                                            let candidates = build_candidate_cues_window(
+                                                &target_cues,
+                                                center,
+                                                75.0,
+                                                110,
+                                            );
+                                            if candidates.is_empty() {
+                                                state.cinema_ai_sync_busy.set(false);
+                                                state
+                                                    .cinema_ai_sync_attempts
+                                                    .set(attempts.saturating_add(1));
+                                                state.cinema_ai_sync_cooldown_until_ms.set(
+                                                    chrono::Utc::now().timestamp_millis() + 400,
+                                                );
+                                                return;
+                                            }
+                                            state
+                                                .cinema_auto_sync_status
+                                                .set("Mencocokkan dialog...".to_owned());
+                                            let res = supa_ai
+                                                .sync_subtitle_with_audio(
+                                                    &ext.base64,
+                                                    &ext.mime,
+                                                    ext.clip_start_sec,
+                                                    ext.clip_duration_sec,
+                                                    &candidates,
+                                                )
+                                                .await;
+                                            if (state.cinema_ai_sync_seq)() != seq {
+                                                return;
+                                            }
+                                            state.cinema_ai_sync_busy.set(false);
+                                            match res {
+                                                Ok(resp)
+                                                    if resp.status.as_deref() == Some("locked")
+                                                        && let Some(raw_off) = resp.offset_sec =>
+                                                {
+                                                    apply_locked_ai_sync(
+                                                        state,
+                                                        raw_off,
+                                                        ext.clip_start_sec,
+                                                        cur_scale,
+                                                    );
+                                                }
+                                                Ok(_) => {
+                                                    let next_att = attempts.saturating_add(1);
+                                                    state.cinema_ai_sync_attempts.set(next_att);
+                                                    let cd =
+                                                        chrono::Utc::now().timestamp_millis() + 300;
+                                                    state.cinema_ai_sync_cooldown_until_ms.set(cd);
+                                                    if next_att >= 3 {
+                                                        // All 3 HLS anchors had no clear match -> fall back to Tier B
+                                                        state.cinema_hls_failed.set(true);
+                                                        state.cinema_ai_sync_attempts.set(0);
+                                                        state
+                                                            .cinema_auto_sync_status
+                                                            .set("Menunggu dialog...".to_owned());
+                                                    }
+                                                }
+                                                Err(_) => {
+                                                    let next_att = attempts.saturating_add(1);
+                                                    state.cinema_ai_sync_attempts.set(next_att);
+                                                    let cd = chrono::Utc::now().timestamp_millis()
+                                                        + 4000;
+                                                    state.cinema_ai_sync_cooldown_until_ms.set(cd);
+                                                }
+                                            }
+                                        }
+                                        Err(_) => {
+                                            if (state.cinema_ai_sync_seq)() != seq {
+                                                return;
+                                            }
+                                            // Encrypted or unreachable HLS -> silently hand off to Tier B!
+                                            state.cinema_ai_sync_busy.set(false);
+                                            state.cinema_hls_failed.set(true);
+                                            state.cinema_ai_sync_attempts.set(0);
+                                            state
+                                                .cinema_ai_sync_cooldown_until_ms
+                                                .set(chrono::Utc::now().timestamp_millis() + 1000);
+                                        }
+                                    }
+                                });
+                            } else if (hls_failed || ticks >= 22)
+                                && !raw_paused
+                                && !v_muted
+                                && v_vol > 0.01
+                                && t > 2.5
+                                && attempts < 4
+                                && is_near_dialogue_cue(&target_cues, t, 25.0)
+                            {
+                                // TIER B: Smart Dialogue-Window 6.5s live Opus capture fallback
+                                state
+                                    .cinema_auto_sync_status
+                                    .set("Mendengarkan dialog...".to_owned());
+                                state.cinema_request_audio_clip(6500);
+                            }
                         }
                     } else if !raw_paused && t > 0.5 && (state.cinema_is_paused)() {
                         state.cinema_is_paused.set(false);
@@ -2701,6 +2840,9 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                                             state.cinema_provider_has_sub.set(p.has_builtin_subtitles());
                                                             state.cinema_captured_vtt_cues.set(Vec::new());
                                                             state.cinema_captured_vtt_url.set(None);
+                                                            state.cinema_hls_source.set(None);
+                                                            state.cinema_hls_playlist_cache.set(None);
+                                                            state.cinema_hls_failed.set(false);
                                                             state.cinema_sub_scale.set(1.0);
                                                             let mut next_prefs = (state.prefs)();
                                                             next_prefs.preferred_provider = p;
@@ -3631,6 +3773,41 @@ fn TitledBackdropCard(
                 }
             }
         }
+    }
+}
+
+/// Applies an AI-locked subtitle offset cleanly (including seamless Netflix-overlay takeover
+/// when a provider's built-in subtitle is shifted by `>= 0.35s`) and persists to disk cache.
+fn apply_locked_ai_sync(mut state: AppState, raw_off: f64, clip_start: f64, cur_scale: f64) {
+    let intercept = raw_off - clip_start * (cur_scale - 1.0);
+    let rounded = (intercept * 20.0).round() / 20.0;
+    state.cinema_auto_sync_locked.set(true);
+    if (state.selected_sub_id)().is_none() {
+        if rounded.abs() >= 0.35 {
+            let vtt_cues = (state.cinema_captured_vtt_cues)();
+            if !vtt_cues.is_empty() {
+                state.save_verified_sub_offset(rounded, cur_scale);
+                state.active_sub_cues.set(vtt_cues);
+                state
+                    .selected_sub_id
+                    .set(Some("__ai_synced_native__".to_owned()));
+                state
+                    .cinema_auto_sync_status
+                    .set(format!("Sinkron Audio ({rounded:+.2}s)"));
+                state.show_toast(format!("Subtitle disinkronkan ({rounded:+.2}s)"));
+            }
+        } else {
+            state.save_verified_sub_offset(0.0, 1.0);
+            state
+                .cinema_auto_sync_status
+                .set("Sinkron Audio (0.00s)".to_owned());
+        }
+    } else {
+        state.save_verified_sub_offset(rounded, cur_scale);
+        state
+            .cinema_auto_sync_status
+            .set(format!("Sinkron Audio ({rounded:+.2}s)"));
+        state.show_toast(format!("Subtitle disinkronkan ({rounded:+.2}s)"));
     }
 }
 

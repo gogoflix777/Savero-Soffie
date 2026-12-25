@@ -147,13 +147,9 @@ fn load_local_dotenv_map() -> HashMap<String, String> {
     let mut map = HashMap::new();
     let mut candidates: Vec<PathBuf> = Vec::with_capacity(6);
     if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join(".env.local"));
-        candidates.push(cwd.join(".env"));
-        if let Some(parent) = cwd.parent() {
-            candidates.push(parent.join(".env"));
-            if let Some(grand) = parent.parent() {
-                candidates.push(grand.join(".env"));
-            }
+        for anc in cwd.ancestors().take(4) {
+            candidates.push(anc.join(".env.local"));
+            candidates.push(anc.join(".env"));
         }
     }
     if let Ok(exe) = std::env::current_exe()

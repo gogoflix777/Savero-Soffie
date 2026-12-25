@@ -24,10 +24,17 @@ interface WhisperSegment {
   no_speech_prob?: number;
 }
 
+interface WhisperWord {
+  start: number;
+  end: number;
+  word: string;
+}
+
 interface WhisperVerboseResponse {
   text?: string;
   language?: string;
   segments?: WhisperSegment[];
+  words?: WhisperWord[];
 }
 
 interface MatchPair {
@@ -161,6 +168,7 @@ Deno.serve(async (request) => {
   form.append('model', 'whisper-large-v3-turbo');
   form.append('response_format', 'verbose_json');
   form.append('timestamp_granularities[]', 'segment');
+  form.append('timestamp_granularities[]', 'word');
   form.append('temperature', '0');
 
   let whisperRes: Response;
@@ -178,13 +186,88 @@ Deno.serve(async (request) => {
   if (!whisperRes.ok) {
     const errTxt = await whisperRes.text().catch(() => '');
     return json(
-      { ok: false, error: `Groq Whisper gagal (HTTP ${whisperRes.status}): ${errTxt.slice(0, 140)}` },
+      { ok: false, error: `Groq Whisper gagal (HTTP ${whisperRes.status}): ${errTxt.slice(0, 420)}` },
       502
     );
   }
 
   const whisperJson = (await whisperRes.json()) as WhisperVerboseResponse;
   const rawSegments = Array.isArray(whisperJson.segments) ? whisperJson.segments : [];
+  const rawWords = Array.isArray(whisperJson.words) ? whisperJson.words : [];
+
+  const normToken = (s: string): string =>
+    s
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]/gu, '')
+      .trim();
+
+  // Sanitize Whisper's leading-silence stretch: when a single word spans > 0.60s
+  // (e.g. "I" stretched 0.00s -> 1.08s or "You" stretched 0.00s -> 5.75s across silence),
+  // anchor its true onset right before `word.end`!
+  const cleanWords = rawWords
+    .map((w) => {
+      const start = Number(w.start ?? 0);
+      const end = Number(w.end ?? start);
+      const word = String(w.word ?? '').trim();
+      const tok = normToken(word);
+      const dur = end - start;
+      const silenceThresh = tok.length <= 4 ? 0.42 : 0.6;
+      const trueStart =
+        dur > silenceThresh
+          ? Math.max(start, end - Math.min(0.42, Math.max(0.14, tok.length * 0.065)))
+          : start;
+      return { word, tok, rawStart: start, start: trueStart, end };
+    })
+    .filter((w) => w.tok.length > 0 && Number.isFinite(w.start) && Number.isFinite(w.end));
+
+  // Align every Whisper segment's text sequentially onto `cleanWords` by word-token cursor!
+  // CRITICAL: Groq's whisper-large-v3-turbo sometimes quantizes `segments[].start/end` to fixed
+  // 2.00s chunks (0, 2, 4, 6...), whereas `words[]` holds exact ~20ms speech timestamps.
+  let wordCursor = 0;
+  const alignSegmentToWords = (
+    segText: string,
+    fallbackStart: number,
+    fallbackEnd: number
+  ): { relStart: number; relEnd: number; wordAnchored: boolean } => {
+    const tokens = segText
+      .split(/\s+/)
+      .map(normToken)
+      .filter((t) => t.length > 0);
+    if (tokens.length === 0 || cleanWords.length === 0) {
+      return { relStart: fallbackStart, relEnd: fallbackEnd, wordAnchored: false };
+    }
+    const maxLook = Math.min(cleanWords.length, wordCursor + 12);
+    let foundIdx = -1;
+    for (let i = wordCursor; i < maxLook; i++) {
+      if (cleanWords[i].tok === tokens[0]) {
+        if (tokens.length === 1 || i + 1 >= cleanWords.length || cleanWords[i + 1].tok === tokens[1]) {
+          foundIdx = i;
+          break;
+        }
+        if (foundIdx < 0) foundIdx = i;
+      }
+    }
+    if (foundIdx < 0) {
+      // Secondary search: match token[1] if token[0] was split/hyphenated differently
+      if (tokens.length >= 2) {
+        for (let i = wordCursor; i < maxLook; i++) {
+          if (cleanWords[i].tok === tokens[1] && i > 0) {
+            foundIdx = i - 1;
+            break;
+          }
+        }
+      }
+    }
+    if (foundIdx >= 0) {
+      const endIdx = Math.min(cleanWords.length - 1, foundIdx + tokens.length - 1);
+      const relStart = cleanWords[foundIdx].start;
+      const relEnd = cleanWords[endIdx].end;
+      wordCursor = Math.min(cleanWords.length, foundIdx + tokens.length);
+      return { relStart, relEnd, wordAnchored: true };
+    }
+    return { relStart: fallbackStart, relEnd: fallbackEnd, wordAnchored: false };
+  };
+
   const spokenSegments = rawSegments
     .filter((seg) => {
       const nsp = typeof seg.no_speech_prob === 'number' ? seg.no_speech_prob : 0;
@@ -192,13 +275,21 @@ Deno.serve(async (request) => {
       const dur = Number(seg.end ?? 0) - Number(seg.start ?? 0);
       return nsp < 0.72 && dur >= 0.25 && !isLikelyHallucination(txt);
     })
-    .map((seg, idx) => ({
-      segIndex: idx,
-      relStart: Number(seg.start ?? 0),
-      videoStart: Number((clipStartSec + Number(seg.start ?? 0)).toFixed(2)),
-      videoEnd: Number((clipStartSec + Number(seg.end ?? 0)).toFixed(2)),
-      text: String(seg.text ?? '').replace(/\s+/g, ' ').trim()
-    }));
+    .map((seg, idx) => {
+      const segStart = Number(seg.start ?? 0);
+      const segEnd = Number(seg.end ?? 0);
+      const text = String(seg.text ?? '').replace(/\s+/g, ' ').trim();
+      const aligned = alignSegmentToWords(text, segStart, segEnd);
+      return {
+        segIndex: idx,
+        relStart: Number(aligned.relStart.toFixed(3)),
+        relEnd: Number(aligned.relEnd.toFixed(3)),
+        wordAnchored: aligned.wordAnchored,
+        videoStart: Number((clipStartSec + aligned.relStart).toFixed(2)),
+        videoEnd: Number((clipStartSec + aligned.relEnd).toFixed(2)),
+        text
+      };
+    });
 
   if (spokenSegments.length === 0) {
     return json({

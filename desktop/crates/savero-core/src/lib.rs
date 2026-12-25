@@ -4,6 +4,7 @@
 pub mod config;
 pub mod embed_providers;
 pub mod error;
+pub mod hls_audio;
 pub mod models;
 pub mod recommendation;
 pub mod subtitles;

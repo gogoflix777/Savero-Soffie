@@ -3,6 +3,7 @@
 
 pub mod auth;
 pub mod error;
+pub mod hls_sync;
 pub mod realtime;
 pub mod storage;
 pub mod supabase;
