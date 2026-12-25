@@ -13,6 +13,8 @@ use savero_backend::storage;
 use savero_backend::youtube_music::{YouTubeMusicClient, spawn_local_media_server};
 use savero_core::config::AppConfig;
 use savero_core::embed_providers::is_blocked_ad_url;
+#[cfg(target_os = "windows")]
+use savero_core::embed_providers::should_block_player_script;
 use state::AppState;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -415,6 +417,77 @@ fn main() {
     dioxus::LaunchBuilder::desktop().with_cfg(cfg).launch(app);
 }
 
+/// Installs a native Windows WebView2 `WebResourceRequested` script filter (using
+/// `ICoreWebView2_22::AddWebResourceRequestedFilterWithRequestSourceKinds` with
+/// `REQUEST_SOURCE_KINDS_ALL` so out-of-process cross-origin provider iframes are covered)
+/// that neutralizes rotating third-party popunder/click-hijack ad scripts with empty 200 OK JS.
+/// Result: every button inside VidFast / VidLink / VidCore / VidSrc responds on the 1st click!
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn install_webview2_ad_shield() {
+    use dioxus_desktop::wry::WebViewExtWindows;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
+        COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2_22,
+    };
+    use webview2_com::{WebResourceRequestedEventHandler, take_pwstr};
+    use windows_core::{HSTRING, Interface, PWSTR};
+
+    static INSTALLED: AtomicBool = AtomicBool::new(false);
+    if INSTALLED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+
+    let win = dioxus_desktop::window();
+    let webview = win.webview.webview();
+    let env = win.webview.environment();
+
+    // SAFETY: `webview` and `env` are valid COM interfaces owned by the live Wry WebView2
+    // controller on the UI thread; callbacks are invoked synchronously by WebView2 on the UI thread.
+    unsafe {
+        let all_uri = HSTRING::from("*");
+        if let Ok(wv22) = webview.cast::<ICoreWebView2_22>() {
+            let _ = wv22.AddWebResourceRequestedFilterWithRequestSourceKinds(
+                &all_uri,
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
+                COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+            );
+        } else {
+            let _ = webview
+                .AddWebResourceRequestedFilter(&all_uri, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT);
+        }
+
+        let mut token: i64 = 0;
+        let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else {
+                return Ok(());
+            };
+            let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT;
+            let _ = args.ResourceContext(&mut ctx);
+            if ctx != COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT {
+                return Ok(());
+            }
+
+            let req = args.Request()?;
+            let mut uri_raw = PWSTR::null();
+            req.Uri(&mut uri_raw)?;
+            let uri = take_pwstr(uri_raw);
+            if should_block_player_script(&uri) {
+                let status = HSTRING::from("OK");
+                let headers = HSTRING::from(
+                    "Content-Type: application/javascript; charset=utf-8\r\nAccess-Control-Allow-Origin: *",
+                );
+                if let Ok(resp) = env.CreateWebResourceResponse(None, 200, &status, &headers) {
+                    let _ = args.SetResponse(&resp);
+                }
+            }
+            Ok(())
+        }));
+        let _ = webview.add_WebResourceRequested(&handler, &mut token);
+    }
+}
+
 fn app() -> Element {
     let boot = BOOT_CTX.get();
     let cfg = boot
@@ -427,6 +500,9 @@ fn app() -> Element {
 
     // Cold-launch restore DPAPI-encrypted session automatically (or debug preview fixture)
     use_effect(move || {
+        #[cfg(target_os = "windows")]
+        install_webview2_ad_shield();
+
         #[cfg(debug_assertions)]
         if let Some(screen) = preview::requested_preview_screen() {
             preview::hydrate_preview_state(state, &screen);

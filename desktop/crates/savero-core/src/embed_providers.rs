@@ -167,6 +167,133 @@ pub fn is_allowed_provider_host(host: &str) -> bool {
         .any(|root| lower == *root || lower.ends_with(&format!(".{root}")))
 }
 
+/// Trusted CDN / player infrastructure domains whose scripts are ALWAYS allowed.
+const TRUSTED_SCRIPT_DOMAINS: &[&str] = &[
+    "localhost",
+    "127.0.0.1",
+    "dioxus.localhost",
+    "dioxus.index.html",
+    "gstatic.com",
+    "googleapis.com",
+    "google.com",
+    "youtube.com",
+    "youtube-nocookie.com",
+    "ytimg.com",
+    "cloudflare.com",
+    "cloudflareinsights.com",
+    "jsdelivr.net",
+    "unpkg.com",
+    "jwpcdn.com",
+    "jwplayer.com",
+    "jwpltx.com",
+    "cloudfront.net",
+    "akamaized.net",
+    "fastly.net",
+    "b-cdn.net",
+    "bunnycdn.com",
+    "vimeo.com",
+    "supabase.co",
+    "livekit.io",
+    "hcaptcha.com",
+    "recaptcha.net",
+    "cloudnestra.com",
+    "vidplay.site",
+    "megacloud.tv",
+    "rabbitstream.net",
+    "dokicloud.one",
+];
+
+/// Throwaway TLDs overwhelmingly used by rotating popunder/click-hijack ad scripts
+/// inside streaming embed iframes (e.g. `13uezuu5b.rpf9koe6k15rru.cfd`).
+const BLOCKED_AD_SCRIPT_TLDS: &[&str] = &[
+    ".cfd", ".sbs", ".cyou", ".buzz", ".icu", ".rest", ".click", ".monster", ".quest", ".bond",
+    ".autos", ".boats", ".homes", ".yachts", ".skin", ".makeup", ".hair", ".beauty", ".cam",
+    ".lol", ".mom", ".top", ".xyz", ".pw", ".bid", ".uno", ".win", ".vip", ".bar", ".ink", ".shop",
+    ".fun", ".site", ".online", ".store", ".space", ".website", ".club", ".work", ".date",
+    ".racing", ".loan", ".men", ".trade", ".party", ".review", ".webcam", ".faith", ".gdn", ".kim",
+    ".cricket", ".xin", ".cf", ".gq", ".ml", ".ga", ".tk",
+];
+
+const BLOCKED_AD_PATH_TOKENS: &[&str] = &[
+    "popunder",
+    "clickunder",
+    "adserver",
+    "adsterra",
+    "monetag",
+    "propeller",
+    "exoclick",
+    "popads",
+    "popcash",
+    "inpagepush",
+    "zpush",
+    "disable-devtool",
+    "/aclib",
+    "/vast",
+    "/vpaid",
+];
+
+/// Classifies whether an external `<script>` request inside WebView2 is a popunder /
+/// click-hijacking ad script that must be neutralized (with empty 200 OK JS) so native
+/// player controls inside provider iframes remain 100% clickable on the very first click.
+#[must_use]
+pub fn should_block_player_script(raw_url: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw_url) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let lower = host.to_ascii_lowercase();
+
+    // Never block our own app, the 8 streaming providers/mirrors, or trusted player CDNs
+    if is_allowed_provider_host(&lower)
+        || TRUSTED_SCRIPT_DOMAINS
+            .iter()
+            .any(|root| lower == *root || lower.ends_with(&format!(".{root}")))
+    {
+        return false;
+    }
+
+    if is_blocked_ad_url(raw_url) {
+        return true;
+    }
+
+    if BLOCKED_AD_SCRIPT_TLDS
+        .iter()
+        .any(|tld| lower.ends_with(tld))
+    {
+        return true;
+    }
+
+    let path_q = format!(
+        "{}?{}",
+        parsed.path().to_ascii_lowercase(),
+        parsed.query().unwrap_or("").to_ascii_lowercase()
+    );
+    if BLOCKED_AD_PATH_TOKENS
+        .iter()
+        .any(|tok| path_q.contains(tok))
+    {
+        return true;
+    }
+
+    // Heuristic for random obfuscated popunder hostnames like `13uezuu5b.rpf9koe6k15rru.<tld>`
+    // (3+ labels where the first two labels are long random alphanumeric gibberish containing digits)
+    let labels: Vec<&str> = lower.split('.').collect();
+    if labels.len() >= 3 {
+        let is_obf = |lbl: &str| {
+            let digits = lbl.bytes().filter(u8::is_ascii_digit).count();
+            let alpha = lbl.bytes().filter(u8::is_ascii_alphabetic).count();
+            lbl.len() >= 8 && digits >= 2 && alpha >= 3
+        };
+        if is_obf(labels[0]) && is_obf(labels[1]) {
+            return true;
+        }
+    }
+
+    false
+}
+
 #[must_use]
 pub fn is_blocked_ad_url(raw_url: &str) -> bool {
     let Ok(parsed) = Url::parse(raw_url) else {
@@ -422,5 +549,22 @@ mod tests {
         assert!(!is_allowed_provider_host("bet365.com"));
         assert!(is_blocked_ad_url("https://cdn.popads.net/pop.js"));
         assert!(!is_blocked_ad_url("https://player.vidfast.vc/tv/76479/1/2"));
+
+        // Rotating popunder click-hijack scripts MUST be blocked while real player JS stays allowed
+        assert!(should_block_player_script(
+            "https://13uezuu5b.rpf9koe6k15rru.cfd/k3ii1goVO52uOzv6pYt/JLkLJ"
+        ));
+        assert!(should_block_player_script(
+            "https://a1b2c3d4e.x9y8z7w6v5.com/kGwqfcBkn1G7/WJXAr"
+        ));
+        assert!(!should_block_player_script(
+            "https://player.vidfast.vc/_next/static/chunks/4bd1b696-1c88c00269cf164c.js"
+        ));
+        assert!(!should_block_player_script(
+            "https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1"
+        ));
+        assert!(!should_block_player_script(
+            "https://vidlink.pro/_next/static/chunks/app.js"
+        ));
     }
 }

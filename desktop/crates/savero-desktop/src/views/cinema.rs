@@ -1214,11 +1214,15 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                     if d > 60.0 {
                         state.cinema_duration_sec.set(d);
                     }
-                    // Authentic Netflix Pause Screen: ONLY triggers after genuine provider pause >= 2.2s,
-                    // and clears immediately the instant video resumes playing!
+                    // Authentic Netflix Pause Screen: ONLY triggers after video actually started (t > 2s)
+                    // AND genuine provider pause >= 2.5s; clears immediately when video resumes!
                     if !raw_paused && t > 0.5 && (state.cinema_is_paused)() {
                         state.cinema_is_paused.set(false);
-                    } else if raw_paused && paused_for_sec >= 2.2 && !(state.cinema_is_paused)() {
+                    } else if raw_paused
+                        && t > 2.0
+                        && paused_for_sec >= 2.5
+                        && !(state.cinema_is_paused)()
+                    {
                         state.cinema_is_paused.set(true);
                     }
                     if buf != (state.cinema_buffering)() {
