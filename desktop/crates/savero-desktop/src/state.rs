@@ -376,7 +376,10 @@ impl AppState {
     }
 
     pub fn cinema_seek(mut self, sec: f64) {
-        let dur = (self.cinema_duration_sec)().max(1.0);
+        if !sec.is_finite() {
+            return;
+        }
+        let dur = (self.cinema_duration_sec)().max(sec).max(1.0);
         let clamped = sec.clamp(0.0, dur);
         self.cinema_current_sec.set(clamped);
         let _ = document::eval(&format!(
@@ -385,8 +388,14 @@ impl AppState {
     }
 
     pub fn cinema_seek_delta(mut self, delta: f64) {
-        let dur = (self.cinema_duration_sec)().max(1.0);
-        let next = ((self.cinema_current_sec)() + delta).clamp(0.0, dur);
+        if !delta.is_finite() {
+            return;
+        }
+        let cur = (self.cinema_current_sec)().max(0.0);
+        let dur = (self.cinema_duration_sec)()
+            .max(cur + delta.max(0.0))
+            .max(1.0);
+        let next = (cur + delta).clamp(0.0, dur);
         self.cinema_current_sec.set(next);
         let _ = document::eval(&format!(
             "window.__saveroCinemaCmd && window.__saveroCinemaCmd('seekDelta', {delta:.2});"
@@ -394,6 +403,9 @@ impl AppState {
     }
 
     pub fn cinema_set_volume(mut self, vol: f64) {
+        if !vol.is_finite() {
+            return;
+        }
         let clamped = vol.clamp(0.0, 1.0);
         self.cinema_volume.set(clamped);
         let muted = clamped <= 0.001;
@@ -1116,9 +1128,15 @@ impl AppState {
         self.cinema_provider_has_sub
             .set(provider.has_builtin_subtitles());
         self.cinema_sub_offset_sec.set(saved_offset);
+        let safe_start = if item.start_at_seconds.is_finite() && item.start_at_seconds > 0.0 {
+            item.start_at_seconds
+        } else {
+            0.0
+        };
         self.cinema_watch_season.set(item.season.max(1));
-        self.cinema_current_sec.set(item.start_at_seconds);
-        self.cinema_buffered_sec.set(item.start_at_seconds);
+        self.cinema_current_sec.set(safe_start);
+        self.cinema_duration_sec.set(safe_start.max(60.0));
+        self.cinema_buffered_sec.set(safe_start);
         self.cinema_bridge_ready.set(false);
         self.cinema_playback_rate.set(1.0);
         self.cinema_fit_cover.set(false);

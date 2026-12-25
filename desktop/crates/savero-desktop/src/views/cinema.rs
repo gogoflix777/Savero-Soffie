@@ -60,6 +60,23 @@ pub fn CinemaWorkspaceView() -> Element {
     let mut hero_index = use_signal(|| 0usize);
     let mut hero_paused = use_signal(|| false);
 
+    // CRITICAL: Keep all hooks BEFORE any conditional early returns so Dioxus hook order
+    // never shifts and background hero rotation never leaks duplicate tasks!
+    use_effect(move || {
+        spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(7)).await;
+                if !hero_paused()
+                    && (state.active_playback)().is_none()
+                    && (state.detail_modal)().is_none()
+                    && !(state.cinema_search_open)()
+                {
+                    hero_index.set((hero_index() + 1) % 5);
+                }
+            }
+        });
+    });
+
     let active_playback = (state.active_playback)();
     let cinema_pip = (state.cinema_pip_mode)();
     let cinema_fullscreen = (state.cinema_fullscreen)();
@@ -92,22 +109,6 @@ pub fn CinemaWorkspaceView() -> Element {
     let selected_platform = (state.selected_platform_id)();
     let platform_items = (state.platform_items)();
     let artworks = (state.card_artworks)();
-
-    // Auto-advance 5-slide Hero Showcase every 7 seconds unless paused
-    use_effect(move || {
-        spawn(async move {
-            loop {
-                tokio::time::sleep(std::time::Duration::from_secs(7)).await;
-                if !hero_paused()
-                    && (state.active_playback)().is_none()
-                    && (state.detail_modal)().is_none()
-                    && !(state.cinema_search_open)()
-                {
-                    hero_index.set((hero_index() + 1) % 5);
-                }
-            }
-        });
-    });
 
     // Multi-signal "You May Also Like" recommendation ranking
     let mut pool = Vec::with_capacity(trending_movies.len() + trending_tv.len());
@@ -1160,9 +1161,11 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
     let selected_sub = (state.selected_sub_id)();
     let provider_has_sub = (state.cinema_provider_has_sub)();
     let sub_offset = (state.cinema_sub_offset_sec)();
-    let cur_sec = (state.cinema_current_sec)();
-    let dur_sec = (state.cinema_duration_sec)().max(60.0);
-    let buf_sec = (state.cinema_buffered_sec)().clamp(cur_sec, dur_sec);
+    let raw_cur = (state.cinema_current_sec)();
+    let raw_dur = (state.cinema_duration_sec)();
+    let raw_buf = (state.cinema_buffered_sec)();
+    let (cur_sec, dur_sec, _buf_sec, pct, buf_pct) =
+        safe_playback_bounds(raw_cur, raw_dur, raw_buf);
     let bridge_ready = (state.cinema_bridge_ready)();
     let native_chrome = (state.cinema_native_chrome)();
     let pro_hud_active = bridge_ready && !native_chrome;
@@ -1336,13 +1339,13 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                     if bridge && !(state.cinema_bridge_ready)() {
                         state.cinema_bridge_ready.set(true);
                     }
-                    if t > 0.0 {
+                    if t > 0.0 && (t - (state.cinema_current_sec)()).abs() >= 0.22 {
                         state.cinema_current_sec.set(t);
                     }
-                    if d > 60.0 {
+                    if d > 60.0 && (d - (state.cinema_duration_sec)()).abs() >= 0.5 {
                         state.cinema_duration_sec.set(d);
                     }
-                    if buffered > 0.0 {
+                    if buffered > 0.0 && (buffered - (state.cinema_buffered_sec)()).abs() >= 0.8 {
                         state.cinema_buffered_sec.set(buffered);
                     }
                     if bridge {
@@ -1464,10 +1467,12 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
         Vec::new()
     };
 
-    let pct = ((cur_sec / dur_sec) * 100.0).clamp(0.0, 100.0);
-    let buf_pct = ((buf_sec / dur_sec) * 100.0).clamp(pct, 100.0);
     let eff_vol = if muted { 0.0 } else { vol };
-    let vol_pct = (eff_vol * 100.0).clamp(0.0, 100.0);
+    let vol_pct = if eff_vol.is_finite() {
+        (eff_vol * 100.0).clamp(0.0, 100.0)
+    } else {
+        100.0
+    };
     let badge_text = match item.media_type {
         CinemaMediaType::Movie => "Film".to_owned(),
         CinemaMediaType::Tv => format!("S{}:E{}", item.season, item.episode),
@@ -3095,5 +3100,55 @@ fn TitledBackdropCard(
                 }
             }
         }
+    }
+}
+
+/// Computes panic-free `(cur_sec, dur_sec, buf_sec, pct, buf_pct)` even when resuming
+/// Continue Watching at `cur > 60s` before the video reports its real duration (`dur == 0.0`)
+/// or when provider telemetry sends `NaN` / negative / infinite floats.
+fn safe_playback_bounds(raw_cur: f64, raw_dur: f64, raw_buf: f64) -> (f64, f64, f64, f64, f64) {
+    let cur = if raw_cur.is_finite() && raw_cur > 0.0 {
+        raw_cur
+    } else {
+        0.0
+    };
+    let dur = if raw_dur.is_finite() && raw_dur > 0.0 {
+        raw_dur.max(cur).max(60.0)
+    } else {
+        cur.max(60.0)
+    };
+    let buf = if raw_buf.is_finite() && raw_buf > 0.0 {
+        raw_buf.max(cur).min(dur)
+    } else {
+        cur
+    };
+    let pct = ((cur / dur) * 100.0).clamp(0.0, 100.0);
+    let buf_pct = ((buf / dur) * 100.0).clamp(0.0, 100.0).max(pct);
+    (cur, dur, buf, pct, buf_pct)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe_playback_bounds;
+
+    #[test]
+    fn resume_continue_watching_before_duration_never_panics() {
+        // Exact crash scenario: user resumed at 1:15 (75s) or 27:00 (1620s) while dur is still 0.0
+        let (cur, dur, buf, pct, buf_pct) = safe_playback_bounds(1620.0, 0.0, 1620.0);
+        assert!((cur - 1620.0).abs() < 0.01);
+        assert!((dur - 1620.0).abs() < 0.01);
+        assert!((buf - 1620.0).abs() < 0.01);
+        assert!((pct - 100.0).abs() < 0.01);
+        assert!((buf_pct - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn non_finite_and_negative_telemetry_never_panics() {
+        let (cur, dur, buf, pct, buf_pct) = safe_playback_bounds(f64::NAN, -10.0, f64::INFINITY);
+        assert_eq!(cur, 0.0);
+        assert_eq!(dur, 60.0);
+        assert_eq!(buf, 0.0);
+        assert_eq!(pct, 0.0);
+        assert_eq!(buf_pct, 0.0);
     }
 }

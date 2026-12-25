@@ -577,6 +577,9 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
   var currentFit = 'contain';
   var attachedVideo = null;
   var isBuffering = false;
+  var lastTagMs = 0;
+  var tagTimer = null;
+  var lastSubsSig = '';
 
   function ensureStyle() {
     if (document.getElementById('savero-pro-bridge-css')) return;
@@ -617,18 +620,21 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       || id.indexOf('sub') !== -1 || id.indexOf('caption') !== -1;
   }
 
-  function tagProviderChrome() {
+  function tagProviderChrome(force) {
     if (nativeChromeForced) return;
+    var now = Date.now();
+    if (!force && (now - lastTagMs) < 900) return;
+    lastTagMs = now;
     try {
       var vh = window.innerHeight || 600;
-      var btns = document.querySelectorAll('button, [role="slider"], [role="progressbar"]');
+      var btns = document.querySelectorAll('button:not([data-savero-hidden-ui]), [role="slider"]:not([data-savero-hidden-ui]), [role="progressbar"]:not([data-savero-hidden-ui])');
       for (var i = 0; i < btns.length; i++) {
         var b = btns[i];
         if (!b || isSubNode(b) || b.querySelector('video')) continue;
         b.setAttribute('data-savero-hidden-ui', '1');
         var p = b.parentElement;
         for (var up = 0; up < 3 && p && p !== document.body; up++) {
-          if (p.querySelector('video') || isSubNode(p)) break;
+          if (p.hasAttribute('data-savero-hidden-ui') || p.querySelector('video') || isSubNode(p)) break;
           var r = p.getBoundingClientRect();
           if (r.height > 0 && r.height < vh * 0.24 && (r.bottom > vh * 0.72 || r.top < vh * 0.22)) {
             p.setAttribute('data-savero-hidden-ui', '1');
@@ -636,13 +642,13 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
           p = p.parentElement;
         }
       }
-      // Hide top "You're Watching" header text overlays cleanly
-      var nodes = document.querySelectorAll('div, span, p, header');
-      for (var j = 0; j < nodes.length; j++) {
-        var n = nodes[j];
-        if (!n || n.children.length > 3 || isSubNode(n) || n.querySelector('video')) continue;
+      // Hide top "You're Watching" header text overlays cleanly without scanning full DOM
+      var headers = document.querySelectorAll('header:not([data-savero-hidden-ui]), [class*="title" i]:not([data-savero-hidden-ui]), [class*="header" i]:not([data-savero-hidden-ui]), [class*="watch" i]:not([data-savero-hidden-ui])');
+      for (var j = 0; j < headers.length; j++) {
+        var n = headers[j];
+        if (!n || isSubNode(n) || n.querySelector('video')) continue;
         var txt = (n.textContent || '').trim();
-        if (txt.length > 0 && txt.length < 70 && txt.indexOf("You're Watching") !== -1) {
+        if (txt.length > 0 && txt.length < 90 && txt.indexOf("You're Watching") !== -1) {
           var nr = n.getBoundingClientRect();
           if (nr.top < vh * 0.25 && nr.height < vh * 0.22) {
             n.setAttribute('data-savero-hidden-ui', '1');
@@ -650,6 +656,16 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
         }
       }
     } catch (e) {}
+  }
+
+  function scheduleTagChrome() {
+    if (nativeChromeForced || tagTimer) return;
+    tagTimer = setTimeout(function() {
+      tagTimer = null;
+      if (!nativeChromeForced && document.documentElement.classList.contains('savero-pro-hud')) {
+        tagProviderChrome(false);
+      }
+    }, 320);
   }
 
   function findVideo(root) {
@@ -703,25 +719,34 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
     var ready = v.readyState >= 1 || (isFinite(v.duration) && v.duration > 0) || !v.paused;
     if (ready && !nativeChromeForced) {
       ensureStyle();
+      var firstAttach = !document.documentElement.classList.contains('savero-pro-hud');
       document.documentElement.classList.add('savero-pro-hud');
       v.controls = false;
-      tagProviderChrome();
+      tagProviderChrome(firstAttach);
     }
+    var payload = {
+      __saveroBridge: true,
+      ready: ready,
+      t: isFinite(v.currentTime) ? v.currentTime : 0,
+      d: isFinite(v.duration) ? v.duration : 0,
+      buffered: readBuffered(v),
+      paused: !!v.paused,
+      buffering: isBuffering || (ready && !v.paused && v.readyState < 3),
+      volume: isFinite(v.volume) ? v.volume : 1,
+      muted: !!v.muted,
+      rate: isFinite(v.playbackRate) ? v.playbackRate : 1,
+      fit: currentFit
+    };
     try {
-      window.top.postMessage({
-        __saveroBridge: true,
-        ready: ready,
-        t: isFinite(v.currentTime) ? v.currentTime : 0,
-        d: isFinite(v.duration) ? v.duration : 0,
-        buffered: readBuffered(v),
-        paused: !!v.paused,
-        buffering: isBuffering || (ready && !v.paused && v.readyState < 3),
-        volume: isFinite(v.volume) ? v.volume : 1,
-        muted: !!v.muted,
-        rate: isFinite(v.playbackRate) ? v.playbackRate : 1,
-        fit: currentFit,
-        nativeSubs: readNativeSubs(v)
-      }, '*');
+      var subs = readNativeSubs(v);
+      var sig = subs.length + ':' + subs.map(function(s) { return s.showing ? s.index : ''; }).join(',');
+      if (sig !== lastSubsSig) {
+        lastSubsSig = sig;
+        payload.nativeSubs = subs;
+      }
+    } catch (e) {}
+    try {
+      window.top.postMessage(payload, '*');
     } catch (e) {}
   }
 
@@ -835,15 +860,15 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
     }
   }
 
-  setInterval(scan, 160);
+  setInterval(scan, 260);
   try {
     new MutationObserver(function() {
-      var v = attachedVideo && document.contains(attachedVideo) ? attachedVideo : findVideo(document);
-      if (v) {
-        bindVideo(v);
-        if (!nativeChromeForced && document.documentElement.classList.contains('savero-pro-hud')) {
-          tagProviderChrome();
-        }
+      if (!attachedVideo || !document.contains(attachedVideo)) {
+        var v = findVideo(document);
+        if (v) bindVideo(v);
+      }
+      if (!nativeChromeForced && document.documentElement.classList.contains('savero-pro-hud')) {
+        scheduleTagChrome();
       }
     }).observe(document.documentElement, { childList: true, subtree: true });
   } catch (e) {}
