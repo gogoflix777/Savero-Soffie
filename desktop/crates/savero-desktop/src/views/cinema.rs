@@ -10,11 +10,12 @@
 
 use crate::icons::{
     EqualizerBarsSvg, ICON_BACK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_CLOSE, ICON_DANMAKU,
-    ICON_INFO, ICON_PHONE, ICON_PIP, ICON_PLAY, ICON_QUALITY, ICON_SEARCH, ICON_SEND, ICON_SERVER,
-    ICON_SHARE, ICON_SKIP_NEXT, ICON_SMILE, ICON_STAR, ICON_SUBTITLES, ICON_USERS,
-    MorphFullscreenSvg, MorphPlayPauseSvg, MorphPlusCheckSvg, MorphVolumeSvg, SvgIcon,
+    ICON_INFO, ICON_PHONE, ICON_PIP, ICON_PLAY, ICON_SEARCH, ICON_SEEK_BACK_10, ICON_SEEK_FWD_10,
+    ICON_SEND, ICON_SERVER, ICON_SHARE, ICON_SKIP_NEXT, ICON_SLIDERS, ICON_SPEED, ICON_STAR,
+    ICON_SUBTITLES, ICON_USERS, MorphFitModeSvg, MorphFullscreenSvg, MorphPlayPauseSvg,
+    MorphPlusCheckSvg, MorphVolumeSvg, SvgIcon,
 };
-use crate::state::AppState;
+use crate::state::{AppState, NativeSubtitleTrack};
 use dioxus::prelude::*;
 use savero_core::embed_providers::{EmbedUrlOptions, build_embed_url, fnv1a64};
 use savero_core::models::{
@@ -38,12 +39,12 @@ enum CinemaBrowseNav {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WatchPageTab {
-    Episodes,
     Comments,
     Related,
 }
 
 const QUICK_REACTIONS: [&str; 6] = ["❤️", "😂", "😱", "😭", "🔥", "🍿"];
+const SPEED_CHOICES: [f64; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 const QUALITY_CHOICES: [(&str, &str); 5] = [
     ("auto", "Auto"),
     ("1080p", "1080p HD"),
@@ -1121,41 +1122,56 @@ fn CinemaFullDetailView(det: CinemaTitleDetail) -> Element {
     }
 }
 
-/// Unified Cinema Laman Player + True Fullscreen Theater:
-/// Working Play/Pause + True Fullscreen + Netflix Pause Screen Overlay + Timestamped Floating Chibi Danmaku
-/// + Provider-First Subtitle Priority + Intro-Offset Calibration + Quality Selector + Server Ping Switcher!
+/// Unified Pro Cinema Laman Player + True OS Fullscreen Theater:
+/// - Native WebView2 Subframe Video Bridge with sleek Windows-DPI-scaled crisp icons
+/// - YouTube-Inspired Dynamic Luminance Gradient Scrubber + 120fps Hover Timestamp Preview
+/// - Gravi Spring Animations: Center Play/Pause Burst, Curved -10s/+10s Ripple Arcs,
+///   Hover-Expanding Volume Slider, Morphing Play/Pause/Volume/Fit/Fullscreen Icons & Smooth Theater Zoom
+/// - True OS Borderless Fullscreen covering the Windows Taskbar + Ambient Cinema Laman Player
 #[component]
 fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> Element {
     let mut state = use_context::<AppState>();
-    let mut show_provider_menu = use_signal(|| false);
+    let mut show_settings_menu = use_signal(|| false);
     let mut show_sub_menu = use_signal(|| false);
-    let mut show_quality_menu = use_signal(|| false);
-    let mut show_reactions = use_signal(|| false);
-    let mut active_tab = use_signal(move || {
-        if item.media_type == CinemaMediaType::Movie {
-            WatchPageTab::Comments
-        } else {
-            WatchPageTab::Episodes
-        }
-    });
+    let mut show_speed_menu = use_signal(|| false);
+    let mut active_tab = use_signal(|| WatchPageTab::Comments);
     let mut danmaku_draft = use_signal(String::new);
     let mut watch_comment_draft = use_signal(String::new);
-    let mut fs_hud_visible = use_signal(|| true);
-    let mut fs_hud_token = use_signal(|| 0u64);
+    let mut hud_visible = use_signal(|| true);
+    let mut hud_token = use_signal(|| 0u64);
     let mut fs_compose_open = use_signal(|| false);
+    let mut show_netflix_pause = use_signal(move || (state.cinema_is_paused)());
+
+    // Tactile Gravi Spring feedback animation tokens
+    let mut center_burst_tok = use_signal(|| 0u64);
+    let mut center_burst_playing = use_signal(|| true);
+    let mut ripple_left_tok = use_signal(|| 0u64);
+    let mut ripple_right_tok = use_signal(|| 0u64);
+    let mut spin_back_tok = use_signal(|| 0u64);
+    let mut spin_fwd_tok = use_signal(|| 0u64);
+    let mut click_seq = use_signal(|| 0u64);
 
     let provider = (state.active_provider)();
     let prefs = (state.prefs)();
     let palette = prefs.theme.resolve();
     let external_subs = (state.external_subs)();
+    let native_subs = (state.cinema_native_subs)();
     let cues = (state.active_sub_cues)();
     let selected_sub = (state.selected_sub_id)();
     let provider_has_sub = (state.cinema_provider_has_sub)();
     let sub_offset = (state.cinema_sub_offset_sec)();
     let cur_sec = (state.cinema_current_sec)();
     let dur_sec = (state.cinema_duration_sec)().max(60.0);
+    let buf_sec = (state.cinema_buffered_sec)().clamp(cur_sec, dur_sec);
+    let bridge_ready = (state.cinema_bridge_ready)();
+    let native_chrome = (state.cinema_native_chrome)();
+    let pro_hud_active = bridge_ready && !native_chrome;
     let is_paused = (state.cinema_is_paused)();
     let is_buffering = (state.cinema_buffering)();
+    let vol = (state.cinema_volume)();
+    let muted = (state.cinema_muted)();
+    let rate = (state.cinema_playback_rate)();
+    let fit_cover = (state.cinema_fit_cover)();
     let danmaku_on = (state.cinema_danmaku_enabled)();
     let danmaku_rows = (state.cinema_danmaku_rows)();
     let provider_health = (state.provider_health)();
@@ -1168,63 +1184,217 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
     let my_list = (state.my_list)();
     let is_together = (state.watch_together_session_id)().is_some();
 
-    let mut wake_fs_hud = move || {
-        fs_hud_visible.set(true);
-        let tok = fs_hud_token().wrapping_add(1);
-        fs_hud_token.set(tok);
+    let any_popover = show_settings_menu() || show_sub_menu() || show_speed_menu();
+    let hud_shown = hud_visible() || is_paused || any_popover || fs_compose_open();
+
+    // Sync HUD visibility to subframe so provider subtitles glide smoothly above scrubber
+    use_effect(move || {
+        let up = hud_visible()
+            || (state.cinema_is_paused)()
+            || show_settings_menu()
+            || show_sub_menu()
+            || show_speed_menu()
+            || fs_compose_open();
+        state.cinema_notify_hud_visible(up);
+    });
+
+    let mut close_all_menus = move || {
+        show_settings_menu.set(false);
+        show_sub_menu.set(false);
+        show_speed_menu.set(false);
+    };
+
+    let mut wake_hud = move || {
+        hud_visible.set(true);
+        let tok = hud_token().wrapping_add(1);
+        hud_token.set(tok);
         spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(2800)).await;
-            if fs_hud_token() == tok
-                && !show_provider_menu()
+            tokio::time::sleep(std::time::Duration::from_millis(2600)).await;
+            if hud_token() == tok
+                && !(state.cinema_is_paused)()
+                && !show_settings_menu()
                 && !show_sub_menu()
-                && !show_quality_menu()
+                && !show_speed_menu()
                 && !fs_compose_open()
             {
-                fs_hud_visible.set(false);
+                hud_visible.set(false);
             }
         });
     };
 
-    // High-frequency 250ms telemetry loop for exact subtitle cues, genuine pause overlay & zero-delay Danmaku!
+    let mut fire_center_burst = move |now_playing: bool| {
+        center_burst_playing.set(now_playing);
+        let tok = center_burst_tok().wrapping_add(1);
+        center_burst_tok.set(tok);
+        spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(560)).await;
+            if center_burst_tok() == tok {
+                center_burst_tok.set(0);
+            }
+        });
+    };
+
+    let mut fire_seek_back = move || {
+        state.cinema_seek_delta(-10.0);
+        show_netflix_pause.set(false);
+        let st = spin_back_tok().wrapping_add(1);
+        spin_back_tok.set(st);
+        let rt = ripple_left_tok().wrapping_add(1);
+        ripple_left_tok.set(rt);
+        wake_hud();
+        spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(620)).await;
+            if ripple_left_tok() == rt {
+                ripple_left_tok.set(0);
+            }
+        });
+    };
+
+    let mut fire_seek_fwd = move || {
+        state.cinema_seek_delta(10.0);
+        show_netflix_pause.set(false);
+        let st = spin_fwd_tok().wrapping_add(1);
+        spin_fwd_tok.set(st);
+        let rt = ripple_right_tok().wrapping_add(1);
+        ripple_right_tok.set(rt);
+        wake_hud();
+        spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(620)).await;
+            if ripple_right_tok() == rt {
+                ripple_right_tok.set(0);
+            }
+        });
+    };
+
+    let mut toggle_play_with_fx = move || {
+        let next_paused = !(state.cinema_is_paused)();
+        state.set_cinema_paused(next_paused);
+        if !next_paused {
+            show_netflix_pause.set(false);
+        }
+        fire_center_burst(!next_paused);
+        wake_hud();
+    };
+
+    // High-frequency 220ms full-duplex telemetry sync (Subframe Bridge + OS Fullscreen + Progress Save)
     let item_tick = item.clone();
     use_effect(move || {
         let item_for_save = item_tick.clone();
         spawn(async move {
             let mut ticks: u32 = 0;
             loop {
-                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(220)).await;
                 if (state.active_playback)().is_none() {
                     break;
                 }
                 let mut eval = document::eval(
-                    "var p = window.__saveroCinemaPos || {}; var pSec = (p.paused && p.pausedSinceMs > 0) ? ((Date.now() - p.pausedSinceMs) / 1000.0) : 0; dioxus.send([p.t || 0, p.d || 0, pSec, p.buffering ? 1 : 0, p.providerHasSub ? 1 : 0, p.paused ? 1 : 0]);",
+                    r#"
+                    var p = window.__saveroCinemaPos || {};
+                    var pSec = (p.paused && p.pausedSinceMs > 0) ? ((Date.now() - p.pausedSinceMs) / 1000.0) : 0;
+                    var osFs = p.osFullscreen;
+                    p.osFullscreen = null;
+                    dioxus.send(JSON.stringify({
+                      t: p.t || 0,
+                      d: p.d || 0,
+                      buffered: p.buffered || 0,
+                      pSec: pSec,
+                      buf: !!p.buffering,
+                      provSub: !!p.providerHasSub,
+                      paused: !!p.paused,
+                      bridge: !!p.bridgeReady,
+                      vol: typeof p.volume === 'number' ? p.volume : 1,
+                      muted: !!p.muted,
+                      rate: typeof p.rate === 'number' ? p.rate : 1,
+                      fit: p.fit === 'cover',
+                      osFs: osFs,
+                      subs: Array.isArray(p.nativeSubs) ? p.nativeSubs : []
+                    }));
+                    "#,
                 );
-                if let Ok(vals) = eval.recv::<Vec<f64>>().await
-                    && vals.len() >= 6
+                if let Ok(raw) = eval.recv::<String>().await
+                    && let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw)
                 {
-                    let t = vals[0];
-                    let d = vals[1];
-                    let paused_for_sec = vals[2];
-                    let buf = vals[3] > 0.5;
-                    let prov_sub = vals[4] > 0.5;
-                    let raw_paused = vals[5] > 0.5;
+                    let t = v.get("t").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                    let d = v.get("d").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                    let buffered = v.get("buffered").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                    let paused_for_sec = v.get("pSec").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                    let buf = v.get("buf").and_then(|x| x.as_bool()).unwrap_or(false);
+                    let prov_sub = v.get("provSub").and_then(|x| x.as_bool()).unwrap_or(false);
+                    let raw_paused = v.get("paused").and_then(|x| x.as_bool()).unwrap_or(false);
+                    let bridge = v.get("bridge").and_then(|x| x.as_bool()).unwrap_or(false);
+                    let v_vol = v.get("vol").and_then(|x| x.as_f64()).unwrap_or(1.0);
+                    let v_muted = v.get("muted").and_then(|x| x.as_bool()).unwrap_or(false);
+                    let v_rate = v.get("rate").and_then(|x| x.as_f64()).unwrap_or(1.0);
+                    let v_fit = v.get("fit").and_then(|x| x.as_bool()).unwrap_or(false);
+
+                    if let Some(os_fs) = v.get("osFs").and_then(|x| x.as_bool())
+                        && os_fs != (state.cinema_fullscreen)()
+                    {
+                        state.cinema_fullscreen.set(os_fs);
+                    }
+
+                    if bridge && !(state.cinema_bridge_ready)() {
+                        state.cinema_bridge_ready.set(true);
+                    }
                     if t > 0.0 {
                         state.cinema_current_sec.set(t);
                     }
                     if d > 60.0 {
                         state.cinema_duration_sec.set(d);
                     }
-                    // Authentic Netflix Pause Screen: ONLY triggers after video actually started (t > 2s)
-                    // AND genuine provider pause >= 2.5s; clears immediately when video resumes!
-                    if !raw_paused && t > 0.5 && (state.cinema_is_paused)() {
-                        state.cinema_is_paused.set(false);
-                    } else if raw_paused
-                        && t > 2.0
-                        && paused_for_sec >= 2.5
-                        && !(state.cinema_is_paused)()
-                    {
-                        state.cinema_is_paused.set(true);
+                    if buffered > 0.0 {
+                        state.cinema_buffered_sec.set(buffered);
                     }
+                    if bridge {
+                        if raw_paused != (state.cinema_is_paused)() {
+                            state.cinema_is_paused.set(raw_paused);
+                        }
+                        if (v_vol - (state.cinema_volume)()).abs() > 0.02 {
+                            state.cinema_volume.set(v_vol);
+                        }
+                        if v_muted != (state.cinema_muted)() {
+                            state.cinema_muted.set(v_muted);
+                        }
+                        if (v_rate - (state.cinema_playback_rate)()).abs() > 0.02 {
+                            state.cinema_playback_rate.set(v_rate);
+                        }
+                        if v_fit != (state.cinema_fit_cover)() {
+                            state.cinema_fit_cover.set(v_fit);
+                        }
+                        if let Some(arr) = v.get("subs").and_then(|x| x.as_array()) {
+                            let parsed_subs: Vec<NativeSubtitleTrack> = arr
+                                .iter()
+                                .filter_map(|item| {
+                                    Some(NativeSubtitleTrack {
+                                        index: item.get("index")?.as_i64()? as i32,
+                                        label: item.get("label")?.as_str()?.to_owned(),
+                                        lang: item
+                                            .get("lang")
+                                            .and_then(|s| s.as_str())
+                                            .unwrap_or("")
+                                            .to_owned(),
+                                        showing: item
+                                            .get("showing")
+                                            .and_then(|b| b.as_bool())
+                                            .unwrap_or(false),
+                                    })
+                                })
+                                .collect();
+                            if parsed_subs != (state.cinema_native_subs)() {
+                                state.cinema_native_subs.set(parsed_subs);
+                            }
+                        }
+                    } else if !raw_paused && t > 0.5 && (state.cinema_is_paused)() {
+                        state.cinema_is_paused.set(false);
+                    }
+
+                    // Cinematic Netflix Pause Screen appears calmly only after >= 2.6s real pause (never on startup!)
+                    let should_nf_pause =
+                        raw_paused && t > 2.0 && paused_for_sec >= 2.6 && !fs_compose_open();
+                    if should_nf_pause != show_netflix_pause() {
+                        show_netflix_pause.set(should_nf_pause);
+                    }
+
                     if buf != (state.cinema_buffering)() {
                         state.cinema_buffering.set(buf);
                     }
@@ -1233,7 +1403,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                     }
                     ticks = ticks.wrapping_add(1);
                     if t > 1.0
-                        && ticks.is_multiple_of(48)
+                        && ticks.is_multiple_of(54)
                         && let (Some(supa), Some(me)) = ((state.supabase)(), (state.profile)())
                     {
                         let prov = (state.active_provider)().as_str().to_owned();
@@ -1246,7 +1416,11 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
         });
     });
 
-    // Fastest healthy server recommendation for stall-recovery banner
+    // Fastest healthy server recommendation for stall-recovery banner & header ping badge
+    let active_ping = provider_health
+        .iter()
+        .find(|h| h.provider == provider)
+        .and_then(|h| h.ping_ms);
     let fastest_alt = provider_health
         .iter()
         .filter(|h| h.ok && h.provider != provider)
@@ -1264,9 +1438,6 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
     };
     let embed_url = build_embed_url(provider, &item, &opts).unwrap_or_default();
 
-    // Subtitle Priority Rule:
-    // Built-in providers keep `selected_sub = None` by default so ZERO double subtitles appear.
-    // Whenever `selected_sub` is Some (auto on non-sub providers, or manually chosen by user), render exact Netflix styling!
     let active_cue = if selected_sub.is_some() {
         active_cue_at_with_offset(&cues, cur_sec, sub_offset)
     } else {
@@ -1274,7 +1445,6 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
     };
     let sub_inline_css = prefs.subtitle_appearance.inline_css();
 
-    // Active Danmaku bubbles inside the 9.0-second right-to-left transit window (0ms delay!)
     let active_danmaku: Vec<(CinemaDanmakuRow, f64, usize)> = if danmaku_on {
         danmaku_rows
             .iter()
@@ -1295,6 +1465,9 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
     };
 
     let pct = ((cur_sec / dur_sec) * 100.0).clamp(0.0, 100.0);
+    let buf_pct = ((buf_sec / dur_sec) * 100.0).clamp(pct, 100.0);
+    let eff_vol = if muted { 0.0 } else { vol };
+    let vol_pct = (eff_vol * 100.0).clamp(0.0, 100.0);
     let badge_text = match item.media_type {
         CinemaMediaType::Movie => "Film".to_owned(),
         CinemaMediaType::Tv => format!("S{}:E{}", item.season, item.episode),
@@ -1337,20 +1510,18 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
         .unwrap_or("")
         .to_owned();
     let pause_logo = watch_detail.as_ref().and_then(|d| d.logo_url.clone());
+    let ambient_bg = watch_detail
+        .as_ref()
+        .and_then(|d| d.backdrop_url.clone())
+        .or_else(|| item.backdrop_url());
 
     let item_for_together = item.clone();
     let item_for_share = item.clone();
     let item_for_list = item.clone();
-    let item_for_next = item.clone();
+    let item_for_next_hud = item.clone();
     let item_for_comment = item.clone();
     let item_for_detail = item.clone();
     let runtime_for_auto = watch_detail.as_ref().and_then(|d| d.runtime_minutes);
-
-    let mut close_all_menus = move || {
-        show_provider_menu.set(false);
-        show_sub_menu.set(false);
-        show_quality_menu.set(false);
-    };
 
     let mut submit_danmaku = move || {
         let txt = danmaku_draft().trim().to_owned();
@@ -1361,518 +1532,361 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
         state.send_cinema_danmaku(txt);
     };
 
+    let show_pause_card = (show_netflix_pause() || (is_paused && !pro_hud_active)) && !any_popover;
+
     rsx! {
-        div {
-            class: if is_fullscreen { "cw-fullscreen-root stage-fade" } else { "cw-page-scroll stage-fade" },
-            tabindex: "0",
-            onmousemove: move |_| {
-                if is_fullscreen {
-                    wake_fs_hud();
-                }
-            },
-            onkeydown: move |ev| {
-                match ev.key() {
-                    Key::Escape if is_fullscreen => {
+    div {
+        class: if is_fullscreen { "cw-fullscreen-root theater-enter" } else { "cw-page-scroll theater-exit-in" },
+        tabindex: "0",
+        onkeydown: move |ev| {
+            match ev.key() {
+                Key::Escape => {
+                    if any_popover {
+                        close_all_menus();
+                    } else if fs_compose_open() {
+                        fs_compose_open.set(false);
+                    } else if is_fullscreen {
                         state.set_cinema_fullscreen(false);
                     }
-                    Key::Character(ref c) if c.eq_ignore_ascii_case("f") => {
-                        state.set_cinema_fullscreen(!is_fullscreen);
-                    }
-                    Key::Character(ref c) if is_fullscreen && c.eq_ignore_ascii_case("c") => {
-                        fs_compose_open.set(!fs_compose_open());
-                        wake_fs_hud();
-                    }
-                    _ => {}
                 }
-            },
+                Key::Character(ref c) if c == " " || c.eq_ignore_ascii_case("k") => {
+                    if pro_hud_active {
+                        ev.prevent_default();
+                        toggle_play_with_fx();
+                    }
+                }
+                Key::Character(ref c) if c.eq_ignore_ascii_case("f") => {
+                    state.set_cinema_fullscreen(!is_fullscreen);
+                }
+                Key::Character(ref c) if c.eq_ignore_ascii_case("m") => {
+                    if pro_hud_active {
+                        state.cinema_toggle_mute();
+                        wake_hud();
+                    }
+                }
+                Key::ArrowLeft => {
+                    if pro_hud_active {
+                        ev.prevent_default();
+                        fire_seek_back();
+                    }
+                }
+                Key::ArrowRight => {
+                    if pro_hud_active {
+                        ev.prevent_default();
+                        fire_seek_fwd();
+                    }
+                }
+                Key::ArrowUp => {
+                    if pro_hud_active {
+                        ev.prevent_default();
+                        state.cinema_set_volume((state.cinema_volume)() + 0.1);
+                        wake_hud();
+                    }
+                }
+                Key::ArrowDown => {
+                    if pro_hud_active {
+                        ev.prevent_default();
+                        state.cinema_set_volume((state.cinema_volume)() - 0.1);
+                        wake_hud();
+                    }
+                }
+                Key::Character(ref c) if is_fullscreen && c.eq_ignore_ascii_case("c") => {
+                    fs_compose_open.set(!fs_compose_open());
+                    wake_hud();
+                }
+                _ => {}
+            }
+        },
 
-            // 1. Minimal Borderless Player Header (Auto-hides cleanly in Fullscreen, ZERO heavy bordered pill spam!)
-            header {
-                class: if is_fullscreen {
-                    if fs_hud_visible() || show_provider_menu() || show_sub_menu() || show_quality_menu() || fs_compose_open() {
-                        "cw-fs-topbar"
-                    } else {
-                        "cw-fs-topbar hud-idle"
-                    }
-                } else {
-                    "cw-topbar"
-                },
-                onmouseenter: move |_| {
-                    if is_fullscreen {
-                        fs_hud_visible.set(true);
-                    }
-                },
+        // Ambient Cinema Backdrop Glow (subtle YouTube Ambient / Apple TV+ aura behind player!)
+        if !is_fullscreen {
+            if let Some(amb) = &ambient_bg {
+                div {
+                    class: "cw-ambient-glow",
+                    style: "background-image:url('{amb}');",
+                }
+            }
+        }
+
+        // 1. Minimal Single-Line Apple TV Breadcrumb Header (Windowed ONLY; zero duplicated player controls!)
+        if !is_fullscreen {
+            header { class: "cw-minimal-head",
                 div { class: "cw-topbar-left",
                     button {
                         class: "cw-ghost-btn",
-                        title: if is_fullscreen { "Keluar Layar Penuh (Esc)" } else { "Kembali" },
+                        title: "Kembali ke Cinema",
                         onclick: move |_| {
-                            if is_fullscreen {
-                                state.set_cinema_fullscreen(false);
-                            } else {
-                                state.set_cinema_fullscreen(false);
-                                state.active_playback.set(None);
-                            }
+                            state.set_cinema_fullscreen(false);
+                            state.active_playback.set(None);
                         },
-                        SvgIcon { path: ICON_BACK, size: 17 }
-                        span { class: "cw-hide-narrow", if is_fullscreen { "Keluar" } else { "Kembali" } }
+                        SvgIcon { path: ICON_BACK, size: 16 }
+                        span { "Kembali" }
                     }
-                    div { style: "min-width:0;display:flex;align-items:center;gap:8px;",
-                        span { class: "truncate", style: "font-size:14px;font-weight:600;", "{item.title}" }
-                        span { class: "cw-badge tnum", "{badge_text}" }
-                    }
+                    span { class: "cw-head-sep", "/" }
+                    span { class: "truncate", style: "font-size:13.5px;font-weight:600;", "{item.title}" }
+                    span { class: "cw-badge tnum", "{badge_text}" }
                 }
 
                 div { class: "cw-topbar-right",
-                    // Danmaku Floating Chibi Chat ON/OFF Toggle
-                    button {
-                        class: if danmaku_on { "cw-ghost-btn active" } else { "cw-ghost-btn" },
-                        title: if danmaku_on { "Matikan Live Chat Melayang" } else { "Nyalakan Live Chat Melayang" },
-                        onclick: move |_| {
-                            let next = !danmaku_on;
-                            state.cinema_danmaku_enabled.set(next);
-                            let mut p = (state.prefs)();
-                            p.danmaku_enabled = next;
-                            state.save_prefs(p);
-                        },
-                        SvgIcon { path: ICON_DANMAKU, size: 15 }
-                        span { class: "cw-hide-narrow", if danmaku_on { "Live Chat" } else { "Chat Off" } }
-                    }
-
-                    // Fullscreen-only on-demand Live Chat composer trigger (never covers video controls!)
-                    if is_fullscreen {
-                        button {
-                            class: if fs_compose_open() { "cw-ghost-btn active" } else { "cw-ghost-btn" },
-                            title: "Tulis Live Chat (C)",
-                            onclick: move |_| {
-                                close_all_menus();
-                                fs_compose_open.set(!fs_compose_open());
-                            },
-                            SvgIcon { path: ICON_SEND, size: 14 }
+                    if is_together {
+                        span { class: "cw-live-pill",
+                            span { class: "presence-dot", style: "width:6px;height:6px;" }
+                            "Nonton Bareng"
                         }
                     }
-
-                    // Quality Selector (Auto default, persisted per user)
-                    button {
-                        class: "cw-ghost-btn",
-                        title: "Kualitas Video",
-                        onclick: move |_| {
-                            let next = !show_quality_menu();
-                            close_all_menus();
-                            show_quality_menu.set(next);
-                        },
-                        SvgIcon { path: ICON_QUALITY, size: 15 }
-                        span { class: "tnum", "{prefs.preferred_quality.to_ascii_uppercase()}" }
-                    }
-
-                    // Server Switcher with Live Ping
-                    button {
-                        class: "cw-ghost-btn",
-                        title: "Pilih Server Streaming",
-                        onclick: move |_| {
-                            let next = !show_provider_menu();
-                            close_all_menus();
-                            show_provider_menu.set(next);
-                        },
+                    span { class: "cw-server-status tnum",
                         span { class: "presence-dot", style: "width:6px;height:6px;" }
-                        span { "{provider.display_name()}" }
-                    }
-
-                    // Smart Subtitle & Intro Sync Menu
-                    button {
-                        class: if selected_sub.is_some() { "cw-ghost-btn active" } else { "cw-ghost-btn" },
-                        title: "Subtitle & Sinkronisasi Timing",
-                        onclick: move |_| {
-                            let next = !show_sub_menu();
-                            close_all_menus();
-                            show_sub_menu.set(next);
-                        },
-                        SvgIcon { path: ICON_SUBTITLES, size: 15 }
-                        span { class: "cw-hide-narrow",
-                            if selected_sub.is_some() && sub_offset.abs() >= 0.25 {
-                                "Sub ({sub_offset:+.1}s)"
-                            } else {
-                                "Sub"
-                            }
+                        "{provider.display_name()}"
+                        if let Some(ms) = active_ping {
+                            " · {ms}ms"
                         }
                     }
-
-                    if !is_fullscreen {
+                    if !pro_hud_active {
                         button {
-                            class: "cw-ghost-btn",
-                            title: "Mini-Player PiP",
-                            onclick: move |_| state.cinema_pip_mode.set(true),
-                            SvgIcon { path: ICON_PIP, size: 15 }
-                        }
-                    }
-
-                    // Morphing True Fullscreen Button
-                    button {
-                        class: "cw-ghost-btn active",
-                        title: if is_fullscreen { "Keluar Layar Penuh (Esc)" } else { "Layar Penuh (F)" },
-                        onclick: move |_| {
-                            fs_compose_open.set(false);
-                            state.set_cinema_fullscreen(!is_fullscreen);
-                        },
-                        MorphFullscreenSvg { is_fullscreen, size: 15 }
-                    }
-
-                    // Dropdown: Video Quality
-                    if show_quality_menu() {
-                        div { class: "nf-dropdown anim-modal", style: "width:210px;",
-                            span { style: "font-size:11px;font-weight:600;color:var(--muted-ink);padding:6px 10px;",
-                                "Kualitas Video (tersimpan)"
-                            }
-                            for (q_val, q_lbl) in QUALITY_CHOICES {
-                                {
-                                    let active = prefs.preferred_quality.eq_ignore_ascii_case(q_val);
-                                    rsx! {
-                                        button {
-                                            key: "pq-{q_val}",
-                                            class: if active { "mac-nav-item active" } else { "mac-nav-item" },
-                                            onclick: move |_| {
-                                                let mut next = (state.prefs)();
-                                                next.preferred_quality = q_val.to_owned();
-                                                state.save_prefs(next);
-                                                let _ = document::eval(&format!(
-                                                    "window.__saveroCinemaCmd && window.__saveroCinemaCmd('setQuality', '{}');",
-                                                    q_val
-                                                ));
-                                                show_quality_menu.set(false);
-                                                state.show_toast(format!("Kualitas diatur ke {q_lbl}"));
-                                            },
-                                            span { "{q_lbl}" }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Dropdown: Streaming Servers with Live RTT ms Ping
-                    if show_provider_menu() {
-                        div { class: "nf-dropdown anim-modal", style: "width:248px;",
-                            span { style: "font-size:11px;font-weight:600;color:var(--muted-ink);padding:6px 10px;",
-                                "Server Streaming · Ping Langsung"
-                            }
-                            for p in EmbedProviderId::ALL {
-                                {
-                                    let h = provider_health.iter().find(|x| x.provider == p).copied();
-                                    let is_fastest = fastest_alt.is_some_and(|f| f.provider == p);
-                                    let offset_key_for_p = AppState::subtitle_offset_key(&item, p);
-                                    rsx! {
-                                        button {
-                                            class: if p == provider { "mac-nav-item active" } else { "mac-nav-item" },
-                                            style: "justify-content:space-between;",
-                                            onclick: move |_| {
-                                                state.active_provider.set(p);
-                                                state.cinema_provider_has_sub.set(p.has_builtin_subtitles());
-                                                let mut next_prefs = (state.prefs)();
-                                                next_prefs.preferred_provider = p;
-                                                let saved_off = next_prefs
-                                                    .subtitle_offsets
-                                                    .get(&offset_key_for_p)
-                                                    .copied()
-                                                    .unwrap_or(0.0);
-                                                state.cinema_sub_offset_sec.set(saved_off);
-                                                if p.has_builtin_subtitles() && next_prefs.prefer_provider_subtitles {
-                                                    state.selected_sub_id.set(None);
-                                                    state.active_sub_cues.set(Vec::new());
-                                                }
-                                                state.save_prefs(next_prefs);
-                                                show_provider_menu.set(false);
-                                            },
-                                            div { style: "display:flex;align-items:center;gap:8px;",
-                                                SvgIcon { path: ICON_SERVER, size: 13 }
-                                                span { "{p.display_name()}" }
-                                            }
-                                            span { class: "tnum", style: "font-size:11px;color:var(--muted-ink);",
-                                                if let Some(health) = h {
-                                                    if let Some(ms) = health.ping_ms {
-                                                        if is_fastest { "⚡ {ms}ms" } else { "{ms}ms" }
-                                                    } else {
-                                                        "Lambat"
-                                                    }
-                                                } else {
-                                                    "..."
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Dropdown: Smart Subtitle Priority + Intro-Offset Timing Sync Studio
-                    if show_sub_menu() {
-                        div { class: "nf-dropdown anim-modal", style: "width:300px;gap:6px;",
-                            div { style: "display:flex;align-items:center;justify-content:space-between;padding:4px 8px;",
-                                span { style: "font-size:11px;font-weight:600;color:var(--muted-ink);",
-                                    "Subtitle & Sinkronisasi"
-                                }
-                                span { class: "tnum", style: "font-size:11px;color:var(--accent);",
-                                    if selected_sub.is_none() && provider_has_sub {
-                                        "Bawaan Server"
-                                    } else if selected_sub.is_some() {
-                                        "Eksternal {sub_offset:+.1}s"
-                                    } else {
-                                        "Mati"
-                                    }
-                                }
-                            }
-
-                            button {
-                                class: if prefs.prefer_provider_subtitles { "mac-nav-item active" } else { "mac-nav-item" },
-                                style: "justify-content:space-between;font-size:12px;",
-                                onclick: move |_| {
-                                    let mut next = (state.prefs)();
-                                    next.prefer_provider_subtitles = !next.prefer_provider_subtitles;
-                                    state.save_prefs(next);
-                                },
-                                span { "Prioritaskan Bawaan Provider" }
-                                span { style: "font-size:11px;color:var(--accent);",
-                                    if prefs.prefer_provider_subtitles { "ON" } else { "OFF" }
-                                }
-                            }
-
-                            // Intro-Offset Timing Sync Controls
-                            div { style: "padding:8px;border-radius:10px;background:var(--canvas);border:1px solid var(--separator);display:flex;flex-direction:column;gap:6px;",
-                                span { style: "font-size:11px;color:var(--secondary-ink);",
-                                    "Kalibrasi Timing (Intro Netflix / Delay)"
-                                }
-                                div { style: "display:flex;gap:4px;flex-wrap:wrap;",
-                                    for delta in [-5.0_f64, -1.0, -0.5, 0.5, 1.0, 5.0] {
-                                        button {
-                                            class: "sub-nudge-btn tnum",
-                                            onclick: move |_| state.set_cinema_sub_offset(sub_offset + delta),
-                                            "{delta:+.1}s"
-                                        }
-                                    }
-                                }
-                                div { style: "display:flex;gap:6px;",
-                                    button {
-                                        class: "btn-secondary",
-                                        style: "flex:1;height:28px;font-size:11px;padding:0 8px;",
-                                        onclick: move |_| {
-                                            let cues_now = (state.active_sub_cues)();
-                                            if let Some(snapped) = snap_offset_to_nearest_cue(&cues_now, (state.cinema_current_sec)(), (state.cinema_sub_offset_sec)()) {
-                                                state.set_cinema_sub_offset(snapped);
-                                                state.show_toast(format!("Subtitle disinkronkan ({snapped:+.2}s)"));
-                                            } else if let Some(est) = estimate_intro_offset_sec(&cues_now, (state.cinema_duration_sec)(), runtime_for_auto) {
-                                                state.set_cinema_sub_offset(est);
-                                                state.show_toast(format!("Auto intro offset diterapkan ({est:+.1}s)"));
-                                            } else {
-                                                state.show_toast("Putar hingga dialog pertama lalu klik lagi");
-                                            }
-                                        },
-                                        "Pas-kan ke Dialog Ini"
-                                    }
-                                    button {
-                                        class: "btn-ghost",
-                                        style: "height:28px;font-size:11px;padding:0 8px;",
-                                        onclick: move |_| state.set_cinema_sub_offset(0.0),
-                                        "Reset"
-                                    }
-                                }
-                            }
-
-                            button {
-                                class: if selected_sub.is_none() { "mac-nav-item active" } else { "mac-nav-item" },
-                                onclick: move |_| {
-                                    state.selected_sub_id.set(None);
-                                    state.active_sub_cues.set(Vec::new());
-                                    show_sub_menu.set(false);
-                                },
-                                if provider_has_sub {
-                                    "Gunakan Subtitle Bawaan Server (Disarankan)"
-                                } else {
-                                    "Matikan Subtitle Eksternal"
-                                }
-                            }
-                            for tr in external_subs.iter() {
-                                {
-                                    let tid = tr.id.clone();
-                                    let turl = tr.url.clone();
-                                    let is_sel = selected_sub.as_deref() == Some(tid.as_str());
-                                    rsx! {
-                                        button {
-                                            key: "wp-sub-{tid}",
-                                            class: if is_sel { "mac-nav-item active" } else { "mac-nav-item" },
-                                            onclick: move |_| {
-                                                let tmdb = (state.tmdb)();
-                                                let id_c = tid.clone();
-                                                let url_c = turl.clone();
-                                                show_sub_menu.set(false);
-                                                spawn(async move {
-                                                    let parsed = tmdb.download_subtitle_cues(&url_c).await;
-                                                    state.selected_sub_id.set(Some(id_c));
-                                                    state.active_sub_cues.set(parsed);
-                                                });
-                                            },
-                                            span { class: "truncate", "{tr.label}" }
-                                        }
-                                    }
-                                }
-                            }
+                            class: "cw-ghost-btn active",
+                            title: "Layar Penuh (F)",
+                            onclick: move |_| state.set_cinema_fullscreen(true),
+                            MorphFullscreenSvg { is_fullscreen: false, size: 15 }
                         }
                     }
                 }
             }
+        }
 
-            // 2. Cinema Video Stage (16:9 box in Laman Player OR 100vw×100vh in True Fullscreen!)
-            div { class: if is_fullscreen { "cw-fs-stage" } else { "cw-container" },
-                div { class: if is_fullscreen { "cw-player-box fullscreen" } else { "cw-player-box" },
-                    iframe {
-                        key: "wp-cinema-{provider.as_str()}-{item.season}-{item.episode}-{embed_url}",
-                        class: "cinema-player-iframe nf-player-iframe",
-                        src: "{embed_url}",
-                        allow: "autoplay; fullscreen; encrypted-media; picture-in-picture",
-                        allowfullscreen: true,
-                    }
-
-                    // Live Right-to-Left Timestamped Chibi Danmaku Overlay (Zero Delay! Auto-pauses cleanly under Netflix Pause Screen)
-                    if danmaku_on && !is_paused && !active_danmaku.is_empty() {
-                        div { class: "danmaku-layer",
-                            for (dm, progress, lane) in active_danmaku.iter() {
-                                {
-                                    let sender = CoupleProfile::from_db(&dm.profile).unwrap_or(CoupleProfile::Savero);
-                                    let chibi = state.chibi_url(sender, &dm.mood);
-                                    let left_pct = 102.0 - (*progress * 142.0);
-                                    let top_pct = 10 + (*lane * 11);
-                                    let is_savero = sender == CoupleProfile::Savero;
-                                    rsx! {
-                                        div {
-                                            key: "dm-{dm.id}",
-                                            class: if is_savero { "danmaku-bubble savero" } else { "danmaku-bubble soffie" },
-                                            style: "top:{top_pct}%;left:{left_pct:.2}%;",
-                                            img { class: "danmaku-chibi", src: "{chibi}" }
-                                            span { class: "danmaku-text", "{dm.body}" }
-                                        }
-                                    }
-                                }
-                            }
+        // 2. Cinema Video Stage:
+        //    - True OS Fullscreen: edge-to-edge 100vw×100vh stage
+        //    - Windowed Laman Player: YouTube × Apple TV 2-Column Theater Workspace
+        //      (16:9 Player + Pro HUD + Live Chat + Title/Meta/Comments on Left, Live Episode Rail on Right!)
+        div { class: if is_fullscreen { "cw-fs-stage" } else { "cw-container cw-workspace-grid" },
+            div { class: if is_fullscreen { "cw-fs-stage" } else { "cw-main-col" },
+                div {
+                    class: if is_fullscreen {
+                        if hud_shown { "cw-player-box fullscreen hud-visible" } else { "cw-player-box fullscreen hud-hidden" }
+                    } else if hud_shown {
+                        "cw-player-box hud-visible"
+                    } else {
+                        "cw-player-box hud-hidden"
+                    },
+                    onmousemove: move |_| wake_hud(),
+                    onmouseleave: move |_| {
+                        if !is_paused && !any_popover && !fs_compose_open() {
+                            hud_visible.set(false);
                         }
-                    }
+                    },
 
-                    // Authentic Netflix-Styled External Subtitle Overlay
-                    if !is_paused
-                        && let Some(cue_text) = active_cue
-                    {
+                // Live Streaming Provider Iframe (Zero sandbox; native WebView2 Ad-Shield + Video Bridge active)
+                iframe {
+                    key: "wp-cinema-{provider.as_str()}-{item.season}-{item.episode}-{embed_url}",
+                    class: "cinema-player-iframe nf-player-iframe",
+                    src: "{embed_url}",
+                    allow: "autoplay; fullscreen; encrypted-media; picture-in-picture",
+                    allowfullscreen: true,
+                }
+
+                // Pro Interactive Click / Double-Click Gesture Layer (ONLY active once video bridge is bound!)
+                if pro_hud_active {
+                    div {
+                        class: "pro-stage-hit",
+                        onclick: move |_| {
+                            if any_popover {
+                                close_all_menus();
+                                return;
+                            }
+                            let seq = click_seq().wrapping_add(1);
+                            click_seq.set(seq);
+                            spawn(async move {
+                                tokio::time::sleep(std::time::Duration::from_millis(195)).await;
+                                if click_seq() == seq {
+                                    toggle_play_with_fx();
+                                }
+                            });
+                        },
+                        // Left 32%: Double-click -10s with Curved Grey Ripple Arc Flash
                         div {
-                            class: "nf-subtitle-overlay",
-                            style: "{sub_inline_css}",
-                            "{cue_text}"
+                            class: "pro-hit-zone left",
+                            ondoubleclick: move |ev| {
+                                ev.stop_propagation();
+                                click_seq.set(click_seq().wrapping_add(1));
+                                fire_seek_back();
+                            },
                         }
-                    }
-
-                    // Netflix Pause Screen Overlay (Title PNG Logo on Left + Episode + Synopsis + Darkened Dim)
-                    if is_paused {
+                        // Center 36%: Double-click True OS Fullscreen
                         div {
-                            class: "nf-pause-overlay anim-enter",
-                            onclick: move |_| state.set_cinema_paused(false),
-                            div { class: "nf-pause-left",
-                                span { class: "nf-pause-kicker", "Kamu sedang menonton" }
-                                if let Some(logo) = &pause_logo {
-                                    img { class: "nf-pause-logo", src: "{logo}", alt: "{item.title}" }
-                                } else {
-                                    h2 { class: "nf-pause-title", "{item.title}" }
-                                }
-                                div { class: "nf-pause-meta tnum",
-                                    span { "{badge_text}" }
-                                    if let Some(ep) = &active_ep_obj {
-                                        span { "· {ep.name}" }
-                                    }
-                                    span { "· {format_mm_ss(cur_sec)}" }
-                                }
-                                if !pause_synopsis.is_empty() {
-                                    p { class: "nf-pause-synopsis clamp-3", "{pause_synopsis}" }
-                                }
-                                div { style: "display:flex;align-items:center;gap:12px;margin-top:8px;",
-                                    span { class: "atv-btn-white", style: "height:36px;padding:0 18px;font-size:13px;",
-                                        SvgIcon { path: ICON_PLAY, size: 14, filled: true }
-                                        "Lanjutkan Menonton"
-                                    }
-                                    span { style: "font-size:12px;color:rgba(255,255,255,0.62);",
-                                        "Dijeda"
-                                    }
-                                }
-                            }
+                            class: "pro-hit-zone center",
+                            ondoubleclick: move |ev| {
+                                ev.stop_propagation();
+                                click_seq.set(click_seq().wrapping_add(1));
+                                state.set_cinema_fullscreen(!is_fullscreen);
+                            },
+                        }
+                        // Right 32%: Double-click +10s with Curved Grey Ripple Arc Flash
+                        div {
+                            class: "pro-hit-zone right",
+                            ondoubleclick: move |ev| {
+                                ev.stop_propagation();
+                                click_seq.set(click_seq().wrapping_add(1));
+                                fire_seek_fwd();
+                            },
                         }
                     }
+                }
 
-                    // Anti-Buffering Stall Recovery Chip (appears automatically if provider stalls >6.5s while playing)
-                    if is_buffering && !is_paused {
-                        if let Some(alt) = fastest_alt {
-                            div { class: "cw-stall-pill anim-enter",
-                                div { class: "spinner", style: "width:14px;height:14px;" }
-                                span { "Server melambat · pindah ke {alt.provider.display_name()} ({alt.ping_ms.unwrap_or(0)}ms)?" }
-                                button {
-                                    class: "btn-primary",
-                                    style: "height:26px;padding:0 10px;font-size:11px;border-radius:999px;",
-                                    onclick: move |_| {
-                                        state.active_provider.set(alt.provider);
-                                        state.cinema_buffering.set(false);
-                                    },
-                                    "Pindah Cepat"
-                                }
-                            }
+                // Curved Translucent Grey Seek Ripple Arcs (-10s Left / +10s Right, YouTube × Netflix style!)
+                if ripple_left_tok() > 0 {
+                    div {
+                        key: "rip-l-{ripple_left_tok()}",
+                        class: "pro-seek-ripple left",
+                        div { class: "pro-seek-chevrons",
+                            span { class: "pro-chev c3", "‹" }
+                            span { class: "pro-chev c2", "‹" }
+                            span { class: "pro-chev c1", "‹" }
                         }
+                        span { class: "pro-seek-label tnum", "-10 dtk" }
                     }
+                }
+                if ripple_right_tok() > 0 {
+                    div {
+                        key: "rip-r-{ripple_right_tok()}",
+                        class: "pro-seek-ripple right",
+                        div { class: "pro-seek-chevrons",
+                            span { class: "pro-chev c1", "›" }
+                            span { class: "pro-chev c2", "›" }
+                            span { class: "pro-chev c3", "›" }
+                        }
+                        span { class: "pro-seek-label tnum", "+10 dtk" }
+                    }
+                }
 
-                    // On-demand top-center floating Live Chat composer in True Fullscreen (NEVER blocks bottom player controls!)
-                    if is_fullscreen && fs_compose_open() {
-                        div { class: "cw-fs-compose-float anim-modal",
-                            div { class: "danmaku-composer", style: "max-width:460px;width:100%;",
-                                if let Some(me) = (state.profile)() {
-                                    img {
-                                        src: state.chibi_url(me, &(state.my_mood)()),
-                                        style: "width:24px;height:24px;border-radius:50%;object-fit:cover;flex-shrink:0;",
+                // Center Tactile Morphing Play/Pause Burst Ring
+                if center_burst_tok() > 0 {
+                    div {
+                        key: "burst-{center_burst_tok()}",
+                        class: "pro-center-burst",
+                        MorphPlayPauseSvg { is_playing: center_burst_playing(), size: 28 }
+                    }
+                }
+
+                // Live Right-to-Left Timestamped Chibi Danmaku Overlay
+                if danmaku_on && !show_pause_card && !active_danmaku.is_empty() {
+                    div { class: "danmaku-layer",
+                        for (dm, progress, lane) in active_danmaku.iter() {
+                            {
+                                let sender = CoupleProfile::from_db(&dm.profile).unwrap_or(CoupleProfile::Savero);
+                                let chibi = state.chibi_url(sender, &dm.mood);
+                                let left_pct = 102.0 - (*progress * 142.0);
+                                let top_pct = 12 + (*lane * 11);
+                                let is_savero = sender == CoupleProfile::Savero;
+                                rsx! {
+                                    div {
+                                        key: "dm-{dm.id}",
+                                        class: if is_savero { "danmaku-bubble savero" } else { "danmaku-bubble soffie" },
+                                        style: "top:{top_pct}%;left:{left_pct:.2}%;",
+                                        img { class: "danmaku-chibi", src: "{chibi}" }
+                                        span { class: "danmaku-text", "{dm.body}" }
                                     }
                                 }
-                                input {
-                                    autofocus: true,
-                                    placeholder: "Kirim live chat di {format_mm_ss(cur_sec)}...",
-                                    value: "{danmaku_draft}",
-                                    oninput: move |ev| danmaku_draft.set(ev.value()),
-                                    onkeydown: move |ev| {
-                                        if ev.key() == Key::Enter {
-                                            ev.prevent_default();
-                                            submit_danmaku();
-                                            fs_compose_open.set(false);
-                                        } else if ev.key() == Key::Escape {
-                                            fs_compose_open.set(false);
-                                        }
-                                    },
-                                }
-                                button {
-                                    class: "danmaku-send-btn",
-                                    title: "Kirim ke layar film",
-                                    onclick: move |_| {
-                                        submit_danmaku();
-                                        fs_compose_open.set(false);
-                                    },
-                                    SvgIcon { path: ICON_SEND, size: 13 }
-                                }
-                            }
-                        }
-                    }
-
-                    // Live Animated Floating Emoji Reactions Layer
-                    if !floating_reactions.is_empty() {
-                        div { class: "cw-float-reactions",
-                            for (rid, emoji) in floating_reactions.iter() {
-                                span { key: "fr-{rid}", class: "cw-float-emoji", "{emoji}" }
                             }
                         }
                     }
                 }
 
-                // Below-player clean metadata, inline Danmaku input, utility bar, episodes & comments (ZERO duplicate Play/Pause!)
-                if !is_fullscreen {
-                    // Slim Borderless Inline Live Chat Bar (ONLY Danmaku — Play/Pause stays cleanly INSIDE the video!)
-                    div { class: "cw-danmaku-strip",
-                        div { class: "danmaku-composer",
+                // Authentic Netflix-Styled External Subtitle Overlay (lifts smoothly above Pro HUD!)
+                if !show_pause_card
+                    && let Some(cue_text) = active_cue
+                {
+                    div {
+                        class: if hud_shown { "nf-subtitle-overlay hud-lifted" } else { "nf-subtitle-overlay" },
+                        style: "{sub_inline_css}",
+                        "{cue_text}"
+                    }
+                }
+
+                // Cinematic Netflix Pause Screen Overlay (stays above bottom HUD bar so scrubber stays clickable!)
+                if show_pause_card {
+                    div {
+                        class: "nf-pause-overlay anim-enter",
+                        onclick: move |_| {
+                            show_netflix_pause.set(false);
+                            state.set_cinema_paused(false);
+                            fire_center_burst(true);
+                            wake_hud();
+                        },
+                        div { class: "nf-pause-left",
+                            span { class: "nf-pause-kicker", "Kamu sedang menonton" }
+                            if let Some(logo) = &pause_logo {
+                                img { class: "nf-pause-logo", src: "{logo}", alt: "{item.title}" }
+                            } else {
+                                h2 { class: "nf-pause-title", "{item.title}" }
+                            }
+                            div { class: "nf-pause-meta tnum",
+                                span { "{badge_text}" }
+                                if let Some(ep) = &active_ep_obj {
+                                    span { "· {ep.name}" }
+                                }
+                                span { "· {format_mm_ss(cur_sec)}" }
+                            }
+                            if !pause_synopsis.is_empty() {
+                                p { class: "nf-pause-synopsis clamp-3", "{pause_synopsis}" }
+                            }
+                            div { style: "display:flex;align-items:center;gap:12px;margin-top:8px;",
+                                span { class: "atv-btn-white", style: "height:36px;padding:0 18px;font-size:13px;",
+                                    SvgIcon { path: ICON_PLAY, size: 14, filled: true }
+                                    "Lanjutkan Menonton"
+                                }
+                                span { style: "font-size:12px;color:rgba(255,255,255,0.62);",
+                                    "Dijeda · Spasi untuk lanjut"
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Auto-Hiding Top Gradient Header Inside Fullscreen Theater (Clean Netflix lockup)
+                if is_fullscreen {
+                    div {
+                        class: if hud_shown { "pro-hud-top" } else { "pro-hud-top hud-idle" },
+                        div { class: "pro-top-left",
+                            button {
+                                class: "pro-top-back",
+                                title: "Keluar Layar Penuh (Esc)",
+                                onclick: move |_| {
+                                    fs_compose_open.set(false);
+                                    state.set_cinema_fullscreen(false);
+                                },
+                                SvgIcon { path: ICON_BACK, size: 18 }
+                            }
+                            div { style: "min-width:0;display:flex;flex-direction:column;gap:1px;",
+                                span { class: "truncate", style: "font-size:14px;font-weight:600;color:#FFFFFF;text-shadow:0 1px 6px rgba(0,0,0,0.65);",
+                                    "{item.title}"
+                                }
+                                span { class: "truncate tnum", style: "font-size:11.5px;color:rgba(255,255,255,0.72);",
+                                    "{badge_text}"
+                                    if let Some(ep) = &active_ep_obj {
+                                        " · {ep.name}"
+                                    }
+                                }
+                            }
+                        }
+
+                        div { class: "pro-top-right",
+                            button {
+                                class: if fs_compose_open() { "pro-top-pill active" } else { "pro-top-pill" },
+                                title: "Tulis Live Chat (C)",
+                                onclick: move |_| {
+                                    close_all_menus();
+                                    fs_compose_open.set(!fs_compose_open());
+                                },
+                                SvgIcon { path: ICON_SEND, size: 13 }
+                                span { "Live Chat" }
+                            }
+                        }
+                    }
+                }
+
+                // On-demand top-center floating Live Chat composer in True OS Fullscreen
+                if is_fullscreen && fs_compose_open() {
+                    div { class: "cw-fs-compose-float anim-modal",
+                        div { class: "danmaku-composer", style: "max-width:460px;width:100%;",
                             if let Some(me) = (state.profile)() {
                                 img {
                                     src: state.chibi_url(me, &(state.my_mood)()),
@@ -1880,38 +1894,596 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                 }
                             }
                             input {
-                                placeholder: "Kirim live chat melayang di {format_mm_ss(cur_sec)}...",
+                                autofocus: true,
+                                placeholder: "Kirim live chat di {format_mm_ss(cur_sec)}...",
                                 value: "{danmaku_draft}",
                                 oninput: move |ev| danmaku_draft.set(ev.value()),
                                 onkeydown: move |ev| {
+                                    ev.stop_propagation();
                                     if ev.key() == Key::Enter {
                                         ev.prevent_default();
                                         submit_danmaku();
+                                        fs_compose_open.set(false);
+                                    } else if ev.key() == Key::Escape {
+                                        fs_compose_open.set(false);
                                     }
                                 },
                             }
                             button {
                                 class: "danmaku-send-btn",
                                 title: "Kirim ke layar film",
-                                onclick: move |_| submit_danmaku(),
+                                onclick: move |_| {
+                                    submit_danmaku();
+                                    fs_compose_open.set(false);
+                                },
                                 SvgIcon { path: ICON_SEND, size: 13 }
                             }
                         }
-                        span { class: "tnum", style: "font-size:12px;color:var(--muted-ink);white-space:nowrap;",
-                            "{format_mm_ss(cur_sec)} / {format_mm_ss(dur_sec)}"
+                    }
+                }
+
+                // Escape Hatch Pill when user manually enabled "Panel Server Asli"
+                if native_chrome {
+                    button {
+                        class: "pro-native-return anim-enter",
+                        onclick: move |_| state.cinema_set_native_chrome(false),
+                        "Kembali ke Pro Player"
+                    }
+                }
+
+                // Anti-Buffering Stall Recovery Chip
+                if is_buffering && !is_paused {
+                    if let Some(alt) = fastest_alt {
+                        div { class: "cw-stall-pill anim-enter",
+                            div { class: "spinner", style: "width:14px;height:14px;" }
+                            span { "Server melambat · pindah ke {alt.provider.display_name()} ({alt.ping_ms.unwrap_or(0)}ms)?" }
+                            button {
+                                class: "btn-primary",
+                                style: "height:26px;padding:0 10px;font-size:11px;border-radius:999px;",
+                                onclick: move |_| {
+                                    state.active_provider.set(alt.provider);
+                                    state.cinema_buffering.set(false);
+                                },
+                                "Pindah Cepat"
+                            }
                         }
                     }
-                    // Progress hairline + Meta
-                    div { class: "cw-meta-block",
-                        div { style: "display:flex;align-items:flex-start;justify-content:space-between;gap:12px;",
-                            div { style: "min-width:0;display:flex;flex-direction:column;gap:4px;",
+                }
+
+                // Live Animated Floating Emoji Reactions Layer
+                if !floating_reactions.is_empty() {
+                    div { class: "cw-float-reactions",
+                        for (rid, emoji) in floating_reactions.iter() {
+                            span { key: "fr-{rid}", class: "cw-float-emoji", "{emoji}" }
+                        }
+                    }
+                }
+
+                // =================================================================
+                // PRO YOUTUBE-GRADIENT + GRAVI-SPRING BOTTOM PLAYER HUD
+                // Crisp 18px-19px Windows-DPI icons, luminance gradient scrubber,
+                // hover-expanding volume slider, speed/sub/server popovers!
+                // =================================================================
+                if pro_hud_active {
+                    div {
+                        class: if hud_shown { "pro-hud-bottom" } else { "pro-hud-bottom hud-idle" },
+                        onclick: move |ev| ev.stop_propagation(),
+
+                        // Popovers anchored cleanly above the right control rail
+                        if show_speed_menu() {
+                            div { class: "pro-popover anim-modal", style: "width:168px;",
+                                span { class: "pro-pop-title", "Kecepatan Putar" }
+                                for sp in SPEED_CHOICES {
+                                    {
+                                        let active = (rate - sp).abs() < 0.04;
+                                        let lbl = if (sp - 1.0).abs() < 0.01 {
+                                            "Normal (1×)".to_owned()
+                                        } else {
+                                            format!("{sp}×")
+                                        };
+                                        rsx! {
+                                            button {
+                                                key: "spd-{sp}",
+                                                class: if active { "pro-pop-item active" } else { "pro-pop-item" },
+                                                onclick: move |_| {
+                                                    state.cinema_set_rate(sp);
+                                                    show_speed_menu.set(false);
+                                                },
+                                                span { class: "tnum", "{lbl}" }
+                                                if active {
+                                                    span { class: "pro-pop-dot" }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if show_sub_menu() {
+                            div { class: "pro-popover anim-modal", style: "width:304px;gap:6px;",
+                                div { style: "display:flex;align-items:center;justify-content:space-between;padding:2px 6px;",
+                                    span { class: "pro-pop-title", style: "padding:0;", "Subtitle & Sinkronisasi" }
+                                    span { class: "tnum", style: "font-size:11px;color:var(--accent);",
+                                        if selected_sub.is_none() && provider_has_sub {
+                                            "Bawaan Server"
+                                        } else if selected_sub.is_some() {
+                                            "Eksternal {sub_offset:+.1}s"
+                                        } else {
+                                            "Mati"
+                                        }
+                                    }
+                                }
+
+                                // Native <video>.textTracks detected live inside provider
+                                if !native_subs.is_empty() {
+                                    div { class: "pro-pop-section",
+                                        span { class: "pro-pop-subhead", "Subtitle Bawaan ({provider.display_name()})" }
+                                        button {
+                                            class: if selected_sub.is_none() && !native_subs.iter().any(|t| t.showing) {
+                                                "pro-pop-item active"
+                                            } else {
+                                                "pro-pop-item"
+                                            },
+                                            onclick: move |_| {
+                                                state.cinema_select_native_sub(-1);
+                                                state.selected_sub_id.set(None);
+                                                state.active_sub_cues.set(Vec::new());
+                                            },
+                                            span { "Nonaktifkan Subtitle Bawaan" }
+                                        }
+                                        for ns in native_subs.iter() {
+                                            {
+                                                let idx = ns.index;
+                                                let is_on = ns.showing && selected_sub.is_none();
+                                                rsx! {
+                                                    button {
+                                                        key: "ns-{idx}",
+                                                        class: if is_on { "pro-pop-item active" } else { "pro-pop-item" },
+                                                        onclick: move |_| {
+                                                            state.cinema_select_native_sub(idx);
+                                                            show_sub_menu.set(false);
+                                                        },
+                                                        span { class: "truncate", "{ns.label}" }
+                                                        if is_on {
+                                                            span { class: "pro-pop-dot" }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Intro-Offset Calibration for OpenSubtitles External Tracks
+                                div { class: "pro-sync-box",
+                                    span { style: "font-size:11px;color:rgba(255,255,255,0.68);",
+                                        "Kalibrasi Timing (Intro / Delay)"
+                                    }
+                                    div { style: "display:flex;gap:4px;flex-wrap:wrap;",
+                                        for delta in [-5.0_f64, -1.0, -0.5, 0.5, 1.0, 5.0] {
+                                            button {
+                                                class: "sub-nudge-btn tnum",
+                                                onclick: move |_| state.set_cinema_sub_offset(sub_offset + delta),
+                                                "{delta:+.1}s"
+                                            }
+                                        }
+                                    }
+                                    div { style: "display:flex;gap:6px;",
+                                        button {
+                                            class: "pro-mini-action",
+                                            style: "flex:1;",
+                                            onclick: move |_| {
+                                                let cues_now = (state.active_sub_cues)();
+                                                if let Some(snapped) = snap_offset_to_nearest_cue(&cues_now, (state.cinema_current_sec)(), (state.cinema_sub_offset_sec)()) {
+                                                    state.set_cinema_sub_offset(snapped);
+                                                    state.show_toast(format!("Subtitle disinkronkan ({snapped:+.2}s)"));
+                                                } else if let Some(est) = estimate_intro_offset_sec(&cues_now, (state.cinema_duration_sec)(), runtime_for_auto) {
+                                                    state.set_cinema_sub_offset(est);
+                                                    state.show_toast(format!("Auto intro offset diterapkan ({est:+.1}s)"));
+                                                } else {
+                                                    state.show_toast("Putar hingga dialog pertama lalu klik lagi");
+                                                }
+                                            },
+                                            "Pas-kan ke Dialog"
+                                        }
+                                        button {
+                                            class: "pro-mini-action",
+                                            onclick: move |_| state.set_cinema_sub_offset(0.0),
+                                            "Reset"
+                                        }
+                                    }
+                                }
+
+                                // OpenSubtitles External Fallback Tracks
+                                if !external_subs.is_empty() {
+                                    div { class: "pro-pop-section",
+                                        span { class: "pro-pop-subhead", "OpenSubtitles (Eksternal)" }
+                                        for tr in external_subs.iter().take(8) {
+                                            {
+                                                let tid = tr.id.clone();
+                                                let turl = tr.url.clone();
+                                                let is_sel = selected_sub.as_deref() == Some(tid.as_str());
+                                                rsx! {
+                                                    button {
+                                                        key: "wp-sub-{tid}",
+                                                        class: if is_sel { "pro-pop-item active" } else { "pro-pop-item" },
+                                                        onclick: move |_| {
+                                                            let tmdb = (state.tmdb)();
+                                                            let id_c = tid.clone();
+                                                            let url_c = turl.clone();
+                                                            show_sub_menu.set(false);
+                                                            state.cinema_select_native_sub(-1);
+                                                            spawn(async move {
+                                                                let parsed = tmdb.download_subtitle_cues(&url_c).await;
+                                                                state.selected_sub_id.set(Some(id_c));
+                                                                state.active_sub_cues.set(parsed);
+                                                            });
+                                                        },
+                                                        span { class: "truncate", "{tr.label}" }
+                                                        if is_sel {
+                                                            span { class: "pro-pop-dot" }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if show_settings_menu() {
+                            div { class: "pro-popover anim-modal", style: "width:274px;gap:8px;",
+                                div { class: "pro-pop-section",
+                                    span { class: "pro-pop-subhead", "Server Streaming · Ping Langsung" }
+                                    for p in EmbedProviderId::ALL {
+                                        {
+                                            let h = provider_health.iter().find(|x| x.provider == p).copied();
+                                            let is_fastest = fastest_alt.is_some_and(|f| f.provider == p);
+                                            let offset_key_for_p = AppState::subtitle_offset_key(&item, p);
+                                            rsx! {
+                                                button {
+                                                    key: "srv-{p.as_str()}",
+                                                    class: if p == provider { "pro-pop-item active" } else { "pro-pop-item" },
+                                                    onclick: move |_| {
+                                                        state.active_provider.set(p);
+                                                        state.cinema_bridge_ready.set(false);
+                                                        state.cinema_provider_has_sub.set(p.has_builtin_subtitles());
+                                                        let mut next_prefs = (state.prefs)();
+                                                        next_prefs.preferred_provider = p;
+                                                        let saved_off = next_prefs
+                                                            .subtitle_offsets
+                                                            .get(&offset_key_for_p)
+                                                            .copied()
+                                                            .unwrap_or(0.0);
+                                                        state.cinema_sub_offset_sec.set(saved_off);
+                                                        if p.has_builtin_subtitles() && next_prefs.prefer_provider_subtitles {
+                                                            state.selected_sub_id.set(None);
+                                                            state.active_sub_cues.set(Vec::new());
+                                                        }
+                                                        state.save_prefs(next_prefs);
+                                                        show_settings_menu.set(false);
+                                                    },
+                                                    div { style: "display:flex;align-items:center;gap:7px;",
+                                                        SvgIcon { path: ICON_SERVER, size: 13 }
+                                                        span { "{p.display_name()}" }
+                                                    }
+                                                    span { class: "tnum", style: "font-size:11px;color:rgba(255,255,255,0.58);",
+                                                        if let Some(health) = h {
+                                                            if let Some(ms) = health.ping_ms {
+                                                                if is_fastest { "⚡ {ms}ms" } else { "{ms}ms" }
+                                                            } else {
+                                                                "Lambat"
+                                                            }
+                                                        } else {
+                                                            "..."
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                div { class: "pro-pop-section",
+                                    span { class: "pro-pop-subhead", "Kualitas Video (Tersimpan)" }
+                                    div { style: "display:flex;flex-wrap:wrap;gap:4px;padding:2px 4px;",
+                                        for (q_val, q_lbl) in QUALITY_CHOICES {
+                                            {
+                                                let active = prefs.preferred_quality.eq_ignore_ascii_case(q_val);
+                                                rsx! {
+                                                    button {
+                                                        key: "pq-{q_val}",
+                                                        class: if active { "pro-q-chip active" } else { "pro-q-chip" },
+                                                        onclick: move |_| {
+                                                            let mut next = (state.prefs)();
+                                                            next.preferred_quality = q_val.to_owned();
+                                                            state.save_prefs(next);
+                                                            let _ = document::eval(&format!(
+                                                                "window.__saveroCinemaCmd && window.__saveroCinemaCmd('setQuality', '{}');",
+                                                                q_val
+                                                            ));
+                                                            state.show_toast(format!("Kualitas diatur ke {q_lbl}"));
+                                                        },
+                                                        "{q_lbl}"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                button {
+                                    class: "pro-pop-item",
+                                    style: "border-top:1px solid rgba(255,255,255,0.1);margin-top:2px;padding-top:8px;",
+                                    onclick: move |_| {
+                                        show_settings_menu.set(false);
+                                        state.cinema_set_native_chrome(true);
+                                    },
+                                    span { style: "font-size:11.5px;color:rgba(255,255,255,0.72);",
+                                        "Tampilkan Panel Asli Server"
+                                    }
+                                }
+                            }
+                        }
+
+                        // 1. YouTube-Inspired Dynamic Luminance Gradient Scrubber
+                        div {
+                            class: "pro-scrubber",
+                            "data-savero-scrubber": "1",
+                            "data-dur": "{dur_sec:.1}",
+                            div { class: "pro-scrub-tooltip tnum", "{format_mm_ss(cur_sec)}" }
+                            div { class: "pro-scrub-track",
+                                div { class: "pro-scrub-buffered", style: "width:{buf_pct:.2}%;" }
+                                div { class: "pro-scrub-hover" }
+                                div { class: "pro-scrub-fill", style: "width:{pct:.2}%;" }
+                            }
+                            div { class: "pro-scrub-thumb", style: "left:{pct:.2}%;" }
+                            input {
+                                class: "pro-scrub-input",
+                                r#type: "range",
+                                min: "0",
+                                max: "{dur_sec:.1}",
+                                step: "0.5",
+                                value: "{cur_sec:.1}",
+                                oninput: move |ev| {
+                                    if let Ok(sec) = ev.value().parse::<f64>() {
+                                        show_netflix_pause.set(false);
+                                        state.cinema_seek(sec);
+                                        wake_hud();
+                                    }
+                                },
+                            }
+                        }
+
+                        // 2. Sleek Proportional Windows-DPI Bottom Control Row
+                        div { class: "pro-controls-row",
+                            div { class: "pro-controls-left",
+                                button {
+                                    class: "pro-btn primary",
+                                    title: if is_paused { "Putar (Spasi)" } else { "Jeda (Spasi)" },
+                                    onclick: move |_| toggle_play_with_fx(),
+                                    MorphPlayPauseSvg { is_playing: !is_paused, size: 17 }
+                                }
+
+                                button {
+                                    key: "sb-{spin_back_tok()}",
+                                    class: if spin_back_tok() > 0 { "pro-btn spin-ccw" } else { "pro-btn" },
+                                    title: "Mundur 10 detik (←)",
+                                    onclick: move |_| fire_seek_back(),
+                                    SvgIcon { path: ICON_SEEK_BACK_10, size: 19 }
+                                }
+
+                                button {
+                                    key: "sf-{spin_fwd_tok()}",
+                                    class: if spin_fwd_tok() > 0 { "pro-btn spin-cw" } else { "pro-btn" },
+                                    title: "Maju 10 detik (→)",
+                                    onclick: move |_| fire_seek_fwd(),
+                                    SvgIcon { path: ICON_SEEK_FWD_10, size: 19 }
+                                }
+
+                                // Hover-Expanding Horizontal Volume Group
+                                div { class: "pro-vol-group",
+                                    button {
+                                        class: "pro-btn",
+                                        title: if muted { "Nyalakan Suara (M)" } else { "Bisukan (M)" },
+                                        onclick: move |_| {
+                                            state.cinema_toggle_mute();
+                                            wake_hud();
+                                        },
+                                        MorphVolumeSvg { muted: muted || vol <= 0.01, size: 17 }
+                                    }
+                                    div { class: "pro-vol-slider-wrap",
+                                        div { class: "pro-vol-track",
+                                            div { class: "pro-vol-fill", style: "width:{vol_pct:.0}%;" }
+                                        }
+                                        input {
+                                            class: "pro-vol-input",
+                                            r#type: "range",
+                                            min: "0",
+                                            max: "1",
+                                            step: "0.02",
+                                            value: "{eff_vol:.2}",
+                                            oninput: move |ev| {
+                                                if let Ok(v) = ev.value().parse::<f64>() {
+                                                    state.cinema_set_volume(v);
+                                                    wake_hud();
+                                                }
+                                            },
+                                        }
+                                    }
+                                }
+
+                                div { class: "pro-time-readout tnum",
+                                    span { class: "pro-time-cur", "{format_mm_ss(cur_sec)}" }
+                                    span { class: "pro-time-sep", "/" }
+                                    span { class: "pro-time-dur", "{format_mm_ss(dur_sec)}" }
+                                }
+                            }
+
+                            div { class: "pro-controls-right",
+                                if item.media_type != CinemaMediaType::Movie {
+                                    button {
+                                        class: "pro-btn",
+                                        title: "Episode Berikutnya",
+                                        onclick: move |_| {
+                                            let mut next_ep = item_for_next_hud.clone();
+                                            next_ep.episode += 1;
+                                            next_ep.start_at_seconds = 0.0;
+                                            state.open_cinema_player(next_ep, true);
+                                        },
+                                        SvgIcon { path: ICON_SKIP_NEXT, size: 17 }
+                                    }
+                                }
+
+                                button {
+                                    class: if danmaku_on { "pro-btn active" } else { "pro-btn" },
+                                    title: if danmaku_on { "Matikan Live Chat Melayang" } else { "Nyalakan Live Chat Melayang" },
+                                    onclick: move |_| {
+                                        let next = !danmaku_on;
+                                        state.cinema_danmaku_enabled.set(next);
+                                        let mut p = (state.prefs)();
+                                        p.danmaku_enabled = next;
+                                        state.save_prefs(p);
+                                    },
+                                    SvgIcon { path: ICON_DANMAKU, size: 17 }
+                                }
+
+                                button {
+                                    class: if show_speed_menu() || (rate - 1.0).abs() > 0.04 { "pro-btn active" } else { "pro-btn" },
+                                    title: "Kecepatan Putar ({rate}×)",
+                                    onclick: move |_| {
+                                        let next = !show_speed_menu();
+                                        close_all_menus();
+                                        show_speed_menu.set(next);
+                                        wake_hud();
+                                    },
+                                    if (rate - 1.0).abs() > 0.04 {
+                                        span { class: "tnum", style: "font-size:11.5px;font-weight:700;", "{rate}×" }
+                                    } else {
+                                        SvgIcon { path: ICON_SPEED, size: 17 }
+                                    }
+                                }
+
+                                button {
+                                    class: if show_sub_menu() || selected_sub.is_some() { "pro-btn active" } else { "pro-btn" },
+                                    title: "Subtitle & Sinkronisasi Timing",
+                                    onclick: move |_| {
+                                        let next = !show_sub_menu();
+                                        close_all_menus();
+                                        show_sub_menu.set(next);
+                                        wake_hud();
+                                    },
+                                    SvgIcon { path: ICON_SUBTITLES, size: 17 }
+                                }
+
+                                button {
+                                    class: if fit_cover { "pro-btn active" } else { "pro-btn" },
+                                    title: if fit_cover { "Mode Layar: Isi Penuh (Fill)" } else { "Mode Layar: Pas Asli (Fit)" },
+                                    onclick: move |_| {
+                                        state.cinema_toggle_fit();
+                                        wake_hud();
+                                    },
+                                    MorphFitModeSvg { is_cover: fit_cover, size: 17 }
+                                }
+
+                                button {
+                                    class: if show_settings_menu() { "pro-btn active" } else { "pro-btn" },
+                                    title: "Server & Kualitas Video",
+                                    onclick: move |_| {
+                                        let next = !show_settings_menu();
+                                        close_all_menus();
+                                        show_settings_menu.set(next);
+                                        wake_hud();
+                                    },
+                                    SvgIcon { path: ICON_SLIDERS, size: 17 }
+                                }
+
+                                if !is_fullscreen {
+                                    button {
+                                        class: "pro-btn",
+                                        title: "Mini-Player PiP",
+                                        onclick: move |_| state.cinema_pip_mode.set(true),
+                                        SvgIcon { path: ICON_PIP, size: 17 }
+                                    }
+                                }
+
+                                button {
+                                    class: "pro-btn",
+                                    title: if is_fullscreen { "Keluar Layar Penuh (Esc)" } else { "Layar Penuh Asli (F)" },
+                                    onclick: move |_| {
+                                        close_all_menus();
+                                        fs_compose_open.set(false);
+                                        state.set_cinema_fullscreen(!is_fullscreen);
+                                    },
+                                    MorphFullscreenSvg { is_fullscreen, size: 17 }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+                // =================================================================
+                // 3. BELOW-PLAYER LIVE CHAT, EDITORIAL META & COMMENTS (Left Column)
+                // =================================================================
+                if !is_fullscreen {
+                    // Unified Live Chat (Danmaku) + Inline Quick Reactions Bar
+                    div { class: "cw-live-bar",
+                            div { class: "danmaku-composer",
+                                if let Some(me) = (state.profile)() {
+                                    img {
+                                        src: state.chibi_url(me, &(state.my_mood)()),
+                                        style: "width:24px;height:24px;border-radius:50%;object-fit:cover;flex-shrink:0;",
+                                    }
+                                }
+                                input {
+                                    placeholder: "Kirim live chat melayang di {format_mm_ss(cur_sec)}...",
+                                    value: "{danmaku_draft}",
+                                    oninput: move |ev| danmaku_draft.set(ev.value()),
+                                    onkeydown: move |ev| {
+                                        ev.stop_propagation();
+                                        if ev.key() == Key::Enter {
+                                            ev.prevent_default();
+                                            submit_danmaku();
+                                        }
+                                    },
+                                }
+                                button {
+                                    class: "danmaku-send-btn",
+                                    title: "Kirim ke layar film",
+                                    onclick: move |_| submit_danmaku(),
+                                    SvgIcon { path: ICON_SEND, size: 13 }
+                                }
+                            }
+
+                            div { class: "cw-inline-reactions",
+                                for emoji in QUICK_REACTIONS {
+                                    button {
+                                        key: "qr-{emoji}",
+                                        class: "cw-inline-react-btn",
+                                        title: "Kirim reaksi {emoji}",
+                                        onclick: move |_| state.trigger_cinema_reaction(emoji, true),
+                                        "{emoji}"
+                                    }
+                                }
+                            }
+                        }
+
+                        // Editorial Title, Rating, Synopsis & Sleek Action Strip
+                        div { class: "cw-editorial-head",
+                            div { style: "min-width:0;display:flex;flex-direction:column;gap:5px;flex:1;",
                                 h1 {
                                     class: "truncate",
-                                    style: "font-family:var(--font-display);font-size:20px;font-weight:600;letter-spacing:-0.02em;",
+                                    style: "font-family:var(--font-display);font-size:22px;font-weight:600;letter-spacing:-0.025em;",
                                     "{watch_detail.as_ref().map(|d| d.title.as_str()).unwrap_or(&item.title)}"
                                 }
-                                div { class: "tnum", style: "display:flex;align-items:center;gap:8px;font-size:12px;color:var(--secondary-ink);flex-wrap:wrap;",
-                                    span { "{badge_text}" }
+                                div { class: "tnum", style: "display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--secondary-ink);flex-wrap:wrap;",
+                                    span { style: "font-weight:600;color:var(--ink);", "{badge_text}" }
+                                    if let Some(ep) = &active_ep_obj {
+                                        span { "· {ep.name}" }
+                                    }
                                     if let Some(y) = watch_detail.as_ref().and_then(|d| d.release_year) {
                                         span { "· {y}" }
                                     }
@@ -1921,390 +2493,383 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                             "{rating:.1}"
                                         }
                                     }
-                                    span { "· {provider.display_name()}" }
                                     span { "· {danmaku_rows.len()} live chat" }
                                 }
                             }
 
+                            div { class: "cw-utility-icons",
+                                button {
+                                    class: if is_together { "btn-primary" } else { "btn-secondary" },
+                                    style: "height:34px;padding:0 14px;border-radius:999px;font-size:12.5px;",
+                                    onclick: move |_| {
+                                        if (state.watch_together_session_id)().is_some() {
+                                            state.watch_together_session_id.set(None);
+                                            state.show_toast("Nonton Bareng dimatikan");
+                                        } else {
+                                            state.watch_together_session_id.set(Some(uuid::Uuid::new_v4().to_string()));
+                                            state.open_cinema_player(item_for_together.clone(), true);
+                                            state.show_toast("Nonton Bareng aktif · sinkron dengan iPhone");
+                                        }
+                                    },
+                                    SvgIcon { path: ICON_USERS, size: 14 }
+                                    if is_together { "Bareng Aktif" } else { "Nonton Bareng" }
+                                }
+
+                                button {
+                                    class: "cw-util-icon-btn",
+                                    title: "Telepon Pasangan",
+                                    style: "color:var(--sem-success);",
+                                    onclick: move |_| {
+                                        let (Some(supa), Some(me)) = ((state.supabase)(), (state.profile)()) else { return; };
+                                        spawn(async move {
+                                            if let Ok(sess) = supa.create_call_session(me, false).await {
+                                                state.active_call.set(Some(sess));
+                                                state.call_overlay_open.set(true);
+                                            }
+                                        });
+                                    },
+                                    SvgIcon { path: ICON_PHONE, size: 15 }
+                                }
+
+                                button {
+                                    class: "cw-util-icon-btn",
+                                    title: "Bagikan ke Chat Pasangan",
+                                    onclick: move |_| {
+                                        let (Some(supa), Some(me)) = ((state.supabase)(), (state.profile)()) else { return; };
+                                        let tid = ChatThreadKind::Partner.db_thread_id(me);
+                                        let share_title = item_for_share.title.clone();
+                                        let mt_str = item_for_share.media_type.as_str().to_owned();
+                                        let mt_lbl = item_for_share.media_type.label().to_owned();
+                                        let tmdb_id = item_for_share.tmdb_id.unwrap_or(0);
+                                        let card = ChatRichCard {
+                                            kind: "cinema_share".to_owned(),
+                                            kicker_left: "Sedang Ditonton".to_owned(),
+                                            kicker_right: Some(mt_lbl),
+                                            title: share_title.clone(),
+                                            subtitle: if item_for_share.media_type == CinemaMediaType::Movie {
+                                                "Ayo nonton bareng di Cinema".to_owned()
+                                            } else {
+                                                format!("S{}:E{} · Ayo nonton bareng", item_for_share.season, item_for_share.episode)
+                                            },
+                                            action_label: Some("Buka Laman Player".to_owned()),
+                                            action_target: Some(format!("cinema_share|{mt_str}|{tmdb_id}")),
+                                            action_url: item_for_share.backdrop_url(),
+                                            cinema_movies: None,
+                                        };
+                                        let body = format!("Yuk nonton bareng: {share_title}");
+                                        spawn(async move {
+                                            if supa.send_chat_message(tid, me, &body, None, Some(&card)).await.is_ok() {
+                                                state.reload_chat(&supa, me).await;
+                                                state.show_toast("Undangan nonton dikirim ke chat");
+                                            }
+                                        });
+                                    },
+                                    SvgIcon { path: ICON_SHARE, size: 15 }
+                                }
+
+                                if let Some(tid) = item_for_list.tmdb_id {
+                                    button {
+                                        class: if in_my_list { "cw-util-icon-btn active" } else { "cw-util-icon-btn" },
+                                        title: if in_my_list { "Hapus dari My List" } else { "Simpan ke My List" },
+                                        onclick: move |_| {
+                                            let Some(supa) = (state.supabase)() else { return; };
+                                            let mt = item_for_list.media_type;
+                                            let cat = CinemaCatalogItem {
+                                                tmdb_id: tid,
+                                                media_type: mt,
+                                                title: item_for_list.title.clone(),
+                                                overview: item_for_list.overview.clone().unwrap_or_default(),
+                                                poster_path: item_for_list.poster_path.clone(),
+                                                backdrop_path: item_for_list.backdrop_path.clone(),
+                                                release_year: None,
+                                                vote_average: 0.0,
+                                                genre_ids: Vec::new(),
+                                                reason_tag: None,
+                                                titled_backdrop_url: None,
+                                                logo_url: None,
+                                                trailer_youtube_key: None,
+                                            };
+                                            spawn(async move {
+                                                let ok = if in_my_list {
+                                                    supa.remove_cinema_my_list_item(mt, tid).await.is_ok()
+                                                } else {
+                                                    supa.save_cinema_my_list_item(&cat).await.is_ok()
+                                                };
+                                                if ok {
+                                                    if let Ok(ml) = supa.load_cinema_my_list().await {
+                                                        state.my_list.set(ml);
+                                                    }
+                                                    state.show_toast(if in_my_list { "Dihapus dari My List" } else { "Disimpan ke My List" });
+                                                }
+                                            });
+                                        },
+                                        MorphPlusCheckSvg { checked: in_my_list, size: 15 }
+                                    }
+                                }
+
+                                button {
+                                    class: "cw-util-icon-btn",
+                                    title: "Lihat Halaman Detail",
+                                    onclick: move |_| {
+                                        if let Some(d) = (state.cinema_watch_detail)() {
+                                            state.detail_modal.set(Some(d));
+                                            state.detail_related.set((state.cinema_watch_related)());
+                                            state.detail_comments.set((state.cinema_watch_comments)());
+                                            state.active_playback.set(None);
+                                        } else if let Some(tid) = item_for_detail.tmdb_id {
+                                            state.open_cinema_detail(CinemaCatalogItem {
+                                                tmdb_id: tid,
+                                                media_type: item_for_detail.media_type,
+                                                title: item_for_detail.title.clone(),
+                                                overview: item_for_detail.overview.clone().unwrap_or_default(),
+                                                poster_path: item_for_detail.poster_path.clone(),
+                                                backdrop_path: item_for_detail.backdrop_path.clone(),
+                                                release_year: None,
+                                                vote_average: 0.0,
+                                                genre_ids: Vec::new(),
+                                                reason_tag: None,
+                                                titled_backdrop_url: None,
+                                                logo_url: None,
+                                                trailer_youtube_key: None,
+                                            });
+                                        }
+                                    },
+                                    SvgIcon { path: ICON_INFO, size: 15 }
+                                }
+                            }
+                        }
+
+                        if !pause_synopsis.is_empty() {
+                            p { class: "cw-synopsis clamp-3", "{pause_synopsis}" }
+                        }
+
+                        // Clean Hairline Tabs: Komentar | Serupa
+                        div { class: "cw-tabs",
+                            button {
+                                class: if active_tab() == WatchPageTab::Comments { "cw-tab active" } else { "cw-tab" },
+                                onclick: move |_| active_tab.set(WatchPageTab::Comments),
+                                if watch_comments.is_empty() {
+                                    "Komentar Berdua"
+                                } else {
+                                    "Komentar Berdua ({watch_comments.len()})"
+                                }
+                            }
                             if item.media_type != CinemaMediaType::Movie {
                                 button {
-                                    class: "btn-secondary",
-                                    style: "height:32px;padding:0 12px;font-size:12px;border-radius:999px;",
-                                    onclick: move |_| {
-                                        let mut next_ep = item_for_next.clone();
-                                        next_ep.episode += 1;
-                                        next_ep.start_at_seconds = 0.0;
-                                        state.open_cinema_player(next_ep, true);
-                                    },
-                                    SvgIcon { path: ICON_SKIP_NEXT, size: 14 }
-                                    "Ep Berikutnya"
+                                    class: if active_tab() == WatchPageTab::Related { "cw-tab active" } else { "cw-tab" },
+                                    onclick: move |_| active_tab.set(WatchPageTab::Related),
+                                    "Tontonan Serupa"
                                 }
                             }
                         }
 
-                        div { class: "atv-cw-bar", style: "position:static;height:3px;border-radius:99px;",
-                            div { class: "atv-cw-bar-fill", style: "width:{pct:.1}%;" }
-                        }
-                    }
-
-                    // Single Zero-Duplicate Utility Row
-                    div { class: "cw-utility-bar",
-                        button {
-                            class: if is_together { "btn-primary" } else { "btn-secondary" },
-                            style: "border-radius:999px;",
-                            onclick: move |_| {
-                                if (state.watch_together_session_id)().is_some() {
-                                    state.watch_together_session_id.set(None);
-                                    state.show_toast("Nonton Bareng dimatikan");
-                                } else {
-                                    state.watch_together_session_id.set(Some(uuid::Uuid::new_v4().to_string()));
-                                    state.open_cinema_player(item_for_together.clone(), true);
-                                    state.show_toast("Nonton Bareng aktif · sinkron dengan iPhone");
-                                }
-                            },
-                            SvgIcon { path: ICON_USERS, size: 15 }
-                            if is_together { "Bareng Aktif" } else { "Nonton Bareng" }
-                        }
-
-                        div { class: "cw-utility-icons",
-                            button {
-                                class: "cw-util-icon-btn",
-                                title: "Telepon Pasangan",
-                                style: "color:var(--sem-success);",
-                                onclick: move |_| {
-                                    let (Some(supa), Some(me)) = ((state.supabase)(), (state.profile)()) else { return; };
-                                    spawn(async move {
-                                        if let Ok(sess) = supa.create_call_session(me, false).await {
-                                            state.active_call.set(Some(sess));
-                                            state.call_overlay_open.set(true);
-                                        }
-                                    });
-                                },
-                                SvgIcon { path: ICON_PHONE, size: 15 }
-                            }
-
-                            button {
-                                class: if show_reactions() { "cw-util-icon-btn active" } else { "cw-util-icon-btn" },
-                                title: "Reaksi Cepat",
-                                onclick: move |_| show_reactions.set(!show_reactions()),
-                                SvgIcon { path: ICON_SMILE, size: 15 }
-                            }
-
-                            button {
-                                class: "cw-util-icon-btn",
-                                title: "Bagikan ke Chat Pasangan",
-                                onclick: move |_| {
-                                    let (Some(supa), Some(me)) = ((state.supabase)(), (state.profile)()) else { return; };
-                                    let tid = ChatThreadKind::Partner.db_thread_id(me);
-                                    let share_title = item_for_share.title.clone();
-                                    let mt_str = item_for_share.media_type.as_str().to_owned();
-                                    let mt_lbl = item_for_share.media_type.label().to_owned();
-                                    let tmdb_id = item_for_share.tmdb_id.unwrap_or(0);
-                                    let card = ChatRichCard {
-                                        kind: "cinema_share".to_owned(),
-                                        kicker_left: "Sedang Ditonton".to_owned(),
-                                        kicker_right: Some(mt_lbl),
-                                        title: share_title.clone(),
-                                        subtitle: if item_for_share.media_type == CinemaMediaType::Movie {
-                                            "Ayo nonton bareng di Cinema".to_owned()
-                                        } else {
-                                            format!("S{}:E{} · Ayo nonton bareng", item_for_share.season, item_for_share.episode)
-                                        },
-                                        action_label: Some("Buka Laman Player".to_owned()),
-                                        action_target: Some(format!("cinema_share|{mt_str}|{tmdb_id}")),
-                                        action_url: item_for_share.backdrop_url(),
-                                        cinema_movies: None,
-                                    };
-                                    let body = format!("Yuk nonton bareng: {share_title}");
-                                    spawn(async move {
-                                        if supa.send_chat_message(tid, me, &body, None, Some(&card)).await.is_ok() {
-                                            state.reload_chat(&supa, me).await;
-                                            state.show_toast("Undangan nonton dikirim ke chat");
-                                        }
-                                    });
-                                },
-                                SvgIcon { path: ICON_SHARE, size: 15 }
-                            }
-
-                            if let Some(tid) = item_for_list.tmdb_id {
-                                button {
-                                    class: if in_my_list { "cw-util-icon-btn active" } else { "cw-util-icon-btn" },
-                                    title: if in_my_list { "Hapus dari My List" } else { "Simpan ke My List" },
-                                    onclick: move |_| {
-                                        let Some(supa) = (state.supabase)() else { return; };
-                                        let mt = item_for_list.media_type;
-                                        let cat = CinemaCatalogItem {
-                                            tmdb_id: tid,
-                                            media_type: mt,
-                                            title: item_for_list.title.clone(),
-                                            overview: item_for_list.overview.clone().unwrap_or_default(),
-                                            poster_path: item_for_list.poster_path.clone(),
-                                            backdrop_path: item_for_list.backdrop_path.clone(),
-                                            release_year: None,
-                                            vote_average: 0.0,
-                                            genre_ids: Vec::new(),
-                                            reason_tag: None,
-                                            titled_backdrop_url: None,
-                                            logo_url: None,
-                                            trailer_youtube_key: None,
-                                        };
-                                        spawn(async move {
-                                            let ok = if in_my_list {
-                                                supa.remove_cinema_my_list_item(mt, tid).await.is_ok()
-                                            } else {
-                                                supa.save_cinema_my_list_item(&cat).await.is_ok()
-                                            };
-                                            if ok {
-                                                if let Ok(ml) = supa.load_cinema_my_list().await {
-                                                    state.my_list.set(ml);
-                                                }
-                                                state.show_toast(if in_my_list { "Dihapus dari My List" } else { "Disimpan ke My List" });
-                                            }
-                                        });
-                                    },
-                                    MorphPlusCheckSvg { checked: in_my_list, size: 15 }
-                                }
-                            }
-
-                            button {
-                                class: "cw-util-icon-btn",
-                                title: "Lihat Halaman Detail",
-                                onclick: move |_| {
-                                    if let Some(d) = (state.cinema_watch_detail)() {
-                                        state.detail_modal.set(Some(d));
-                                        state.detail_related.set((state.cinema_watch_related)());
-                                        state.detail_comments.set((state.cinema_watch_comments)());
-                                        state.active_playback.set(None);
-                                    } else if let Some(tid) = item_for_detail.tmdb_id {
-                                        state.open_cinema_detail(CinemaCatalogItem {
-                                            tmdb_id: tid,
-                                            media_type: item_for_detail.media_type,
-                                            title: item_for_detail.title.clone(),
-                                            overview: item_for_detail.overview.clone().unwrap_or_default(),
-                                            poster_path: item_for_detail.poster_path.clone(),
-                                            backdrop_path: item_for_detail.backdrop_path.clone(),
-                                            release_year: None,
-                                            vote_average: 0.0,
-                                            genre_ids: Vec::new(),
-                                            reason_tag: None,
-                                            titled_backdrop_url: None,
-                                            logo_url: None,
-                                            trailer_youtube_key: None,
-                                        });
-                                    }
-                                },
-                                SvgIcon { path: ICON_INFO, size: 15 }
-                            }
-                        }
-                    }
-
-                    if show_reactions() {
-                        div { class: "cw-reaction-strip anim-enter",
-                            for emoji in QUICK_REACTIONS {
-                                button {
-                                    key: "qr-{emoji}",
-                                    class: "cw-reaction-btn",
-                                    onclick: move |_| state.trigger_cinema_reaction(emoji, true),
-                                    "{emoji}"
-                                }
-                            }
-                        }
-                    }
-
-                    // Hairline Tabs: Episode | Komentar | Serupa
-                    div { class: "cw-tabs",
-                        if item.media_type != CinemaMediaType::Movie {
-                            button {
-                                class: if active_tab() == WatchPageTab::Episodes { "cw-tab active" } else { "cw-tab" },
-                                onclick: move |_| active_tab.set(WatchPageTab::Episodes),
-                                "Episode"
-                            }
-                        }
-                        button {
-                            class: if active_tab() == WatchPageTab::Comments { "cw-tab active" } else { "cw-tab" },
-                            onclick: move |_| active_tab.set(WatchPageTab::Comments),
-                            if watch_comments.is_empty() {
-                                "Komentar"
-                            } else {
-                                "Komentar ({watch_comments.len()})"
-                            }
-                        }
-                        button {
-                            class: if active_tab() == WatchPageTab::Related { "cw-tab active" } else { "cw-tab" },
-                            onclick: move |_| active_tab.set(WatchPageTab::Related),
-                            "Serupa"
-                        }
-                    }
-
-                    div { class: "cw-tab-body anim-enter",
-                        match active_tab() {
-                            WatchPageTab::Episodes if item.media_type != CinemaMediaType::Movie => rsx! {
-                                div { style: "display:flex;flex-direction:column;gap:14px;",
-                                    div { style: "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;",
-                                        div { style: "display:flex;align-items:center;gap:6px;flex-wrap:wrap;",
-                                            for s_num in seasons_list.iter().copied() {
-                                                {
-                                                    let tid_opt = item.tmdb_id;
-                                                    rsx! {
-                                                        button {
-                                                            key: "s-{s_num}",
-                                                            class: if watch_season == s_num { "sp-pill active" } else { "sp-pill" },
-                                                            onclick: move |_| {
-                                                                state.cinema_watch_season.set(s_num);
-                                                                if let Some(tid) = tid_opt {
-                                                                    let tmdb = (state.tmdb)();
-                                                                    spawn(async move {
-                                                                        if let Ok(eps) = tmdb.fetch_season_episodes(tid, s_num).await {
-                                                                            state.cinema_watch_episodes.set(eps);
-                                                                        }
-                                                                    });
-                                                                }
-                                                            },
-                                                            "Season {s_num}"
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        span { class: "tnum", style: "font-size:12px;color:var(--muted-ink);",
-                                            "{watch_episodes.len()} episode"
-                                        }
-                                    }
-
-                                    div { class: "atv-episode-list",
-                                        for ep in watch_episodes.iter() {
-                                            {
-                                                let is_cur = item.season == ep.season_number && item.episode == ep.episode_number;
-                                                let mut next_ep = item.clone();
-                                                next_ep.season = ep.season_number;
-                                                next_ep.episode = ep.episode_number;
-                                                next_ep.start_at_seconds = 0.0;
-                                                rsx! {
-                                                    button {
-                                                        key: "wep-{ep.id}",
-                                                        class: if is_cur { "atv-episode-row active" } else { "atv-episode-row" },
-                                                        onclick: move |_| state.open_cinema_player(next_ep.clone(), true),
-                                                        div { style: "display:flex;align-items:center;justify-content:center;",
-                                                            if is_cur {
-                                                                EqualizerBarsSvg { size: 14 }
-                                                            } else {
-                                                                span { class: "tnum", style: "font-size:13px;color:var(--muted-ink);", "{ep.episode_number}" }
-                                                            }
-                                                        }
-                                                        if let Some(st) = &ep.still_url {
-                                                            img { class: "atv-episode-still", src: "{st}", loading: "lazy" }
-                                                        } else {
-                                                            div { class: "atv-episode-still" }
-                                                        }
-                                                        div { style: "min-width:0;display:flex;flex-direction:column;gap:4px;",
-                                                            div { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;",
-                                                                span {
-                                                                    class: "truncate",
-                                                                    style: if is_cur { "font-weight:600;font-size:14px;color:var(--accent);" } else { "font-weight:500;font-size:14px;" },
-                                                                    "{ep.episode_number}. {ep.name}"
-                                                                }
-                                                                if let Some(rt) = ep.runtime {
-                                                                    span { class: "tnum", style: "font-size:11px;color:var(--muted-ink);flex-shrink:0;", "{rt}m" }
-                                                                }
-                                                            }
-                                                            span { class: "clamp-2", style: "font-size:12px;color:var(--secondary-ink);line-height:1.4;", "{ep.overview}" }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            },
-                            WatchPageTab::Related => rsx! {
-                                if watch_related.is_empty() {
-                                    div { style: "padding:24px 0;color:var(--muted-ink);font-size:13px;",
-                                        "Memuat tontonan serupa..."
-                                    }
-                                } else {
-                                    div { class: "atv-poster-rail",
-                                        for rel in watch_related.iter().take(12) {
-                                            {
-                                                let picked = rel.clone();
-                                                rsx! {
-                                                    button {
-                                                        key: "wrel-{rel.tmdb_id}",
-                                                        class: "atv-poster-card",
-                                                        onclick: move |_| state.open_cinema_detail(picked.clone()),
-                                                        div { class: "atv-poster-wrap",
-                                                            if let Some(p) = rel.poster_url() {
-                                                                img { src: "{p}", loading: "lazy" }
-                                                            }
-                                                        }
-                                                        span { class: "atv-card-title truncate", "{rel.title}" }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            },
-                            _ => rsx! {
-                                div { style: "display:flex;flex-direction:column;gap:12px;",
-                                    div { style: "display:flex;gap:8px;",
-                                        input {
-                                            class: "text-input",
-                                            placeholder: "Tulis catatan atau reaksi berdua untuk tontonan ini...",
-                                            value: "{watch_comment_draft}",
-                                            oninput: move |ev| watch_comment_draft.set(ev.value()),
-                                        }
-                                        button {
-                                            class: "btn-primary",
-                                            onclick: move |_| {
-                                                let txt = watch_comment_draft().trim().to_owned();
-                                                if txt.is_empty() { return; }
-                                                let (Some(supa), Some(me)) = ((state.supabase)(), (state.profile)()) else { return; };
-                                                let target = item_for_comment.clone();
-                                                watch_comment_draft.set(String::new());
-                                                spawn(async move {
-                                                    if let Ok(row) = supa.insert_cinema_comment(me, &target, &txt).await {
-                                                        state.cinema_watch_comments.write().insert(0, row.clone());
-                                                        state.latest_comments.write().insert(0, row);
-                                                    }
-                                                });
-                                            },
-                                            "Kirim"
-                                        }
-                                    }
-
-                                    if watch_comments.is_empty() {
-                                        div { style: "padding:20px 0;color:var(--muted-ink);font-size:13px;",
-                                            "Belum ada komentar. Tulis catatan pertama kalian di atas."
+                        div { class: "cw-tab-body anim-enter",
+                            match active_tab() {
+                                WatchPageTab::Related if item.media_type != CinemaMediaType::Movie => rsx! {
+                                    if watch_related.is_empty() {
+                                        div { style: "padding:18px 0;color:var(--muted-ink);font-size:13px;",
+                                            "Memuat tontonan serupa..."
                                         }
                                     } else {
-                                        div { class: "mac-inset-list",
-                                            for c in watch_comments.iter() {
-                                                div {
-                                                    key: "wcm-{c.id}",
-                                                    class: "mac-list-row",
-                                                    style: "justify-content:flex-start;gap:12px;align-items:flex-start;",
-                                                    img {
-                                                        src: state.chibi_url(
-                                                            CoupleProfile::from_db(&c.profile).unwrap_or(CoupleProfile::Savero),
-                                                            "bahagia",
-                                                        ),
-                                                        style: "width:30px;height:30px;border-radius:50%;object-fit:cover;flex-shrink:0;",
-                                                    }
-                                                    div { style: "min-width:0;display:flex;flex-direction:column;gap:2px;",
-                                                        div { style: "display:flex;align-items:center;gap:8px;font-size:12px;",
-                                                            span { style: "font-weight:600;color:var(--accent);", "{c.profile}" }
-                                                            if let (Some(s), Some(e)) = (c.season, c.episode) {
-                                                                span { class: "tnum", style: "color:var(--muted-ink);", "S{s}:E{e}" }
+                                        div { class: "atv-poster-rail",
+                                            for rel in watch_related.iter().take(12) {
+                                                {
+                                                    let picked = rel.clone();
+                                                    rsx! {
+                                                        button {
+                                                            key: "wrel-{rel.tmdb_id}",
+                                                            class: "atv-poster-card",
+                                                            onclick: move |_| state.open_cinema_detail(picked.clone()),
+                                                            div { class: "atv-poster-wrap",
+                                                                if let Some(p) = rel.poster_url() {
+                                                                    img { src: "{p}", loading: "lazy" }
+                                                                }
                                                             }
+                                                            span { class: "atv-card-title truncate", "{rel.title}" }
                                                         }
-                                                        span { style: "font-size:13px;color:var(--ink);line-height:1.45;", "{c.body}" }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ => rsx! {
+                                    div { style: "display:flex;flex-direction:column;gap:12px;",
+                                        div { style: "display:flex;gap:8px;",
+                                            input {
+                                                class: "text-input",
+                                                placeholder: "Tulis catatan atau reaksi berdua untuk tontonan ini...",
+                                                value: "{watch_comment_draft}",
+                                                oninput: move |ev| watch_comment_draft.set(ev.value()),
+                                                onkeydown: move |ev| ev.stop_propagation(),
+                                            }
+                                            button {
+                                                class: "btn-primary",
+                                                onclick: move |_| {
+                                                    let txt = watch_comment_draft().trim().to_owned();
+                                                    if txt.is_empty() { return; }
+                                                    let (Some(supa), Some(me)) = ((state.supabase)(), (state.profile)()) else { return; };
+                                                    let target = item_for_comment.clone();
+                                                    watch_comment_draft.set(String::new());
+                                                    spawn(async move {
+                                                        if let Ok(row) = supa.insert_cinema_comment(me, &target, &txt).await {
+                                                            state.cinema_watch_comments.write().insert(0, row.clone());
+                                                            state.latest_comments.write().insert(0, row);
+                                                        }
+                                                    });
+                                                },
+                                                "Kirim"
+                                            }
+                                        }
+
+                                        if watch_comments.is_empty() {
+                                            div { style: "padding:16px 0;color:var(--muted-ink);font-size:13px;",
+                                                "Belum ada komentar. Tulis catatan pertama kalian di atas."
+                                            }
+                                        } else {
+                                            div { class: "mac-inset-list",
+                                                for c in watch_comments.iter() {
+                                                    div {
+                                                        key: "wcm-{c.id}",
+                                                        class: "mac-list-row",
+                                                        style: "justify-content:flex-start;gap:12px;align-items:flex-start;",
+                                                        img {
+                                                            src: state.chibi_url(
+                                                                CoupleProfile::from_db(&c.profile).unwrap_or(CoupleProfile::Savero),
+                                                                "bahagia",
+                                                            ),
+                                                            style: "width:30px;height:30px;border-radius:50%;object-fit:cover;flex-shrink:0;",
+                                                        }
+                                                        div { style: "min-width:0;display:flex;flex-direction:column;gap:2px;",
+                                                            div { style: "display:flex;align-items:center;gap:8px;font-size:12px;",
+                                                                span { style: "font-weight:600;color:var(--accent);", "{c.profile}" }
+                                                                if let (Some(s), Some(e)) = (c.season, c.episode) {
+                                                                    span { class: "tnum", style: "color:var(--muted-ink);", "S{s}:E{e}" }
+                                                                }
+                                                            }
+                                                            span { style: "font-size:13px;color:var(--ink);line-height:1.45;", "{c.body}" }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                            }
+                        }
+                }
+            }
+
+            // Right Live Sidebar: Episode Rail (TV/Anime) OR Up Next Related (Movies)
+            if !is_fullscreen {
+                aside { class: "cw-side-rail",
+                        if item.media_type != CinemaMediaType::Movie {
+                            div { class: "cw-side-head",
+                                span { style: "font-size:14px;font-weight:600;", "Daftar Episode" }
+                                span { class: "tnum", style: "font-size:11.5px;color:var(--muted-ink);",
+                                    "{watch_episodes.len()} ep"
+                                }
+                            }
+                            if seasons_list.len() > 1 {
+                                div { class: "cw-season-pills",
+                                    for s_num in seasons_list.iter().copied() {
+                                        {
+                                            let tid_opt = item.tmdb_id;
+                                            rsx! {
+                                                button {
+                                                    key: "s-{s_num}",
+                                                    class: if watch_season == s_num { "sp-pill active" } else { "sp-pill" },
+                                                    onclick: move |_| {
+                                                        state.cinema_watch_season.set(s_num);
+                                                        if let Some(tid) = tid_opt {
+                                                            let tmdb = (state.tmdb)();
+                                                            spawn(async move {
+                                                                if let Ok(eps) = tmdb.fetch_season_episodes(tid, s_num).await {
+                                                                    state.cinema_watch_episodes.set(eps);
+                                                                }
+                                                            });
+                                                        }
+                                                    },
+                                                    "S{s_num}"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            div { class: "cw-side-list",
+                                for ep in watch_episodes.iter() {
+                                    {
+                                        let is_cur = item.season == ep.season_number && item.episode == ep.episode_number;
+                                        let mut next_ep = item.clone();
+                                        next_ep.season = ep.season_number;
+                                        next_ep.episode = ep.episode_number;
+                                        next_ep.start_at_seconds = 0.0;
+                                        rsx! {
+                                            button {
+                                                key: "wep-{ep.id}",
+                                                class: if is_cur { "cw-side-ep active" } else { "cw-side-ep" },
+                                                onclick: move |_| state.open_cinema_player(next_ep.clone(), true),
+                                                div { class: "cw-side-thumb",
+                                                    if let Some(st) = &ep.still_url {
+                                                        img { src: "{st}", loading: "lazy" }
+                                                    }
+                                                    if is_cur {
+                                                        div { class: "cw-side-playing-badge",
+                                                            EqualizerBarsSvg { size: 12 }
+                                                        }
+                                                    } else {
+                                                        span { class: "cw-side-ep-num tnum", "{ep.episode_number}" }
+                                                    }
+                                                }
+                                                div { style: "min-width:0;display:flex;flex-direction:column;gap:3px;flex:1;",
+                                                    span {
+                                                        class: "truncate",
+                                                        style: if is_cur { "font-weight:600;font-size:13px;color:var(--accent);" } else { "font-weight:500;font-size:13px;" },
+                                                        "{ep.name}"
+                                                    }
+                                                    span { class: "clamp-2", style: "font-size:11.5px;color:var(--secondary-ink);line-height:1.38;",
+                                                        "{ep.overview}"
+                                                    }
+                                                    if let Some(rt) = ep.runtime {
+                                                        span { class: "tnum", style: "font-size:11px;color:var(--muted-ink);", "{rt} menit" }
                                                     }
                                                 }
                                             }
                                         }
                                     }
                                 }
-                            },
+                            }
+                        } else {
+                            div { class: "cw-side-head",
+                                span { style: "font-size:14px;font-weight:600;", "Tontonan Serupa" }
+                            }
+                            div { class: "cw-side-list",
+                                for rel in watch_related.iter().take(8) {
+                                    {
+                                        let picked = rel.clone();
+                                        rsx! {
+                                            button {
+                                                key: "srel-{rel.tmdb_id}",
+                                                class: "cw-side-ep",
+                                                onclick: move |_| state.open_cinema_detail(picked.clone()),
+                                                div { class: "cw-side-thumb",
+                                                    if let Some(u) = rel.card_backdrop_url().or_else(|| rel.poster_url()) {
+                                                        img { src: "{u}", loading: "lazy" }
+                                                    }
+                                                }
+                                                div { style: "min-width:0;display:flex;flex-direction:column;gap:3px;flex:1;",
+                                                    span { class: "truncate", style: "font-weight:500;font-size:13px;", "{rel.title}" }
+                                                    span { class: "tnum", style: "font-size:11.5px;color:var(--muted-ink);",
+                                                        "★ {rel.vote_average:.1}"
+                                                        if let Some(y) = rel.release_year { " · {y}" }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

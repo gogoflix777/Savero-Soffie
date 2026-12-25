@@ -26,6 +26,14 @@ use savero_core::subtitles::{
 };
 use std::collections::HashMap;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeSubtitleTrack {
+    pub index: i32,
+    pub label: String,
+    pub lang: String,
+    pub showing: bool,
+}
+
 #[derive(Clone, Copy)]
 pub struct AppState {
     pub config: Signal<AppConfig>,
@@ -117,6 +125,14 @@ pub struct AppState {
     pub cinema_danmaku_enabled: Signal<bool>,
     pub cinema_current_sec: Signal<f64>,
     pub cinema_duration_sec: Signal<f64>,
+    pub cinema_buffered_sec: Signal<f64>,
+    pub cinema_bridge_ready: Signal<bool>,
+    pub cinema_volume: Signal<f64>,
+    pub cinema_muted: Signal<bool>,
+    pub cinema_playback_rate: Signal<f64>,
+    pub cinema_fit_cover: Signal<bool>,
+    pub cinema_native_chrome: Signal<bool>,
+    pub cinema_native_subs: Signal<Vec<NativeSubtitleTrack>>,
     pub cinema_provider_has_sub: Signal<bool>,
     pub cinema_sub_offset_sec: Signal<f64>,
     pub external_subs: Signal<Vec<CinemaExternalSubtitleTrack>>,
@@ -235,6 +251,14 @@ impl AppState {
             cinema_danmaku_enabled: Signal::new(danmaku_on),
             cinema_current_sec: Signal::new(0.0),
             cinema_duration_sec: Signal::new(0.0),
+            cinema_buffered_sec: Signal::new(0.0),
+            cinema_bridge_ready: Signal::new(false),
+            cinema_volume: Signal::new(1.0),
+            cinema_muted: Signal::new(false),
+            cinema_playback_rate: Signal::new(1.0),
+            cinema_fit_cover: Signal::new(false),
+            cinema_native_chrome: Signal::new(false),
+            cinema_native_subs: Signal::new(Vec::new()),
             cinema_provider_has_sub: Signal::new(false),
             cinema_sub_offset_sec: Signal::new(0.0),
             external_subs: Signal::new(Vec::new()),
@@ -330,7 +354,12 @@ impl AppState {
     }
 
     pub fn set_cinema_fullscreen(mut self, enable: bool) {
-        dioxus_desktop::window().set_fullscreen(enable);
+        if !enable {
+            let _ = document::eval(
+                "if (document.fullscreenElement && document.exitFullscreen) { document.exitFullscreen().catch(function(){}); }",
+            );
+        }
+        crate::apply_os_fullscreen(enable);
         self.cinema_fullscreen.set(enable);
         if enable {
             self.chat_drawer_open.set(false);
@@ -343,6 +372,97 @@ impl AppState {
         let cmd = if paused { "pause" } else { "play" };
         let _ = document::eval(&format!(
             "window.__saveroCinemaCmd && window.__saveroCinemaCmd('{cmd}');"
+        ));
+    }
+
+    pub fn cinema_seek(mut self, sec: f64) {
+        let dur = (self.cinema_duration_sec)().max(1.0);
+        let clamped = sec.clamp(0.0, dur);
+        self.cinema_current_sec.set(clamped);
+        let _ = document::eval(&format!(
+            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('seek', {clamped:.3});"
+        ));
+    }
+
+    pub fn cinema_seek_delta(mut self, delta: f64) {
+        let dur = (self.cinema_duration_sec)().max(1.0);
+        let next = ((self.cinema_current_sec)() + delta).clamp(0.0, dur);
+        self.cinema_current_sec.set(next);
+        let _ = document::eval(&format!(
+            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('seekDelta', {delta:.2});"
+        ));
+    }
+
+    pub fn cinema_set_volume(mut self, vol: f64) {
+        let clamped = vol.clamp(0.0, 1.0);
+        self.cinema_volume.set(clamped);
+        let muted = clamped <= 0.001;
+        self.cinema_muted.set(muted);
+        let _ = document::eval(&format!(
+            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('volume', {clamped:.3}); window.__saveroCinemaCmd && window.__saveroCinemaCmd('muted', {});",
+            if muted { "true" } else { "false" }
+        ));
+    }
+
+    pub fn cinema_toggle_mute(mut self) {
+        let next = !(self.cinema_muted)();
+        self.cinema_muted.set(next);
+        if !next && (self.cinema_volume)() <= 0.05 {
+            self.cinema_volume.set(0.75);
+            let _ = document::eval(
+                "window.__saveroCinemaCmd && window.__saveroCinemaCmd('volume', 0.75);",
+            );
+        }
+        let _ = document::eval(&format!(
+            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('muted', {});",
+            if next { "true" } else { "false" }
+        ));
+    }
+
+    pub fn cinema_set_rate(mut self, rate: f64) {
+        let clamped = rate.clamp(0.25, 2.5);
+        self.cinema_playback_rate.set(clamped);
+        let _ = document::eval(&format!(
+            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('rate', {clamped:.2});"
+        ));
+    }
+
+    pub fn cinema_toggle_fit(mut self) {
+        let next = !(self.cinema_fit_cover)();
+        self.cinema_fit_cover.set(next);
+        let mode = if next { "cover" } else { "contain" };
+        let _ = document::eval(&format!(
+            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('fit', '{mode}');"
+        ));
+    }
+
+    pub fn cinema_select_native_sub(mut self, idx: i32) {
+        if idx >= 0 {
+            self.selected_sub_id.set(None);
+            self.active_sub_cues.set(Vec::new());
+        }
+        let mut tracks = (self.cinema_native_subs)();
+        for tr in &mut tracks {
+            tr.showing = tr.index == idx;
+        }
+        self.cinema_native_subs.set(tracks);
+        let _ = document::eval(&format!(
+            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('setNativeSub', {idx});"
+        ));
+    }
+
+    pub fn cinema_set_native_chrome(mut self, show: bool) {
+        self.cinema_native_chrome.set(show);
+        let _ = document::eval(&format!(
+            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('toggleNativeChrome', {});",
+            if show { "true" } else { "false" }
+        ));
+    }
+
+    pub fn cinema_notify_hud_visible(&self, visible: bool) {
+        let _ = document::eval(&format!(
+            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('hudVisible', {});",
+            if visible { "true" } else { "false" }
         ));
     }
 
@@ -998,6 +1118,12 @@ impl AppState {
         self.cinema_sub_offset_sec.set(saved_offset);
         self.cinema_watch_season.set(item.season.max(1));
         self.cinema_current_sec.set(item.start_at_seconds);
+        self.cinema_buffered_sec.set(item.start_at_seconds);
+        self.cinema_bridge_ready.set(false);
+        self.cinema_playback_rate.set(1.0);
+        self.cinema_fit_cover.set(false);
+        self.cinema_native_chrome.set(false);
+        self.cinema_native_subs.set(Vec::new());
         self.cinema_danmaku_rows.set(Vec::new());
         self.external_subs.set(Vec::new());
         self.active_sub_cues.set(Vec::new());

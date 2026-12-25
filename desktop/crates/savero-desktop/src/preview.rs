@@ -731,6 +731,26 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             state.cinema_pip_mode.set(false);
             state.cinema_current_sec.set(1620.0);
             state.cinema_duration_sec.set(3180.0);
+            state.cinema_buffered_sec.set(2280.0);
+            state.cinema_bridge_ready.set(true);
+            state.cinema_volume.set(0.82);
+            state.cinema_muted.set(false);
+            state.cinema_playback_rate.set(1.0);
+            state.cinema_fit_cover.set(false);
+            state.cinema_native_subs.set(vec![
+                crate::state::NativeSubtitleTrack {
+                    index: 0,
+                    label: "Indonesian".to_owned(),
+                    lang: "id".to_owned(),
+                    showing: true,
+                },
+                crate::state::NativeSubtitleTrack {
+                    index: 1,
+                    label: "English".to_owned(),
+                    lang: "en".to_owned(),
+                    showing: false,
+                },
+            ]);
             let sample_eps = vec![
                 CinemaEpisodeItem {
                     id: 1,

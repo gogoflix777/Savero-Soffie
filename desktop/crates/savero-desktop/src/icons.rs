@@ -88,7 +88,6 @@ pub const ICON_SLASH: &str =
     r#"<rect x="3" y="3" width="18" height="18" rx="3"/><line x1="15" y1="8" x2="9" y2="16"/>"#;
 pub const ICON_SERVER: &str = r#"<rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/>"#;
 pub const ICON_STAR: &str = r#"<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>"#;
-pub const ICON_SMILE: &str = r#"<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/>"#;
 pub const ICON_CLOUD_CHECK: &str = r#"<path d="M20 16.58A5 5 0 0 0 18 7h-1.26A8 8 0 1 0 4 15.25"/><polyline points="9 15 11.5 17.5 16 12.5"/>"#;
 pub const ICON_PALETTE: &str = r#"<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>"#;
 pub const ICON_WALLPAPER: &str = r#"<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>"#;
@@ -100,6 +99,50 @@ pub const ICON_DANMAKU: &str = r#"<rect x="2" y="4" width="20" height="16" rx="3
 pub const ICON_QUALITY: &str = r#"<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 9v6M11 9v6M7 12h4M15 9h2a2 2 0 0 1 0 6h-2V9z"/>"#;
 pub const ICON_EXPAND: &str = r#"<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>"#;
 pub const ICON_COMPRESS: &str = r#"<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/>"#;
+pub const ICON_SEEK_BACK_10: &str = r#"<path d="M4.5 11.5A8 8 0 1 0 7 5.7L4 8.5"/><polyline points="4 4 4 8.5 8.5 8.5"/><text x="12" y="15.2" text-anchor="middle" fill="currentColor" stroke="none" font-size="7.4" font-weight="700" font-family="Segoe UI, sans-serif">10</text>"#;
+pub const ICON_SEEK_FWD_10: &str = r#"<path d="M19.5 11.5A8 8 0 1 1 17 5.7L20 8.5"/><polyline points="20 4 20 8.5 15.5 8.5"/><text x="12" y="15.2" text-anchor="middle" fill="currentColor" stroke="none" font-size="7.4" font-weight="700" font-family="Segoe UI, sans-serif">10</text>"#;
+pub const ICON_SPEED: &str = r#"<path d="M12 21a9 9 0 1 0-9-9"/><path d="M12 12l4-4"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><path d="M5.6 18.4l2.1-2.1"/>"#;
+pub const ICON_FIT_CONTAIN: &str = r#"<rect x="3" y="5" width="18" height="14" rx="2"/><rect x="7" y="8.5" width="10" height="7" rx="1" stroke-dasharray="2 1.5"/>"#;
+pub const ICON_FIT_COVER: &str = r#"<rect x="2.5" y="4.5" width="19" height="15" rx="2"/><polyline points="7 9 7 7 9 7"/><polyline points="17 9 17 7 15 7"/><polyline points="7 15 7 17 9 17"/><polyline points="17 15 17 17 15 17"/>"#;
+pub const ICON_SLIDERS: &str = r#"<line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2" fill="currentColor"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2" fill="currentColor"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="11" cy="18" r="2" fill="currentColor"/>"#;
+
+/// Morphing Fit (contain) ↔ Fill (cover) icon with crisp Gravi spring transition.
+#[component]
+pub fn MorphFitModeSvg(is_cover: bool, #[props(default = 16)] size: u32) -> Element {
+    let cls = if is_cover {
+        "morph-pp is-playing"
+    } else {
+        "morph-pp"
+    };
+    rsx! {
+        span { class: "{cls}", style: "width:{size}px;height:{size}px;",
+            svg {
+                class: "morph-pp-play",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.65",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                dangerous_inner_html: "{ICON_FIT_CONTAIN}",
+            }
+            svg {
+                class: "morph-pp-pause",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.65",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                dangerous_inner_html: "{ICON_FIT_COVER}",
+            }
+        }
+    }
+}
 
 /// Morphing Fullscreen ↔ Exit-Fullscreen icon with smooth Gravi spring transition.
 #[component]

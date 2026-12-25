@@ -171,28 +171,52 @@ fn main() {
     }} catch (e) {{}}
   }};
 
-  // Full-Duplex Cinema Telemetry + Multi-Provider Command Relay (VidFast / VidLink / VidCore / VidSrc.sh)
+  // Full-Duplex Cinema Telemetry + Subframe Video Bridge Relay (VidFast / VidLink / VidCore / VidSrc)
   window.__saveroCinemaPos = {{
     t: 0,
     d: 0,
+    buffered: 0,
     playing: true,
     paused: false,
     pausedSinceMs: 0,
     buffering: false,
     providerHasSub: false,
+    bridgeReady: false,
+    volume: 1,
+    muted: false,
+    rate: 1,
+    fit: 'contain',
+    nativeChrome: false,
+    nativeSubs: [],
+    osFullscreen: null,
     lastTickMs: 0,
     lastProgressMs: 0
+  }};
+
+  window.__saveroOsFullscreenSync = function(isFs) {{
+    if (window.__saveroCinemaPos) {{
+      window.__saveroCinemaPos.osFullscreen = !!isFs;
+    }}
   }};
 
   window.__saveroResetCinemaPos = function(startAt) {{
     window.__saveroCinemaPos = {{
       t: Number(startAt) || 0,
       d: 0,
+      buffered: Number(startAt) || 0,
       playing: true,
       paused: false,
       pausedSinceMs: 0,
       buffering: false,
       providerHasSub: false,
+      bridgeReady: false,
+      volume: 1,
+      muted: false,
+      rate: 1,
+      fit: 'contain',
+      nativeChrome: false,
+      nativeSubs: [],
+      osFullscreen: null,
       lastTickMs: Date.now(),
       lastProgressMs: Date.now()
     }};
@@ -221,53 +245,85 @@ fn main() {
     if (action === 'play') {{
       st.playing = true;
       st.paused = false;
+      st.pausedSinceMs = 0;
       broadcastToCinemaFrames([
+        {{ __savero_ctrl: true, action: 'play' }},
         {{ command: 'play' }},
         {{ type: 'command', command: 'play' }},
         {{ event: 'command', func: 'playVideo', args: [] }},
-        {{ action: 'play' }},
-        {{ __savero_ctrl: true, action: 'play' }}
+        {{ action: 'play' }}
       ]);
     }} else if (action === 'pause') {{
       st.playing = false;
+      if (!st.paused) st.pausedSinceMs = Date.now();
       st.paused = true;
       broadcastToCinemaFrames([
+        {{ __savero_ctrl: true, action: 'pause' }},
         {{ command: 'pause' }},
         {{ type: 'command', command: 'pause' }},
         {{ event: 'command', func: 'pauseVideo', args: [] }},
-        {{ action: 'pause' }},
-        {{ __savero_ctrl: true, action: 'pause' }}
+        {{ action: 'pause' }}
       ]);
+    }} else if (action === 'toggle') {{
+      window.__saveroCinemaCmd(st.paused ? 'play' : 'pause');
     }} else if (action === 'seek') {{
       var sec = Math.max(0, Number(value) || 0);
       st.t = sec;
+      st.lastTickMs = Date.now();
       broadcastToCinemaFrames([
+        {{ __savero_ctrl: true, action: 'seek', value: sec }},
         {{ command: 'seek', time: sec }},
         {{ type: 'command', command: 'seek', value: sec }},
-        {{ action: 'seek', time: sec, currentTime: sec }},
-        {{ __savero_ctrl: true, action: 'seek', value: sec }}
+        {{ action: 'seek', time: sec, currentTime: sec }}
       ]);
     }} else if (action === 'seekDelta') {{
-      var nextT = Math.max(0, (st.t || 0) + (Number(value) || 0));
+      var delta = Number(value) || 0;
+      var nextT = Math.max(0, Math.min(st.d > 0 ? st.d : 1e9, (st.t || 0) + delta));
       st.t = nextT;
+      st.lastTickMs = Date.now();
       broadcastToCinemaFrames([
+        {{ __savero_ctrl: true, action: 'seekDelta', value: delta }},
         {{ command: 'seek', time: nextT }},
         {{ type: 'command', command: 'seek', value: nextT }},
-        {{ action: 'seek', time: nextT, currentTime: nextT }},
-        {{ __savero_ctrl: true, action: 'seekDelta', value: Number(value) || 0 }}
+        {{ action: 'seek', time: nextT, currentTime: nextT }}
       ]);
+    }} else if (action === 'volume') {{
+      var v = Math.max(0, Math.min(1, Number(value)));
+      if (isFinite(v)) {{
+        st.volume = v;
+        if (v > 0) st.muted = false;
+        broadcastToCinemaFrames([{{ __savero_ctrl: true, action: 'volume', value: v }}]);
+      }}
+    }} else if (action === 'muted') {{
+      st.muted = !!value;
+      broadcastToCinemaFrames([{{ __savero_ctrl: true, action: 'muted', value: !!value }}]);
+    }} else if (action === 'rate') {{
+      var r = Math.max(0.25, Math.min(3.0, Number(value) || 1.0));
+      st.rate = r;
+      broadcastToCinemaFrames([{{ __savero_ctrl: true, action: 'rate', value: r }}]);
+    }} else if (action === 'fit') {{
+      var fitMode = value === 'cover' ? 'cover' : 'contain';
+      st.fit = fitMode;
+      broadcastToCinemaFrames([{{ __savero_ctrl: true, action: 'fit', value: fitMode }}]);
+    }} else if (action === 'hudVisible') {{
+      broadcastToCinemaFrames([{{ __savero_ctrl: true, action: 'hudVisible', value: !!value }}]);
+    }} else if (action === 'setNativeSub') {{
+      broadcastToCinemaFrames([{{ __savero_ctrl: true, action: 'setNativeSub', value: value }}]);
+    }} else if (action === 'toggleNativeChrome') {{
+      st.nativeChrome = !!value;
+      broadcastToCinemaFrames([{{ __savero_ctrl: true, action: 'toggleNativeChrome', value: !!value }}]);
     }} else if (action === 'setQuality') {{
       var qStr = String(value || 'auto');
       var height = parseInt(qStr, 10) || 0;
       broadcastToCinemaFrames([
+        {{ __savero_ctrl: true, action: 'setQuality', value: height }},
         {{ command: 'quality', quality: qStr, height: height }},
-        {{ type: 'command', command: 'setQuality', value: height }},
-        {{ __savero_ctrl: true, action: 'setQuality', value: height }}
+        {{ type: 'command', command: 'setQuality', value: height }}
       ]);
     }} else if (action === 'setSubtitle') {{
       broadcastToCinemaFrames([
-        {{ command: 'subtitle', lang: value }},
-        {{ __savero_ctrl: true, action: 'setSubtitle', value: value }}
+        {{ __savero_ctrl: true, action: 'setSubtitle', value: value }},
+        {{ command: 'subtitle', lang: value }}
       ]);
     }}
   }};
@@ -276,10 +332,46 @@ fn main() {
     try {{
       var data = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
       if (!data || typeof data !== 'object') return;
-      var inner = data.data || data;
       var st = window.__saveroCinemaPos;
       var now = Date.now();
 
+      // Priority 1: Direct Native Subframe Video Bridge telemetry
+      if (data.__saveroBridge) {{
+        if (data.ready) st.bridgeReady = true;
+        if (typeof data.t === 'number' && isFinite(data.t) && data.t >= 0) {{
+          if (Math.abs(data.t - st.t) > 0.04) {{
+            st.lastProgressMs = now;
+          }}
+          st.t = data.t;
+          st.lastTickMs = now;
+        }}
+        if (typeof data.d === 'number' && isFinite(data.d) && data.d > 0) {{
+          st.d = data.d;
+        }}
+        if (typeof data.buffered === 'number' && isFinite(data.buffered) && data.buffered >= 0) {{
+          st.buffered = data.buffered;
+        }}
+        if (typeof data.paused === 'boolean') {{
+          if (data.paused && !st.paused) st.pausedSinceMs = now;
+          if (!data.paused) st.pausedSinceMs = 0;
+          st.paused = data.paused;
+          st.playing = !data.paused;
+        }}
+        if (typeof data.buffering === 'boolean') {{
+          st.buffering = data.buffering;
+        }}
+        if (typeof data.volume === 'number' && isFinite(data.volume)) st.volume = data.volume;
+        if (typeof data.muted === 'boolean') st.muted = data.muted;
+        if (typeof data.rate === 'number' && isFinite(data.rate)) st.rate = data.rate;
+        if (typeof data.fit === 'string') st.fit = data.fit;
+        if (Array.isArray(data.nativeSubs)) {{
+          st.nativeSubs = data.nativeSubs;
+          if (data.nativeSubs.length > 0) st.providerHasSub = true;
+        }}
+        return;
+      }}
+
+      var inner = data.data || data;
       var evName = String(inner.event || inner.player_status || data.event || '').toLowerCase();
       if (evName === 'pause' || evName === 'paused') {{
         st.playing = false;
@@ -354,6 +446,30 @@ fn main() {
     if (!el) return;
     el.scrollBy({{ left: dir * Math.max(320, el.clientWidth * 0.78), behavior: 'smooth' }});
   }};
+
+  // 120fps Zero-Rerender YouTube-style Scrubber Hover Preview Tooltip
+  function fmtSec(s) {{
+    s = Math.max(0, Math.floor(s || 0));
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    var mm = (h > 0 && m < 10 ? '0' : '') + m;
+    var ss = (sec < 10 ? '0' : '') + sec;
+    return h > 0 ? (h + ':' + mm + ':' + ss) : (mm + ':' + ss);
+  }}
+  document.addEventListener('pointermove', function(e) {{
+    var sc = e.target && e.target.closest ? e.target.closest('[data-savero-scrubber="1"]') : null;
+    if (!sc) return;
+    var r = sc.getBoundingClientRect();
+    if (!r.width) return;
+    var pct = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    var dur = Number(sc.getAttribute('data-dur')) || 0;
+    sc.style.setProperty('--hover-pct', (pct * 100).toFixed(2) + '%');
+    var tip = sc.querySelector('.pro-scrub-tooltip');
+    if (tip && dur > 0) {{
+      tip.textContent = fmtSec(pct * dur);
+      var clampedLeft = Math.max(26, Math.min(r.width - 26, e.clientX - r.left));
+      tip.style.left = clampedLeft.toFixed(1) + 'px';
+    }}
+  }}, {{ passive: true }});
 }})();
 </script>"#
     );
@@ -417,22 +533,394 @@ fn main() {
     dioxus::LaunchBuilder::desktop().with_cfg(cfg).launch(app);
 }
 
-/// Installs a native Windows WebView2 `WebResourceRequested` script filter (using
-/// `ICoreWebView2_22::AddWebResourceRequestedFilterWithRequestSourceKinds` with
-/// `REQUEST_SOURCE_KINDS_ALL` so out-of-process cross-origin provider iframes are covered)
-/// that neutralizes rotating third-party popunder/click-hijack ad scripts with empty 200 OK JS.
-/// Result: every button inside VidFast / VidLink / VidCore / VidSrc responds on the 1st click!
+/// True OS Fullscreen helper: un-maximizes first on Windows so `WS_MAXIMIZE` never clamps
+/// the window above the Windows taskbar, guaranteeing 100% monitor-edge coverage!
+pub fn apply_os_fullscreen(enable: bool) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static PRE_FS_MAXIMIZED: AtomicBool = AtomicBool::new(false);
+
+    let win = dioxus_desktop::window();
+    if enable {
+        if win.is_maximized() {
+            PRE_FS_MAXIMIZED.store(true, Ordering::SeqCst);
+            win.set_maximized(false);
+        }
+        win.set_fullscreen(true);
+        win.set_focus();
+    } else {
+        win.set_fullscreen(false);
+        if PRE_FS_MAXIMIZED.swap(false, Ordering::SeqCst) {
+            win.set_maximized(true);
+        }
+    }
+}
+
+/// Subframe Video Bridge injected cleanly into streaming provider iframes via official
+/// WebView2 `ICoreWebView2_4::add_FrameCreated` + `ICoreWebView2Frame2::ExecuteScript`.
+/// Hooks the live `<video>` element, streams real telemetry (time, duration, buffered, volume,
+/// rate, native subtitle tracks), executes our Pro HUD commands directly on `<video>`, hides
+/// bulky provider UI controls ONLY once `<video>` is ready, and protects + gently lifts
+/// provider built-in subtitles so they never collide with our scrubber.
+#[cfg(target_os = "windows")]
+const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
+(function() {
+  if (window.__saveroBridgeInstalled) return;
+  try {
+    var h = (location.hostname || '').toLowerCase();
+    if (!h || h === '127.0.0.1' || h === 'localhost' || h.indexOf('dioxus') !== -1 || h.indexOf('youtube') !== -1 || h.indexOf('youtu.be') !== -1) {
+      return;
+    }
+  } catch (e) { return; }
+  window.__saveroBridgeInstalled = true;
+
+  var nativeChromeForced = false;
+  var currentFit = 'contain';
+  var attachedVideo = null;
+  var isBuffering = false;
+
+  function ensureStyle() {
+    if (document.getElementById('savero-pro-bridge-css')) return;
+    var st = document.createElement('style');
+    st.id = 'savero-pro-bridge-css';
+    st.textContent = [
+      'html.savero-pro-hud, html.savero-pro-hud body { overflow: hidden !important; background: #000 !important; }',
+      'html.savero-pro-hud .vf-controls, html.savero-pro-hud .vf-controls-container, html.savero-pro-hud .vf-bottom-controls,',
+      'html.savero-pro-hud .vf-top-controls, html.savero-pro-hud .vf-header, html.savero-pro-hud .vf-title,',
+      'html.savero-pro-hud .vf-server-button, html.savero-pro-hud .vf-server-selector, html.savero-pro-hud .vf-play-button,',
+      'html.savero-pro-hud .vf-progress-bar, html.savero-pro-hud .vf-overlay-play, html.savero-pro-hud .vf-settings-button,',
+      'html.savero-pro-hud .art-bottom, html.savero-pro-hud .art-controls, html.savero-pro-hud .art-mask, html.savero-pro-hud .art-layer-top,',
+      'html.savero-pro-hud .jw-controls, html.savero-pro-hud .jw-controls-backdrop,',
+      'html.savero-pro-hud .vjs-control-bar, html.savero-pro-hud .vjs-big-play-button,',
+      'html.savero-pro-hud .plyr__controls, html.savero-pro-hud .plyr__control--overlaid,',
+      'html.savero-pro-hud [data-savero-hidden-ui="1"] {',
+      '  opacity: 0 !important; visibility: hidden !important; pointer-events: none !important;',
+      '}',
+      'html.savero-pro-hud .vf-subtitles, html.savero-pro-hud .jw-captions, html.savero-pro-hud .vjs-text-track-display,',
+      'html.savero-pro-hud .art-subtitle, html.savero-pro-hud [class*="subtitle" i], html.savero-pro-hud [class*="caption" i] {',
+      '  opacity: 1 !important; visibility: visible !important;',
+      '  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1) !important;',
+      '}',
+      'html.savero-pro-hud.savero-hud-up .vf-subtitles, html.savero-pro-hud.savero-hud-up .jw-captions,',
+      'html.savero-pro-hud.savero-hud-up .vjs-text-track-display, html.savero-pro-hud.savero-hud-up .art-subtitle,',
+      'html.savero-pro-hud.savero-hud-up [class*="subtitle" i], html.savero-pro-hud.savero-hud-up [class*="caption" i] {',
+      '  transform: translateY(-56px) !important;',
+      '}'
+    ].join('\n');
+    (document.head || document.documentElement).appendChild(st);
+  }
+
+  function isSubNode(el) {
+    if (!el || !el.tagName) return false;
+    var cls = typeof el.className === 'string' ? el.className.toLowerCase() : '';
+    var id = (el.id || '').toLowerCase();
+    return cls.indexOf('sub') !== -1 || cls.indexOf('caption') !== -1 || cls.indexOf('cue') !== -1
+      || id.indexOf('sub') !== -1 || id.indexOf('caption') !== -1;
+  }
+
+  function tagProviderChrome() {
+    if (nativeChromeForced) return;
+    try {
+      var vh = window.innerHeight || 600;
+      var btns = document.querySelectorAll('button, [role="slider"], [role="progressbar"]');
+      for (var i = 0; i < btns.length; i++) {
+        var b = btns[i];
+        if (!b || isSubNode(b) || b.querySelector('video')) continue;
+        b.setAttribute('data-savero-hidden-ui', '1');
+        var p = b.parentElement;
+        for (var up = 0; up < 3 && p && p !== document.body; up++) {
+          if (p.querySelector('video') || isSubNode(p)) break;
+          var r = p.getBoundingClientRect();
+          if (r.height > 0 && r.height < vh * 0.24 && (r.bottom > vh * 0.72 || r.top < vh * 0.22)) {
+            p.setAttribute('data-savero-hidden-ui', '1');
+          }
+          p = p.parentElement;
+        }
+      }
+      // Hide top "You're Watching" header text overlays cleanly
+      var nodes = document.querySelectorAll('div, span, p, header');
+      for (var j = 0; j < nodes.length; j++) {
+        var n = nodes[j];
+        if (!n || n.children.length > 3 || isSubNode(n) || n.querySelector('video')) continue;
+        var txt = (n.textContent || '').trim();
+        if (txt.length > 0 && txt.length < 70 && txt.indexOf("You're Watching") !== -1) {
+          var nr = n.getBoundingClientRect();
+          if (nr.top < vh * 0.25 && nr.height < vh * 0.22) {
+            n.setAttribute('data-savero-hidden-ui', '1');
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  function findVideo(root) {
+    if (!root) return null;
+    var v = root.querySelector ? root.querySelector('video') : null;
+    if (v) return v;
+    var all = root.querySelectorAll ? root.querySelectorAll('*') : [];
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].shadowRoot) {
+        var sv = findVideo(all[i].shadowRoot);
+        if (sv) return sv;
+      }
+    }
+    return null;
+  }
+
+  function readBuffered(v) {
+    try {
+      var cur = v.currentTime || 0;
+      for (var i = 0; i < v.buffered.length; i++) {
+        if (v.buffered.start(i) <= cur + 1 && v.buffered.end(i) >= cur) {
+          return v.buffered.end(i);
+        }
+      }
+      if (v.buffered.length > 0) return v.buffered.end(v.buffered.length - 1);
+    } catch (e) {}
+    return v.currentTime || 0;
+  }
+
+  function readNativeSubs(v) {
+    var list = [];
+    try {
+      var tt = v.textTracks || [];
+      for (var i = 0; i < tt.length; i++) {
+        var tr = tt[i];
+        if (tr.kind === 'subtitles' || tr.kind === 'captions' || !tr.kind) {
+          list.push({
+            index: i,
+            label: tr.label || tr.language || ('Track ' + (i + 1)),
+            lang: tr.language || '',
+            showing: tr.mode === 'showing'
+          });
+        }
+      }
+    } catch (e) {}
+    return list;
+  }
+
+  function postTelemetry(v) {
+    if (!v) return;
+    var ready = v.readyState >= 1 || (isFinite(v.duration) && v.duration > 0) || !v.paused;
+    if (ready && !nativeChromeForced) {
+      ensureStyle();
+      document.documentElement.classList.add('savero-pro-hud');
+      v.controls = false;
+      tagProviderChrome();
+    }
+    try {
+      window.top.postMessage({
+        __saveroBridge: true,
+        ready: ready,
+        t: isFinite(v.currentTime) ? v.currentTime : 0,
+        d: isFinite(v.duration) ? v.duration : 0,
+        buffered: readBuffered(v),
+        paused: !!v.paused,
+        buffering: isBuffering || (ready && !v.paused && v.readyState < 3),
+        volume: isFinite(v.volume) ? v.volume : 1,
+        muted: !!v.muted,
+        rate: isFinite(v.playbackRate) ? v.playbackRate : 1,
+        fit: currentFit,
+        nativeSubs: readNativeSubs(v)
+      }, '*');
+    } catch (e) {}
+  }
+
+  function bindVideo(v) {
+    if (!v || attachedVideo === v) return;
+    attachedVideo = v;
+    v.addEventListener('waiting', function() { isBuffering = true; postTelemetry(v); });
+    v.addEventListener('stalled', function() { isBuffering = true; postTelemetry(v); });
+    v.addEventListener('playing', function() { isBuffering = false; postTelemetry(v); });
+    v.addEventListener('canplay', function() { isBuffering = false; postTelemetry(v); });
+    v.addEventListener('pause', function() { isBuffering = false; postTelemetry(v); });
+    v.addEventListener('play', function() { postTelemetry(v); });
+    v.addEventListener('loadedmetadata', function() { postTelemetry(v); });
+    v.addEventListener('volumechange', function() { postTelemetry(v); });
+    v.addEventListener('ratechange', function() { postTelemetry(v); });
+    v.addEventListener('seeked', function() { postTelemetry(v); });
+    postTelemetry(v);
+  }
+
+  function applyFit(v, mode) {
+    currentFit = mode === 'cover' ? 'cover' : 'contain';
+    if (!v) return;
+    v.style.setProperty('object-fit', currentFit, 'important');
+    v.style.setProperty('width', '100%', 'important');
+    v.style.setProperty('height', '100%', 'important');
+  }
+
+  window.addEventListener('message', function(ev) {
+    var d = ev.data;
+    if (!d || typeof d !== 'object' || !d.__savero_ctrl) return;
+    // Relay to nested child iframes automatically
+    try {
+      var subFrames = document.querySelectorAll('iframe');
+      for (var i = 0; i < subFrames.length; i++) {
+        if (subFrames[i].contentWindow) {
+          subFrames[i].contentWindow.postMessage(d, '*');
+        }
+      }
+    } catch (e) {}
+
+    if (d.action === 'hudVisible') {
+      document.documentElement.classList.toggle('savero-hud-up', !!d.value);
+      return;
+    }
+    if (d.action === 'toggleNativeChrome') {
+      nativeChromeForced = !!d.value;
+      document.documentElement.classList.toggle('savero-pro-hud', !nativeChromeForced);
+      return;
+    }
+
+    var v = attachedVideo || findVideo(document);
+    if (!v) return;
+    bindVideo(v);
+
+    switch (d.action) {
+      case 'play':
+        v.play().catch(function(){});
+        break;
+      case 'pause':
+        v.pause();
+        break;
+      case 'toggle':
+        if (v.paused) v.play().catch(function(){}); else v.pause();
+        break;
+      case 'seek':
+        var s = Math.max(0, Number(d.value) || 0);
+        if (isFinite(v.duration) && v.duration > 0) s = Math.min(v.duration, s);
+        v.currentTime = s;
+        break;
+      case 'seekDelta':
+        var next = (v.currentTime || 0) + (Number(d.value) || 0);
+        next = Math.max(0, next);
+        if (isFinite(v.duration) && v.duration > 0) next = Math.min(v.duration, next);
+        v.currentTime = next;
+        break;
+      case 'volume':
+        var vol = Math.max(0, Math.min(1, Number(d.value)));
+        if (isFinite(vol)) {
+          v.volume = vol;
+          if (vol > 0) v.muted = false;
+        }
+        break;
+      case 'muted':
+        v.muted = !!d.value;
+        break;
+      case 'rate':
+        var rt = Math.max(0.25, Math.min(3.0, Number(d.value) || 1));
+        v.playbackRate = rt;
+        break;
+      case 'fit':
+        applyFit(v, d.value);
+        break;
+      case 'setNativeSub':
+        try {
+          var idx = Number(d.value);
+          var tt = v.textTracks || [];
+          for (var ti = 0; ti < tt.length; ti++) {
+            tt[ti].mode = (ti === idx) ? 'showing' : 'hidden';
+          }
+        } catch (e) {}
+        break;
+    }
+    postTelemetry(v);
+  });
+
+  function scan() {
+    var v = attachedVideo && document.contains(attachedVideo) ? attachedVideo : findVideo(document);
+    if (v) {
+      bindVideo(v);
+      postTelemetry(v);
+    }
+  }
+
+  setInterval(scan, 160);
+  try {
+    new MutationObserver(function() {
+      var v = attachedVideo && document.contains(attachedVideo) ? attachedVideo : findVideo(document);
+      if (v) {
+        bindVideo(v);
+        if (!nativeChromeForced && document.documentElement.classList.contains('savero-pro-hud')) {
+          tagProviderChrome();
+        }
+      }
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  } catch (e) {}
+})();
+"#;
+
+/// Recursively attaches our subframe video bridge to a WebView2 iframe and any nested child iframes.
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
-fn install_webview2_ad_shield() {
+unsafe fn attach_subframe_video_bridge(
+    frame: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Frame,
+) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Frame2, ICoreWebView2Frame7};
+    use webview2_com::{FrameChildFrameCreatedEventHandler, FrameDOMContentLoadedEventHandler};
+    use windows_core::{HSTRING, Interface};
+
+    if let Ok(frame2) = frame.cast::<ICoreWebView2Frame2>() {
+        let mut dom_tok: i64 = 0;
+        let dom_handler = FrameDOMContentLoadedEventHandler::create(Box::new(move |sender, _| {
+            if let Some(f) = sender
+                && let Ok(f2) = f.cast::<ICoreWebView2Frame2>()
+            {
+                let js = HSTRING::from(SAVERO_SUBFRAME_VIDEO_BRIDGE_JS);
+                // SAFETY: `f2` is a live WebView2 subframe on the UI thread.
+                unsafe {
+                    let _ = f2.ExecuteScript(&js, None);
+                }
+            }
+            Ok(())
+        }));
+        // SAFETY: `frame2` is a live WebView2 subframe on the UI thread.
+        unsafe {
+            let _ = frame2.add_DOMContentLoaded(&dom_handler, &mut dom_tok);
+            let js = HSTRING::from(SAVERO_SUBFRAME_VIDEO_BRIDGE_JS);
+            let _ = frame2.ExecuteScript(&js, None);
+        }
+    }
+
+    if let Ok(frame7) = frame.cast::<ICoreWebView2Frame7>() {
+        let mut child_tok: i64 = 0;
+        let child_handler = FrameChildFrameCreatedEventHandler::create(Box::new(move |_, args| {
+            if let Some(a) = args
+                && let Ok(child) = unsafe { a.Frame() }
+            {
+                // SAFETY: `child` is a valid newly created nested WebView2 subframe.
+                unsafe {
+                    attach_subframe_video_bridge(&child);
+                }
+            }
+            Ok(())
+        }));
+        // SAFETY: `frame7` is a live WebView2 subframe supporting nested child frame events.
+        unsafe {
+            let _ = frame7.add_FrameCreated(&child_handler, &mut child_tok);
+        }
+    }
+}
+
+/// Installs native Windows WebView2 engine hooks:
+/// 1. `ICoreWebView2_22` `SCRIPT`-only Ad-Shield neutralizing popunder/click-hijack ad scripts.
+/// 2. `ICoreWebView2::add_ContainsFullScreenElementChanged` syncing HTML5 fullscreen to True OS
+///    Borderless Fullscreen covering the Windows taskbar.
+/// 3. `ICoreWebView2_4::add_FrameCreated` injecting our Pro Subframe Video Bridge into provider iframes.
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn install_webview2_native_hooks() {
     use dioxus_desktop::wry::WebViewExtWindows;
     use std::sync::atomic::{AtomicBool, Ordering};
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
-        COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2_22,
+        COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2_4, ICoreWebView2_22,
     };
-    use webview2_com::{WebResourceRequestedEventHandler, take_pwstr};
-    use windows_core::{HSTRING, Interface, PWSTR};
+    use webview2_com::{
+        ContainsFullScreenElementChangedEventHandler, FrameCreatedEventHandler,
+        WebResourceRequestedEventHandler, take_pwstr,
+    };
+    use windows_core::{BOOL, HSTRING, Interface, PWSTR};
 
     static INSTALLED: AtomicBool = AtomicBool::new(false);
     if INSTALLED.swap(true, Ordering::SeqCst) {
@@ -444,8 +932,9 @@ fn install_webview2_ad_shield() {
     let env = win.webview.environment();
 
     // SAFETY: `webview` and `env` are valid COM interfaces owned by the live Wry WebView2
-    // controller on the UI thread; callbacks are invoked synchronously by WebView2 on the UI thread.
+    // controller on the UI thread; callbacks execute synchronously on the UI thread.
     unsafe {
+        // 1. Cross-origin SCRIPT-only Ad-Shield
         let all_uri = HSTRING::from("*");
         if let Ok(wv22) = webview.cast::<ICoreWebView2_22>() {
             let _ = wv22.AddWebResourceRequestedFilterWithRequestSourceKinds(
@@ -458,8 +947,8 @@ fn install_webview2_ad_shield() {
                 .AddWebResourceRequestedFilter(&all_uri, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT);
         }
 
-        let mut token: i64 = 0;
-        let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+        let mut req_token: i64 = 0;
+        let req_handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else {
                 return Ok(());
             };
@@ -484,7 +973,42 @@ fn install_webview2_ad_shield() {
             }
             Ok(())
         }));
-        let _ = webview.add_WebResourceRequested(&handler, &mut token);
+        let _ = webview.add_WebResourceRequested(&req_handler, &mut req_token);
+
+        // 2. True OS Fullscreen sync covering the Windows Taskbar
+        let mut fs_token: i64 = 0;
+        let fs_handler = ContainsFullScreenElementChangedEventHandler::create(Box::new(
+            move |sender, _| {
+                if let Some(wv) = sender {
+                    let mut is_fs = BOOL(0);
+                    if wv.ContainsFullScreenElement(&mut is_fs).is_ok() {
+                        let fs = is_fs.as_bool();
+                        apply_os_fullscreen(fs);
+                        let sync_js = HSTRING::from(format!(
+                            "window.__saveroOsFullscreenSync && window.__saveroOsFullscreenSync({});",
+                            if fs { "true" } else { "false" }
+                        ));
+                        let _ = wv.ExecuteScript(&sync_js, None);
+                    }
+                }
+                Ok(())
+            },
+        ));
+        let _ = webview.add_ContainsFullScreenElementChanged(&fs_handler, &mut fs_token);
+
+        // 3. Cross-Origin Subframe Video Bridge injection (VidFast / VidLink / VidCore / VidSrc)
+        if let Ok(wv4) = webview.cast::<ICoreWebView2_4>() {
+            let mut frame_token: i64 = 0;
+            let frame_handler = FrameCreatedEventHandler::create(Box::new(move |_, args| {
+                if let Some(a) = args
+                    && let Ok(frame) = a.Frame()
+                {
+                    attach_subframe_video_bridge(&frame);
+                }
+                Ok(())
+            }));
+            let _ = wv4.add_FrameCreated(&frame_handler, &mut frame_token);
+        }
     }
 }
 
@@ -501,7 +1025,7 @@ fn app() -> Element {
     // Cold-launch restore DPAPI-encrypted session automatically (or debug preview fixture)
     use_effect(move || {
         #[cfg(target_os = "windows")]
-        install_webview2_ad_shield();
+        install_webview2_native_hooks();
 
         #[cfg(debug_assertions)]
         if let Some(screen) = preview::requested_preview_screen() {
