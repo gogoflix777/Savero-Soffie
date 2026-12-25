@@ -17,14 +17,16 @@ pub const VIDSRC_SH_HOSTS: [&str; 9] = [
     "vidsrc2.ru",
 ];
 
-const ALLOWED_ROOT_DOMAINS: [&str; 20] = [
+const ALLOWED_ROOT_DOMAINS: [&str; 22] = [
     "vidfast.vc",
     "vidfast.pro",
     "vidsrc.mov",
     "vidlink.pro",
     "vidcore.io",
     "vidcore.net",
+    "vidcore.to",
     "embedwave.cc",
+    "nxsha.app",
     "vidsrc.me",
     "multiembed.mov",
     "streamingnow.mov",
@@ -94,7 +96,7 @@ pub const fn provider_origin_url(provider: EmbedProviderId) -> &'static str {
         EmbedProviderId::Vidfast => "https://player.vidfast.vc",
         EmbedProviderId::VidsrcMov => "https://vidsrc.mov",
         EmbedProviderId::Vidlink => "https://vidlink.pro",
-        EmbedProviderId::Vidcore => "https://vidcore.io",
+        EmbedProviderId::Vidcore => "https://vidcore.to",
         EmbedProviderId::Embedwave => "https://embedwave.cc",
         EmbedProviderId::VidsrcSh => "https://vidsrc.sh",
         EmbedProviderId::Multiembed => "https://multiembed.mov",
@@ -201,6 +203,10 @@ const TRUSTED_SCRIPT_DOMAINS: &[&str] = &[
     "megacloud.tv",
     "rabbitstream.net",
     "dokicloud.one",
+    "cinesrc.st",
+    "videasy.net",
+    "stellarconductornexus.com",
+    "vidsrc.buzz",
 ];
 
 /// Throwaway TLDs overwhelmingly used by rotating popunder/click-hijack ad scripts
@@ -245,6 +251,17 @@ pub fn should_block_player_script(raw_url: &str) -> bool {
     };
     let lower = host.to_ascii_lowercase();
 
+    let path_q = format!(
+        "{}?{}",
+        parsed.path().to_ascii_lowercase(),
+        parsed.query().unwrap_or("").to_ascii_lowercase()
+    );
+    // Block anti-devtools killer scripts EVEN on allowed/trusted player hosts (e.g. VidSrc.sh's
+    // `stellarconductornexus.com/.../disable-devtool.js`) because they kill `<video>` inside WebView2!
+    if path_q.contains("disable-devtool") {
+        return true;
+    }
+
     // Never block our own app, the 8 streaming providers/mirrors, or trusted player CDNs
     if is_allowed_provider_host(&lower)
         || TRUSTED_SCRIPT_DOMAINS
@@ -265,11 +282,6 @@ pub fn should_block_player_script(raw_url: &str) -> bool {
         return true;
     }
 
-    let path_q = format!(
-        "{}?{}",
-        parsed.path().to_ascii_lowercase(),
-        parsed.query().unwrap_or("").to_ascii_lowercase()
-    );
     if BLOCKED_AD_PATH_TOKENS
         .iter()
         .any(|tok| path_q.contains(tok))
@@ -413,7 +425,7 @@ pub fn build_embed_url(
             } else {
                 format!("/movie/{id}")
             };
-            let mut url = Url::parse(&format!("https://vidcore.io{path}")).ok()?;
+            let mut url = Url::parse(&format!("https://vidcore.to{path}")).ok()?;
             {
                 let mut q = url.query_pairs_mut();
                 q.append_pair("theme", &accent);
@@ -565,6 +577,16 @@ mod tests {
         ));
         assert!(!should_block_player_script(
             "https://vidlink.pro/_next/static/chunks/app.js"
+        ));
+        assert!(!should_block_player_script(
+            "https://web.nxsha.app/_next/static/chunks/player.js"
+        ));
+        assert!(!should_block_player_script(
+            "https://stellarconductornexus.com/embed/iframe_player/assets/vsdec.js"
+        ));
+        // Anti-devtools killer scripts must be neutralized EVEN on allowed player hosts
+        assert!(should_block_player_script(
+            "https://stellarconductornexus.com/embed/iframe_player/assets/disable-devtool.js?v=1"
         ));
     }
 }

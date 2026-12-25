@@ -36,6 +36,15 @@ pub struct NativeSubtitleTrack {
     pub showing: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeAudioTrack {
+    pub id: String,
+    pub label: String,
+    pub lang: String,
+    pub active: bool,
+    pub kind: String, // "source" | "server" | "audio"
+}
+
 #[derive(Clone, Copy)]
 pub struct AppState {
     pub config: Signal<AppConfig>,
@@ -119,6 +128,7 @@ pub struct AppState {
     pub cinema_buffering: Signal<bool>,
     pub cinema_watch_detail: Signal<Option<CinemaTitleDetail>>,
     pub cinema_watch_episodes: Signal<Vec<CinemaEpisodeItem>>,
+    pub cinema_watch_episodes_loading: Signal<bool>,
     pub cinema_watch_season: Signal<i32>,
     pub cinema_watch_related: Signal<Vec<CinemaCatalogItem>>,
     pub cinema_watch_comments: Signal<Vec<CinemaCommentRow>>,
@@ -135,6 +145,7 @@ pub struct AppState {
     pub cinema_fit_cover: Signal<bool>,
     pub cinema_native_chrome: Signal<bool>,
     pub cinema_native_subs: Signal<Vec<NativeSubtitleTrack>>,
+    pub cinema_audio_tracks: Signal<Vec<NativeAudioTrack>>,
     pub cinema_provider_has_sub: Signal<bool>,
     pub cinema_sub_offset_sec: Signal<f64>,
     pub cinema_sub_scale: Signal<f64>,
@@ -257,6 +268,7 @@ impl AppState {
             cinema_buffering: Signal::new(false),
             cinema_watch_detail: Signal::new(None),
             cinema_watch_episodes: Signal::new(Vec::new()),
+            cinema_watch_episodes_loading: Signal::new(false),
             cinema_watch_season: Signal::new(1),
             cinema_watch_related: Signal::new(Vec::new()),
             cinema_watch_comments: Signal::new(Vec::new()),
@@ -273,6 +285,7 @@ impl AppState {
             cinema_fit_cover: Signal::new(false),
             cinema_native_chrome: Signal::new(false),
             cinema_native_subs: Signal::new(Vec::new()),
+            cinema_audio_tracks: Signal::new(Vec::new()),
             cinema_provider_has_sub: Signal::new(false),
             cinema_sub_offset_sec: Signal::new(0.0),
             cinema_sub_scale: Signal::new(1.0),
@@ -528,6 +541,26 @@ impl AppState {
         let label_json = serde_json::to_string(label).unwrap_or_else(|_| "\"\"".to_owned());
         let _ = document::eval(&format!(
             "window.__saveroCinemaCmd && window.__saveroCinemaCmd('setNativeSub', {{ index: {idx}, label: {label_json} }});"
+        ));
+    }
+
+    pub fn cinema_select_audio_track(mut self, track_id: &str, label: &str, kind: &str) {
+        let mut tracks = (self.cinema_audio_tracks)();
+        for tr in &mut tracks {
+            tr.active = tr.id == track_id;
+        }
+        self.cinema_audio_tracks.set(tracks);
+        // Reset subtitle audio-sync lock when switching audio source/dub so Whisper can re-verify if needed
+        self.cinema_hls_source.set(None);
+        self.cinema_hls_playlist_cache.set(None);
+        self.cinema_hls_failed.set(false);
+        let payload = serde_json::json!({
+            "id": track_id,
+            "label": label,
+            "kind": kind,
+        });
+        let _ = document::eval(&format!(
+            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('setAudioTrack', {payload});"
         ));
     }
 
@@ -1285,6 +1318,13 @@ impl AppState {
         self.cinema_fit_cover.set(false);
         self.cinema_native_chrome.set(false);
         self.cinema_native_subs.set(Vec::new());
+        self.cinema_audio_tracks.set(Vec::new());
+        self.cinema_watch_detail.set(None);
+        self.cinema_watch_episodes.set(Vec::new());
+        self.cinema_watch_episodes_loading
+            .set(item.media_type != CinemaMediaType::Movie);
+        self.cinema_watch_related.set(Vec::new());
+        self.cinema_watch_comments.set(Vec::new());
         self.cinema_danmaku_rows.set(Vec::new());
         self.external_subs.set(Vec::new());
         self.active_sub_cues.set(Vec::new());
@@ -1306,33 +1346,99 @@ impl AppState {
         let supa_opt = (self.supabase)();
         spawn(async move {
             let mut runtime_hint: Option<i32> = None;
-            if let Some(tid) = item_sub.tmdb_id.filter(|id| *id > 0)
-                && let Ok((detail, related)) =
-                    tmdb.fetch_title_detail(item_sub.media_type, tid).await
+            let mut effective_item = item_sub.clone();
+            // If Continue Watching / shared item lacks a positive tmdb_id (e.g. saved with imdb/local ID),
+            // auto-resolve it via TMDB search so episodes, original language & metadata ALWAYS load!
+            let mut resolved_tid = item_sub.tmdb_id.filter(|id| *id > 0);
+            if resolved_tid.is_none()
+                && !item_sub.title.trim().is_empty()
+                && let Ok(found) = tmdb.search_multi(&item_sub.title).await
+                && let Some(best) = found
+                    .iter()
+                    .find(|x| {
+                        x.media_type == item_sub.media_type
+                            && x.title.eq_ignore_ascii_case(item_sub.title.trim())
+                    })
+                    .or_else(|| found.iter().find(|x| x.media_type == item_sub.media_type))
+                    .or_else(|| found.first())
+            {
+                resolved_tid = Some(best.tmdb_id);
+                effective_item.tmdb_id = Some(best.tmdb_id);
+                effective_item.media_type = best.media_type;
+                if (self.active_playback)()
+                    .as_ref()
+                    .is_some_and(|cur| cur.title == item_sub.title)
+                    && let Some(cur) = self.active_playback.write().as_mut()
+                {
+                    cur.tmdb_id = Some(best.tmdb_id);
+                    cur.media_type = best.media_type;
+                }
+            }
+
+            if let Some(tid) = resolved_tid
+                && let Ok((detail, related)) = tmdb
+                    .fetch_title_detail(effective_item.media_type, tid)
+                    .await
             {
                 runtime_hint = detail.runtime_minutes;
-                let season_eps =
-                    if item_sub.media_type != CinemaMediaType::Movie && item_sub.season > 1 {
-                        tmdb.fetch_season_episodes(tid, item_sub.season)
+                // Guard against stale/mismatched Continue Watching or Platform media_type
+                // (e.g. a TV series previously saved as Movie -> upgrade active_playback to Tv!)
+                if detail.media_type != effective_item.media_type {
+                    effective_item.media_type = detail.media_type;
+                    if (self.active_playback)()
+                        .as_ref()
+                        .is_some_and(|cur| cur.tmdb_id == Some(tid))
+                        && let Some(cur) = self.active_playback.write().as_mut()
+                    {
+                        cur.media_type = detail.media_type;
+                        cur.total_seasons = detail.total_seasons;
+                        cur.total_episodes = detail.total_episodes;
+                        if cur.imdb_id.is_none() {
+                            cur.imdb_id = detail.imdb_id.clone();
+                        }
+                    }
+                }
+                let season_eps = if detail.media_type != CinemaMediaType::Movie {
+                    let target_s = effective_item.season.max(1);
+                    if target_s > 1 || detail.episodes.is_empty() {
+                        let fetched = tmdb
+                            .fetch_season_episodes(tid, target_s)
                             .await
-                            .unwrap_or_else(|_| detail.episodes.clone())
+                            .unwrap_or_default();
+                        if !fetched.is_empty() {
+                            fetched
+                        } else {
+                            detail.episodes.clone()
+                        }
                     } else {
                         detail.episodes.clone()
-                    };
-                self.cinema_watch_episodes.set(season_eps);
-                self.cinema_watch_detail.set(Some(detail));
-                self.cinema_watch_related.set(related);
+                    }
+                } else {
+                    Vec::new()
+                };
+                // Only update watch signals if this title is still the active playback!
+                if (self.active_playback)()
+                    .as_ref()
+                    .is_some_and(|cur| cur.tmdb_id == Some(tid))
+                {
+                    self.cinema_watch_episodes.set(season_eps);
+                    self.cinema_watch_episodes_loading.set(false);
+                    self.cinema_watch_detail.set(Some(detail));
+                    self.cinema_watch_related.set(related);
+                }
+            } else {
+                self.cinema_watch_episodes_loading.set(false);
             }
 
             if let Some(supa_c) = supa_opt {
-                let ext_id = item_sub.external_id();
+                let ext_id = effective_item.external_id();
                 let (cm_res, dm_res) = tokio::join!(
-                    supa_c.load_cinema_comments_for(item_sub.media_type.as_str(), &ext_id),
+                    supa_c.load_cinema_comments_for(effective_item.media_type.as_str(), &ext_id),
                     supa_c.load_cinema_danmaku(
-                        item_sub.media_type.as_str(),
+                        effective_item.media_type.as_str(),
                         &ext_id,
-                        item_sub.season,
-                        item_sub.episode
+                        effective_item.season,
+                        effective_item.episode
                     ),
                 );
                 if let Ok(cm) = cm_res {
@@ -1346,7 +1452,7 @@ impl AppState {
             // OpenSubtitles v3 -> v2 external auto-subtitle cascade.
             // CRITICAL: Only auto-enable external overlay when provider lacks built-in subtitles
             // OR user disabled `prefer_provider_subtitles` — prevents double overlapping subtitles!
-            let tracks = tmdb.fetch_external_subtitles(&item_sub).await;
+            let tracks = tmdb.fetch_external_subtitles(&effective_item).await;
             let should_auto_enable_ext =
                 !provider.has_builtin_subtitles() || !prefs.prefer_provider_subtitles;
             if should_auto_enable_ext

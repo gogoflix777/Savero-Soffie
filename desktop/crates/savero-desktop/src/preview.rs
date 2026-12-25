@@ -799,6 +799,7 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                 poster_url: None,
                 backdrop_url: Some(hero_bg.clone()),
                 logo_url: None,
+                original_language: Some("en".to_owned()),
                 release_year: Some(2023),
                 vote_average: 8.6,
                 runtime_minutes: Some(53),
@@ -858,6 +859,29 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                     label: "Malay".to_owned(),
                     lang: "ms".to_owned(),
                     showing: false,
+                },
+            ]);
+            state.cinema_audio_tracks.set(vec![
+                crate::state::NativeAudioTrack {
+                    id: "nx:0".to_owned(),
+                    label: "Original Audio : 1080p FHD".to_owned(),
+                    lang: "orig".to_owned(),
+                    active: true,
+                    kind: "source".to_owned(),
+                },
+                crate::state::NativeAudioTrack {
+                    id: "nx:1".to_owned(),
+                    label: "English dub : 1080p FHD".to_owned(),
+                    lang: "en".to_owned(),
+                    active: false,
+                    kind: "source".to_owned(),
+                },
+                crate::state::NativeAudioTrack {
+                    id: "nx:2".to_owned(),
+                    label: "Hindi dub : 1080p FHD".to_owned(),
+                    lang: "hi".to_owned(),
+                    active: false,
+                    kind: "source".to_owned(),
                 },
             ]);
             state.cinema_danmaku_rows.set(vec![
@@ -921,6 +945,7 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                 poster_url: None,
                 backdrop_url: Some(hero_bg),
                 logo_url: None,
+                original_language: Some("en".to_owned()),
                 release_year: Some(2023),
                 vote_average: 8.6,
                 runtime_minutes: Some(56),

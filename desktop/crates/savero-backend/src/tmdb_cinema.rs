@@ -323,6 +323,11 @@ impl TmdbCinemaClient {
             resolve_tmdb_image(json.get("backdrop_path").and_then(|v| v.as_str()), "w1280");
         let logo_url = extract_best_logo(&json);
         let titled_backdrop_url = extract_titled_backdrop(&json);
+        let original_language = json
+            .get("original_language")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned);
         let release_year = json
             .get("release_date")
             .or_else(|| json.get("first_air_date"))
@@ -456,6 +461,7 @@ impl TmdbCinemaClient {
                 poster_url,
                 backdrop_url,
                 logo_url,
+                original_language,
                 release_year,
                 vote_average,
                 runtime_minutes,

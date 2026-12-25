@@ -13,10 +13,10 @@ use crate::icons::{
     ICON_CHEVRON_RIGHT, ICON_CLOSE, ICON_DANMAKU, ICON_INFO, ICON_PHONE, ICON_PIP, ICON_PLAY,
     ICON_QUALITY, ICON_ROTATE_CCW, ICON_SEARCH, ICON_SEEK_BACK_10, ICON_SEEK_FWD_10, ICON_SEND,
     ICON_SERVER, ICON_SHARE, ICON_SKIP_NEXT, ICON_SLIDERS, ICON_SMILE, ICON_SPEED, ICON_STAR,
-    ICON_SUBTITLES, ICON_USERS, MorphFitModeSvg, MorphFullscreenSvg, MorphPlayPauseSvg,
-    MorphPlusCheckSvg, MorphVolumeSvg, SvgIcon,
+    ICON_SUBTITLES, ICON_USERS, ICON_VOLUME, MorphFitModeSvg, MorphFullscreenSvg,
+    MorphPlayPauseSvg, MorphPlusCheckSvg, MorphVolumeSvg, SvgIcon,
 };
-use crate::state::{AppState, NativeSubtitleTrack};
+use crate::state::{AppState, NativeAudioTrack, NativeSubtitleTrack};
 use dioxus::prelude::*;
 use savero_backend::hls_sync::{HlsSyncSource, extract_hls_background_audio};
 use savero_core::embed_providers::{EmbedUrlOptions, build_embed_url, fnv1a64};
@@ -99,7 +99,7 @@ pub fn CinemaWorkspaceView() -> Element {
 
     // 3. Full-Canvas Cinematic Detail Page (like 7Movies /tv/82596 — NEVER a cramped box modal!)
     if let Some(det) = detail_page {
-        return rsx! { CinemaFullDetailView { det } };
+        return rsx! { CinemaFullDetailView { key: "det-{det.tmdb_id}", det } };
     }
 
     let trending_movies = (state.trending_movies)();
@@ -361,13 +361,56 @@ pub fn CinemaWorkspaceView() -> Element {
                                             } else {
                                                 state.selected_platform_id.set(Some(plat.id.to_owned()));
                                                 let tmdb = (state.tmdb)();
-                                                let mt = match active_nav() {
-                                                    CinemaBrowseNav::Tv => CinemaMediaType::Tv,
-                                                    CinemaBrowseNav::Anime => CinemaMediaType::Anime,
-                                                    _ => CinemaMediaType::Movie,
-                                                };
+                                                let nav = active_nav();
                                                 spawn(async move {
-                                                    if let Ok(found) = tmdb.discover_by_provider(plat.tmdb_provider_id, mt).await {
+                                                    let found = match nav {
+                                                        CinemaBrowseNav::Movies => tmdb
+                                                            .discover_by_provider(
+                                                                plat.tmdb_provider_id,
+                                                                CinemaMediaType::Movie,
+                                                            )
+                                                            .await
+                                                            .unwrap_or_default(),
+                                                        CinemaBrowseNav::Tv => tmdb
+                                                            .discover_by_provider(
+                                                                plat.tmdb_provider_id,
+                                                                CinemaMediaType::Tv,
+                                                            )
+                                                            .await
+                                                            .unwrap_or_default(),
+                                                        CinemaBrowseNav::Anime => tmdb
+                                                            .discover_by_provider(
+                                                                plat.tmdb_provider_id,
+                                                                CinemaMediaType::Anime,
+                                                            )
+                                                            .await
+                                                            .unwrap_or_default(),
+                                                        _ => {
+                                                            let (tv_res, mv_res) = tokio::join!(
+                                                                tmdb.discover_by_provider(
+                                                                    plat.tmdb_provider_id,
+                                                                    CinemaMediaType::Tv,
+                                                                ),
+                                                                tmdb.discover_by_provider(
+                                                                    plat.tmdb_provider_id,
+                                                                    CinemaMediaType::Movie,
+                                                                ),
+                                                            );
+                                                            let tv = tv_res.unwrap_or_default();
+                                                            let mv = mv_res.unwrap_or_default();
+                                                            let mut mixed = Vec::with_capacity(16);
+                                                            for idx in 0..8 {
+                                                                if let Some(t) = tv.get(idx) {
+                                                                    mixed.push(t.clone());
+                                                                }
+                                                                if let Some(m) = mv.get(idx) {
+                                                                    mixed.push(m.clone());
+                                                                }
+                                                            }
+                                                            mixed
+                                                        }
+                                                    };
+                                                    if !found.is_empty() {
                                                         let enriched = tmdb.enrich_catalog_artworks(&found, 10).await;
                                                         if !enriched.is_empty() {
                                                             state.card_artworks.write().extend(enriched);
@@ -761,12 +804,29 @@ fn CinemaFullDetailView(det: CinemaTitleDetail) -> Element {
     let mut trailer_playing = use_signal(|| false);
     let mut trailer_muted = use_signal(|| true);
 
-    // Sync episodes when async detail finishes hydrating
+    // Sync seasons & episodes reliably whenever async TMDB detail hydrates OR user opens another title!
+    let det_id = det.tmdb_id;
     let det_ep_len = det.episodes.len();
+    let det_first_season = det.seasons.first().copied().unwrap_or(1);
     let det_eps_clone = det.episodes.clone();
-    use_effect(use_reactive!(|det_ep_len| {
-        if det_ep_len > 0 && season_episodes().is_empty() {
-            season_episodes.set(det_eps_clone.clone());
+    let det_is_tv = det.media_type != CinemaMediaType::Movie;
+    use_effect(use_reactive!(|(det_id, det_ep_len, det_first_season)| {
+        if det_ep_len > 0 {
+            if selected_season() != det_first_season && season_episodes().is_empty() {
+                selected_season.set(det_first_season);
+            }
+            if season_episodes().is_empty() {
+                season_episodes.set(det_eps_clone.clone());
+            }
+        } else if det_is_tv && det_id > 0 {
+            let tmdb = (state.tmdb)();
+            spawn(async move {
+                if let Ok(eps) = tmdb.fetch_season_episodes(det_id, det_first_season).await
+                    && !eps.is_empty()
+                {
+                    season_episodes.set(eps);
+                }
+            });
         }
     }));
 
@@ -992,6 +1052,12 @@ fn CinemaFullDetailView(det: CinemaTitleDetail) -> Element {
                         }
 
                         div { class: "atv-episode-list",
+                            if season_episodes().is_empty() {
+                                div { style: "padding:16px 0;color:var(--muted-ink);font-size:13px;display:flex;align-items:center;gap:8px;",
+                                    div { class: "spinner", style: "width:14px;height:14px;" }
+                                    span { "Memuat daftar episode..." }
+                                }
+                            }
                             for ep in season_episodes() {
                                 {
                                     let mut ep_item = det_comment_item.clone();
@@ -1159,6 +1225,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
     let palette = prefs.theme.resolve();
     let external_subs = (state.external_subs)();
     let native_subs = (state.cinema_native_subs)();
+    let audio_tracks = (state.cinema_audio_tracks)();
     let cues = (state.active_sub_cues)();
     let selected_sub = (state.selected_sub_id)();
     let provider_has_sub = (state.cinema_provider_has_sub)();
@@ -1187,6 +1254,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
     let provider_health = (state.provider_health)();
     let watch_detail = (state.cinema_watch_detail)();
     let watch_episodes = (state.cinema_watch_episodes)();
+    let watch_episodes_loading = (state.cinema_watch_episodes_loading)();
     let watch_season = (state.cinema_watch_season)();
     let watch_related = (state.cinema_watch_related)();
     let watch_comments = (state.cinema_watch_comments)();
@@ -1334,6 +1402,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                       fit: p.fit === 'cover',
                       osFs: osFs,
                       subs: Array.isArray(p.nativeSubs) ? p.nativeSubs : [],
+                      audioTracks: Array.isArray(p.audioTracks) ? p.audioTracks : [],
                       capturedSub: csub,
                       capturedHls: chls,
                       audioClip: aclip,
@@ -1363,8 +1432,8 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                         state.cinema_fullscreen.set(os_fs);
                     }
 
-                    if bridge && !(state.cinema_bridge_ready)() {
-                        state.cinema_bridge_ready.set(true);
+                    if bridge != (state.cinema_bridge_ready)() {
+                        state.cinema_bridge_ready.set(bridge);
                     }
                     if t > 0.0 && (t - (state.cinema_current_sec)()).abs() >= 0.22 {
                         state.cinema_current_sec.set(t);
@@ -1456,6 +1525,36 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                     let parsed = tmdb.download_subtitle_cues(&turl).await;
                                     state.active_sub_cues.set(parsed);
                                 });
+                            }
+                        }
+
+                        if let Some(aud_arr) = v.get("audioTracks").and_then(|x| x.as_array()) {
+                            let parsed_aud: Vec<NativeAudioTrack> = aud_arr
+                                .iter()
+                                .filter_map(|tr| {
+                                    Some(NativeAudioTrack {
+                                        id: tr.get("id")?.as_str()?.to_owned(),
+                                        label: tr.get("label")?.as_str()?.to_owned(),
+                                        lang: tr
+                                            .get("lang")
+                                            .and_then(|s| s.as_str())
+                                            .unwrap_or("")
+                                            .to_owned(),
+                                        active: tr
+                                            .get("active")
+                                            .and_then(|b| b.as_bool())
+                                            .unwrap_or(false),
+                                        kind: tr
+                                            .get("kind")
+                                            .and_then(|s| s.as_str())
+                                            .unwrap_or("audio")
+                                            .to_owned(),
+                                    })
+                                })
+                                .collect();
+                            if !parsed_aud.is_empty() && parsed_aud != (state.cinema_audio_tracks)()
+                            {
+                                state.cinema_audio_tracks.set(parsed_aud);
                             }
                         }
 
@@ -2106,6 +2205,17 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                     }
                     if !pro_hud_active {
                         button {
+                            class: if show_settings_menu() { "cw-ghost-btn active" } else { "cw-ghost-btn" },
+                            title: "Ganti Server Streaming",
+                            onclick: move |_| {
+                                let next = !show_settings_menu();
+                                close_all_menus();
+                                show_settings_menu.set(next);
+                            },
+                            SvgIcon { path: ICON_SERVER, size: 14 }
+                            span { "Ganti Server" }
+                        }
+                        button {
                             class: "cw-ghost-btn active",
                             title: "Layar Penuh (F)",
                             onclick: move |_| state.set_cinema_fullscreen(true),
@@ -2407,6 +2517,87 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                         class: "pro-native-return anim-enter",
                         onclick: move |_| state.cinema_set_native_chrome(false),
                         "Kembali ke Pro Player"
+                    }
+                }
+
+                // Floating Server Switcher Popover when Pro HUD is NOT active yet (e.g. VidCore 404 or splash screen)
+                if !pro_hud_active && show_settings_menu() {
+                    div {
+                        class: "pro-popover pro-popover-settings anim-modal",
+                        style: "top:14px;bottom:auto;right:14px;",
+                        onclick: move |ev| ev.stop_propagation(),
+                        div { class: "pro-pop-head",
+                            span { class: "pro-pop-heading", "Pilih Server Streaming" }
+                            button {
+                                class: "pro-step-reset",
+                                onclick: move |_| show_settings_menu.set(false),
+                                SvgIcon { path: ICON_CLOSE, size: 13 }
+                            }
+                        }
+                        div { class: "pro-pop-section", style: "max-height:240px;",
+                            for p in EmbedProviderId::ALL {
+                                {
+                                    let h = provider_health.iter().find(|x| x.provider == p).copied();
+                                    let offset_key_for_p = AppState::subtitle_offset_key(&item, p);
+                                    let is_multi_audio = matches!(p, EmbedProviderId::Embedwave | EmbedProviderId::Vidfast);
+                                    rsx! {
+                                        button {
+                                            key: "fsrv-{p.as_str()}",
+                                            class: if p == provider { "pro-pop-item active" } else { "pro-pop-item" },
+                                            onclick: move |_| {
+                                                state.active_provider.set(p);
+                                                state.cinema_bridge_ready.set(false);
+                                                state.cinema_native_subs.set(Vec::new());
+                                                state.cinema_audio_tracks.set(Vec::new());
+                                                state.cinema_provider_has_sub.set(p.has_builtin_subtitles());
+                                                state.cinema_captured_vtt_cues.set(Vec::new());
+                                                state.cinema_captured_vtt_url.set(None);
+                                                state.cinema_hls_source.set(None);
+                                                state.cinema_hls_playlist_cache.set(None);
+                                                state.cinema_hls_failed.set(false);
+                                                state.cinema_sub_scale.set(1.0);
+                                                let mut next_prefs = (state.prefs)();
+                                                next_prefs.preferred_provider = p;
+                                                let cached_off = next_prefs.subtitle_offsets.get(&offset_key_for_p).copied();
+                                                state.cinema_sub_offset_sec.set(cached_off.unwrap_or(0.0));
+                                                state.cinema_auto_sync_locked.set(cached_off.is_some());
+                                                state.cinema_ai_sync_busy.set(false);
+                                                state.cinema_ai_sync_attempts.set(0);
+                                                state.cinema_ai_sync_cooldown_until_ms.set(0);
+                                                if p.has_builtin_subtitles() && next_prefs.prefer_provider_subtitles {
+                                                    state.selected_sub_id.set(None);
+                                                    state.active_sub_cues.set(Vec::new());
+                                                }
+                                                state.save_prefs(next_prefs);
+                                                show_settings_menu.set(false);
+                                            },
+                                            div { style: "display:flex;align-items:center;gap:7px;min-width:0;",
+                                                span { class: "truncate", "{p.display_name()}" }
+                                                if is_multi_audio {
+                                                    span { style: "font-size:10px;color:var(--accent);font-weight:500;flex-shrink:0;",
+                                                        if p == EmbedProviderId::Embedwave { "Multi-Audio" } else { "Sub Lengkap" }
+                                                    }
+                                                }
+                                                if p == provider {
+                                                    span { class: "pro-pop-check", SvgIcon { path: ICON_CHECK, size: 12 } }
+                                                }
+                                            }
+                                            span { class: "pro-latency-meta tnum",
+                                                if let Some(health) = h {
+                                                    if let Some(ms) = health.ping_ms {
+                                                        "{ms} ms"
+                                                    } else {
+                                                        "Lambat"
+                                                    }
+                                                } else {
+                                                    "—"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -2859,6 +3050,125 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
 
                                 div { class: "pro-pop-divider" }
 
+                                // 3b. Audio / Dub Language & Internal Server Track Switcher
+                                //     Exposes EmbedWave Multi-Lang ("Original Audio : 1080p", "Hindi dub", etc.),
+                                //     VidFast/VidCore internal servers, and quick 1-click "Audio Asli (Multi-Audio)" switch!
+                                {
+                                    let orig_lang_label = match watch_detail
+                                        .as_ref()
+                                        .and_then(|d| d.original_language.as_deref())
+                                    {
+                                        Some("ko") => Some("Audio Asli · Korea"),
+                                        Some("ja") => Some("Audio Asli · Jepang"),
+                                        Some("zh" | "cn") => Some("Audio Asli · Mandarin"),
+                                        Some("th") => Some("Audio Asli · Thailand"),
+                                        Some("id") => Some("Audio Asli · Indonesia"),
+                                        Some("es") => Some("Audio Asli · Spanyol"),
+                                        Some("fr") => Some("Audio Asli · Prancis"),
+                                        Some("de") => Some("Audio Asli · Jerman"),
+                                        Some("en") => Some("Audio Asli · Inggris"),
+                                        _ => None,
+                                    };
+                                    let is_non_en_original = watch_detail
+                                        .as_ref()
+                                        .and_then(|d| d.original_language.as_deref())
+                                        .is_some_and(|l| !l.eq_ignore_ascii_case("en") && !l.eq_ignore_ascii_case("hi"));
+                                    let offset_key_ew = AppState::subtitle_offset_key(&item, EmbedProviderId::Embedwave);
+                                    rsx! {
+                                        div { class: "pro-pop-group",
+                                            div { class: "pro-pop-label-row", style: "justify-content:space-between;",
+                                                div { style: "display:flex;align-items:center;gap:6px;",
+                                                    SvgIcon { path: ICON_VOLUME, size: 13 }
+                                                    span {
+                                                        if audio_tracks.iter().any(|a| a.kind == "server") {
+                                                            "Audio & Sumber ({provider.display_name()})"
+                                                        } else {
+                                                            "Audio / Bahasa"
+                                                        }
+                                                    }
+                                                }
+                                                if let Some(ol) = orig_lang_label {
+                                                    span { style: "font-size:10.5px;color:rgba(255,255,255,0.48);", "{ol}" }
+                                                }
+                                            }
+                                            if !audio_tracks.is_empty() {
+                                                div { class: "pro-pop-section", style: "max-height:112px;",
+                                                    for aud in audio_tracks.iter() {
+                                                        {
+                                                            let aid = aud.id.clone();
+                                                            let albl = aud.label.clone();
+                                                            let akind = aud.kind.clone();
+                                                            let is_act = aud.active;
+                                                            rsx! {
+                                                                button {
+                                                                    key: "aud-{aid}",
+                                                                    class: if is_act { "pro-pop-item active" } else { "pro-pop-item" },
+                                                                    onclick: move |_| {
+                                                                        state.cinema_select_audio_track(&aid, &albl, &akind);
+                                                                        state.show_toast(format!("Audio: {albl}"));
+                                                                        show_settings_menu.set(false);
+                                                                    },
+                                                                    span { class: "truncate", "{aud.label}" }
+                                                                    if is_act {
+                                                                        span { class: "pro-pop-check", SvgIcon { path: ICON_CHECK, size: 12 } }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if provider != EmbedProviderId::Embedwave && is_non_en_original {
+                                                button {
+                                                    class: "pro-pop-item",
+                                                    style: "background:rgba(255,255,255,0.06);",
+                                                    onclick: move |_| {
+                                                        state.active_provider.set(EmbedProviderId::Embedwave);
+                                                        state.cinema_bridge_ready.set(false);
+                                                        state.cinema_native_subs.set(Vec::new());
+                                                        state.cinema_audio_tracks.set(Vec::new());
+                                                        state.cinema_provider_has_sub.set(EmbedProviderId::Embedwave.has_builtin_subtitles());
+                                                        state.cinema_captured_vtt_cues.set(Vec::new());
+                                                        state.cinema_captured_vtt_url.set(None);
+                                                        state.cinema_hls_source.set(None);
+                                                        state.cinema_hls_playlist_cache.set(None);
+                                                        state.cinema_hls_failed.set(false);
+                                                        state.cinema_sub_scale.set(1.0);
+                                                        let mut next_prefs = (state.prefs)();
+                                                        let cached_off = next_prefs.subtitle_offsets.get(&offset_key_ew).copied();
+                                                        state.cinema_sub_offset_sec.set(cached_off.unwrap_or(0.0));
+                                                        state.cinema_auto_sync_locked.set(cached_off.is_some());
+                                                        state.cinema_ai_sync_busy.set(false);
+                                                        state.cinema_ai_sync_attempts.set(0);
+                                                        state.cinema_ai_sync_cooldown_until_ms.set(0);
+                                                        // Auto-enable Indonesian OpenSubtitles when switching to EmbedWave!
+                                                        if (state.selected_sub_id)().is_none()
+                                                            && let Some(ext_indo) = (state.external_subs)()
+                                                                .into_iter()
+                                                                .find(|t| t.language_code.eq_ignore_ascii_case("id"))
+                                                                .or_else(|| (state.external_subs)().into_iter().next())
+                                                        {
+                                                            let tmdb = (state.tmdb)();
+                                                            state.selected_sub_id.set(Some(ext_indo.id));
+                                                            spawn(async move {
+                                                                let parsed = tmdb.download_subtitle_cues(&ext_indo.url).await;
+                                                                state.active_sub_cues.set(parsed);
+                                                            });
+                                                        }
+                                                        next_prefs.preferred_provider = EmbedProviderId::Embedwave;
+                                                        state.save_prefs(next_prefs);
+                                                        state.show_toast("Beralih ke EmbedWave (Audio Asli Multi-Bahasa)");
+                                                        show_settings_menu.set(false);
+                                                    },
+                                                    span { class: "truncate", "Dub salah? Pakai EmbedWave (Audio Asli)" }
+                                                    span { style: "font-size:11px;color:var(--accent);font-weight:600;flex-shrink:0;", "Pindah" }
+                                                }
+                                            }
+                                        }
+                                        div { class: "pro-pop-divider" }
+                                    }
+                                }
+
                                 // 4. Streaming Server Switcher with Live Tabular Latency (Zero Emoji!)
                                 div { class: "pro-pop-group",
                                     div { class: "pro-pop-label-row",
@@ -2871,6 +3181,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                                 let h = provider_health.iter().find(|x| x.provider == p).copied();
                                                 let is_fastest = fastest_alt.is_some_and(|f| f.provider == p);
                                                 let offset_key_for_p = AppState::subtitle_offset_key(&item, p);
+                                                let is_multi_audio = p == EmbedProviderId::Embedwave;
                                                 rsx! {
                                                     button {
                                                         key: "srv-{p.as_str()}",
@@ -2878,6 +3189,8 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                                         onclick: move |_| {
                                                             state.active_provider.set(p);
                                                             state.cinema_bridge_ready.set(false);
+                                                            state.cinema_native_subs.set(Vec::new());
+                                                            state.cinema_audio_tracks.set(Vec::new());
                                                             state.cinema_provider_has_sub.set(p.has_builtin_subtitles());
                                                             state.cinema_captured_vtt_cues.set(Vec::new());
                                                             state.cinema_captured_vtt_url.set(None);
@@ -2899,12 +3212,28 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                                             if p.has_builtin_subtitles() && next_prefs.prefer_provider_subtitles {
                                                                 state.selected_sub_id.set(None);
                                                                 state.active_sub_cues.set(Vec::new());
+                                                            } else if !p.has_builtin_subtitles()
+                                                                && (state.selected_sub_id)().is_none()
+                                                                && let Some(ext_indo) = (state.external_subs)()
+                                                                    .into_iter()
+                                                                    .find(|t| t.language_code.eq_ignore_ascii_case("id"))
+                                                                    .or_else(|| (state.external_subs)().into_iter().next())
+                                                            {
+                                                                let tmdb = (state.tmdb)();
+                                                                state.selected_sub_id.set(Some(ext_indo.id));
+                                                                spawn(async move {
+                                                                    let parsed = tmdb.download_subtitle_cues(&ext_indo.url).await;
+                                                                    state.active_sub_cues.set(parsed);
+                                                                });
                                                             }
                                                             state.save_prefs(next_prefs);
                                                             show_settings_menu.set(false);
                                                         },
                                                         div { style: "display:flex;align-items:center;gap:7px;min-width:0;",
                                                             span { class: "truncate", "{p.display_name()}" }
+                                                            if is_multi_audio {
+                                                                span { style: "font-size:10px;color:var(--accent);font-weight:500;flex-shrink:0;", "Multi-Audio" }
+                                                            }
                                                             if p == provider {
                                                                 span { class: "pro-pop-check", SvgIcon { path: ICON_CHECK, size: 12 } }
                                                             }
@@ -3517,6 +3846,18 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                 }
                             }
                             div { class: "cw-side-list",
+                                if watch_episodes.is_empty() {
+                                    if watch_episodes_loading {
+                                        div { style: "padding:14px 4px;color:var(--muted-ink);font-size:12.5px;display:flex;align-items:center;gap:8px;",
+                                            div { class: "spinner", style: "width:13px;height:13px;" }
+                                            span { "Memuat daftar episode..." }
+                                        }
+                                    } else {
+                                        div { style: "padding:14px 4px;color:var(--muted-ink);font-size:12.5px;",
+                                            "Daftar episode belum tersedia di katalog TMDB."
+                                        }
+                                    }
+                                }
                                 for ep in watch_episodes.iter() {
                                     {
                                         let is_cur = item.season == ep.season_number && item.episode == ep.episode_number;

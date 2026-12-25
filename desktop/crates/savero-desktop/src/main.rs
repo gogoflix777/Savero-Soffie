@@ -188,6 +188,7 @@ fn main() {
     fit: 'contain',
     nativeChrome: false,
     nativeSubs: [],
+    audioTracks: [],
     capturedSub: null,
     capturedHls: null,
     audioClip: null,
@@ -220,7 +221,9 @@ fn main() {
       fit: 'contain',
       nativeChrome: false,
       nativeSubs: [],
+      audioTracks: [],
       capturedSub: null,
+      capturedHls: null,
       audioClip: null,
       audioClipError: null,
       osFullscreen: null,
@@ -316,6 +319,8 @@ fn main() {
       broadcastToCinemaFrames([{{ __savero_ctrl: true, action: 'hudVisible', value: !!value }}]);
     }} else if (action === 'setNativeSub') {{
       broadcastToCinemaFrames([{{ __savero_ctrl: true, action: 'setNativeSub', value: value }}]);
+    }} else if (action === 'setAudioTrack') {{
+      broadcastToCinemaFrames([{{ __savero_ctrl: true, action: 'setAudioTrack', value: value }}]);
     }} else if (action === 'autoSyncMode') {{
       broadcastToCinemaFrames([{{ __savero_ctrl: true, action: 'autoSyncMode', value: value }}]);
     }} else if (action === 'captureAudioClip') {{
@@ -352,7 +357,7 @@ fn main() {
 
       // Priority 1: Direct Native Subframe Video Bridge telemetry
       if (data.__saveroBridge) {{
-        if (data.ready) st.bridgeReady = true;
+        if (typeof data.ready === 'boolean') st.bridgeReady = data.ready;
         if (typeof data.t === 'number' && isFinite(data.t) && data.t >= 0) {{
           if (Math.abs(data.t - st.t) > 0.04) {{
             st.lastProgressMs = now;
@@ -382,6 +387,9 @@ fn main() {
         if (Array.isArray(data.nativeSubs)) {{
           st.nativeSubs = data.nativeSubs;
           if (data.nativeSubs.length > 0) st.providerHasSub = true;
+        }}
+        if (Array.isArray(data.audioTracks)) {{
+          st.audioTracks = data.audioTracks;
         }}
         if (data.capturedSub && typeof data.capturedSub.text === 'string' && data.capturedSub.text.length > 20) {{
           st.capturedSub = data.capturedSub;
@@ -622,7 +630,13 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
   var lastTagMs = 0;
   var tagTimer = null;
   var lastSubsSig = '';
+  var lastAudioSig = '';
+  var discoveredAudioTracks = [];
+  var audioScanDone = false;
+  var audioScanBusy = false;
+  var activeAudioId = '';
   var autoSubAttempted = false;
+  var autoPlayAttempted = false;
   var activeSubOverride = null; // { index, label } while provider async switches
   var externalSubActive = false;
   var seenSubUrls = {};
@@ -837,7 +851,12 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       'html.savero-pro-hud .jw-controls, html.savero-pro-hud .jw-controls-backdrop,',
       'html.savero-pro-hud .vjs-control-bar, html.savero-pro-hud .vjs-big-play-button,',
       'html.savero-pro-hud .plyr__controls, html.savero-pro-hud .plyr__control--overlaid,',
+      'html.savero-pro-hud .cinematic-pill, html.savero-pro-hud .cinematic-play-button, html.savero-pro-hud .wrapper-theme-control,',
+      'html.savero-pro-hud .emb-btn, html.savero-pro-hud [class*="vds-controls"], html.savero-pro-hud media-controls,',
       'html.savero-pro-hud [data-savero-hidden-ui="1"] {',
+      '  opacity: 0 !important; visibility: hidden !important; pointer-events: none !important;',
+      '}',
+      'html.savero-wrapper-quiet header, html.savero-wrapper-quiet .emb-btn, html.savero-wrapper-quiet [class*="emb-"], html.savero-wrapper-quiet [data-savero-hidden-ui="1"] {',
       '  opacity: 0 !important; visibility: hidden !important; pointer-events: none !important;',
       '}',
       // Authentic Netflix Indonesian/Web Default Subtitle Styling on provider native subtitles:
@@ -1033,7 +1052,6 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
           var txt = (el.innerText || el.textContent || '').trim().toLowerCase();
           if (!txt || txt.length > 48) continue;
           if (txt === want) {
-            // Prefer the outer clickable row container (hasSvg or MuiBox row)
             if (el.querySelector && el.querySelector('svg')) { exact = el; break; }
             if (!exact) exact = el;
           } else if (want === 'indonesian' && txt.indexOf('indones') !== -1 && !partial) {
@@ -1043,7 +1061,6 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
         return exact || partial;
       };
 
-      // Open VidFast subtitle menu invisibly (hidden by CSS), click target row, then close!
       subBtn.click();
       setTimeout(function() {
         var item = findItem();
@@ -1067,6 +1084,77 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
     }
   }
 
+  function clickVidLinkSubtitleByLabel(targetLabel) {
+    try {
+      var capBtn = document.getElementById('media-menu-button-1') || document.getElementById('media-menu-button-5');
+      if (!capBtn) return false;
+      var want = String(targetLabel || 'Off').trim().toLowerCase();
+      capBtn.click();
+      setTimeout(function() {
+        var radios = document.querySelectorAll('[role="menuitemradio"]');
+        var hit = null;
+        for (var i = 0; i < radios.length; i++) {
+          var txt = (radios[i].textContent || '').trim().toLowerCase();
+          if (!txt) continue;
+          if (txt === want || (want === 'indonesian' && txt.indexOf('indones') !== -1)) {
+            hit = radios[i];
+            break;
+          }
+        }
+        if (hit) hit.click();
+        setTimeout(function() {
+          try { capBtn.click(); } catch (e) {}
+          setTimeout(function() {
+            activeSubOverride = null;
+            if (attachedVideo) postTelemetry(attachedVideo);
+          }, 220);
+        }, 120);
+      }, 150);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function clickNxshaSubtitleByLabel(targetLabel) {
+    try {
+      var pills = document.querySelectorAll('button.cinematic-pill');
+      var subPill = null;
+      for (var i = 0; i < pills.length; i++) {
+        var t = ((pills[i].textContent || '') + ' ' + (pills[i].getAttribute('aria-label') || '') + ' ' + (pills[i].title || '')).toLowerCase();
+        if (t.indexOf('subtitle') !== -1) { subPill = pills[i]; break; }
+      }
+      if (!subPill) return false;
+      var want = String(targetLabel || 'Off').trim().toLowerCase();
+      subPill.click();
+      setTimeout(function() {
+        var btns = document.querySelectorAll('button, [role="menuitem"], [role="option"]');
+        var hit = null;
+        for (var j = 0; j < btns.length; j++) {
+          var cls = String(btns[j].className || '');
+          if (cls.indexOf('cinematic-pill') !== -1) continue;
+          var txt = (btns[j].textContent || '').trim().toLowerCase();
+          if (!txt || txt.length > 42) continue;
+          if (txt === want || (want === 'indonesian' && txt.indexOf('indones') !== -1)) {
+            hit = btns[j];
+            break;
+          }
+        }
+        if (hit) hit.click();
+        setTimeout(function() {
+          try { subPill.click(); } catch (e) {}
+          setTimeout(function() {
+            activeSubOverride = null;
+            if (attachedVideo) postTelemetry(attachedVideo);
+          }, 250);
+        }, 130);
+      }, 180);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function selectSubtitleTrack(v, idx, labelHint) {
     if (!v) return;
     var tt = v.textTracks || [];
@@ -1077,11 +1165,13 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
     if (idx < 0) label = 'Off';
     activeSubOverride = { index: idx, label: label };
 
-    // 1. VidFast React subtitle menu bridge (actually loads & renders VTT into .vf-subtitles!)
-    var usedVidFast = clickVidFastSubtitleByLabel(label);
+    // 1. Provider-specific React subtitle menu bridges (actually fetches & renders VTT!)
+    var handled = clickVidFastSubtitleByLabel(label)
+      || clickVidLinkSubtitleByLabel(label)
+      || clickNxshaSubtitleByLabel(label);
 
-    // 2. Standard HTML5 <video>.textTracks fallback for VidLink / VidCore / VidSrc
-    if (!usedVidFast) {
+    // 2. Standard HTML5 <video>.textTracks fallback for VidCore / VidSrc / 2Embed
+    if (!handled) {
       try {
         for (var ti = 0; ti < tt.length; ti++) {
           tt[ti].mode = (ti === idx) ? 'showing' : 'disabled';
@@ -1091,6 +1181,270 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
         activeSubOverride = null;
         postTelemetry(v);
       }, 150);
+    }
+  }
+
+  // =========================================================================
+  // UNIVERSAL AUDIO / DUB & INTERNAL SERVER DISCOVERY + SWITCHER
+  // Supports:
+  // 1) EmbedWave / Nxsha Multi-Lang ("Original Audio : 1080p FHD", "Hindi dub", etc.)
+  // 2) VidFast internal servers ("vRapid", "vBlaze", "Cobra", "Bravo", "Delta")
+  // 3) VidCore internal servers ("Supreme", "Prime", "Super", "Class")
+  // 4) VidLink Vidstack Audio menu + HTML5 <video>.audioTracks / Video.js audioTracks
+  // =========================================================================
+  function guessAudioLang(label) {
+    var l = String(label || '').toLowerCase();
+    if (l.indexOf('original') !== -1) return 'orig';
+    if (l.indexOf('korean') !== -1 || l.indexOf('kor') !== -1) return 'ko';
+    if (l.indexOf('japanese') !== -1 || l.indexOf('jpn') !== -1) return 'ja';
+    if (l.indexOf('indones') !== -1) return 'id';
+    if (l.indexOf('english') !== -1 || l === 'eng') return 'en';
+    if (l.indexOf('hindi') !== -1) return 'hi';
+    if (l.indexOf('tamil') !== -1) return 'ta';
+    if (l.indexOf('telugu') !== -1) return 'te';
+    if (l.indexOf('arabic') !== -1) return 'ar';
+    if (l.indexOf('french') !== -1) return 'fr';
+    if (l.indexOf('spanish') !== -1) return 'es';
+    if (l.indexOf('tagalog') !== -1 || l.indexOf('filipino') !== -1) return 'tl';
+    return '';
+  }
+
+  function findNxshaSourcePill() {
+    var pills = document.querySelectorAll('button.cinematic-pill');
+    for (var i = 0; i < pills.length; i++) {
+      var txt = (pills[i].textContent || '').trim().toLowerCase();
+      if (!txt) continue;
+      if (txt.indexOf('original') !== -1 || txt.indexOf('dub') !== -1 || txt.indexOf('audio') !== -1 || txt.indexOf('sub') !== -1) {
+        if (txt.indexOf('subtitle') === -1 && txt.indexOf('auto') === -1) return pills[i];
+      }
+    }
+    return pills.length >= 2 ? pills[0] : null;
+  }
+
+  function scanProviderAudioSources(v) {
+    if (audioScanBusy) return;
+    audioScanBusy = true;
+    try {
+      // A. EmbedWave / Nxsha Multi-Lang Source Pill
+      var nxPill = findNxshaSourcePill();
+      if (nxPill) {
+        var curPillText = (nxPill.textContent || '').trim().replace(/\.\.\.$/, '').toLowerCase();
+        nxPill.click();
+        setTimeout(function() {
+          try {
+            var btns = document.querySelectorAll('button, [role="menuitem"], [role="option"]');
+            var found = [];
+            var seen = {};
+            for (var i = 0; i < btns.length; i++) {
+              var b = btns[i];
+              var cls = String(b.className || '');
+              if (cls.indexOf('cinematic-pill') !== -1 || cls.indexOf('vjs-') !== -1) continue;
+              var t = (b.textContent || '').trim().replace(/\s+/g, ' ').replace(/(\d+p)(FHD|HD|UHD|4K)\b/g, '$1 $2');
+              if (!t || t.length < 4 || t.length > 56) continue;
+              var tl = t.toLowerCase();
+              if (tl === 'audio track' || tl === 'audio' || tl === 'subtitles' || tl === 'captions') continue;
+              if (t.indexOf(':') === -1 && tl.indexOf('dub') === -1 && tl.indexOf('original audio') === -1) continue;
+              if (seen[tl]) continue;
+              seen[tl] = 1;
+              var isAct = activeAudioId
+                ? (activeAudioId === ('nx:' + found.length))
+                : (curPillText.length >= 4 && tl.indexOf(curPillText.slice(0, 8)) === 0);
+              found.push({
+                id: 'nx:' + found.length,
+                label: t,
+                lang: guessAudioLang(t),
+                active: isAct,
+                kind: 'source'
+              });
+            }
+            try { nxPill.click(); } catch (e) {}
+            if (found.length > 0) {
+              if (!found.some(function(x) { return x.active; })) found[0].active = true;
+              discoveredAudioTracks = found;
+              audioScanDone = true;
+              if (attachedVideo) postTelemetry(attachedVideo);
+            }
+          } catch (e) {}
+          audioScanBusy = false;
+        }, 380);
+        return;
+      }
+
+      // B. VidFast Server Picker (vRapid, vBlaze, Cobra, Bravo, Delta)
+      var vfSrv = document.querySelector('.vf-server-button');
+      if (vfSrv) {
+        var wasOpen = vfSrv.getAttribute('aria-expanded') === 'true';
+        if (!wasOpen) vfSrv.click();
+        setTimeout(function() {
+          try {
+            var menu = document.querySelector('.vf-picker-popup [data-vf-menu], .vf-picker-popup .vf-menu');
+            var found = [];
+            if (menu && menu.children) {
+              for (var i = 0; i < menu.children.length; i++) {
+                var row = menu.children[i];
+                var divs = row.querySelectorAll('div');
+                var parts = [];
+                for (var d = 0; d < divs.length; d++) {
+                  if (divs[d].children.length === 0) {
+                    var tx = (divs[d].textContent || '').trim();
+                    if (tx) parts.push(tx);
+                  }
+                }
+                var name = parts[0] || (row.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 28);
+                var desc = parts[1] || '';
+                if (!name) continue;
+                var label = desc ? (name + ' · ' + desc.replace(/\?$/, '')) : name;
+                var id = 'vfsrv:' + i;
+                found.push({
+                  id: id,
+                  label: label,
+                  lang: guessAudioLang(label),
+                  active: activeAudioId ? (activeAudioId === id) : (i === 0),
+                  kind: 'server'
+                });
+              }
+            }
+            if (!wasOpen) {
+              try { vfSrv.click(); } catch (e) {}
+            }
+            if (found.length > 0) {
+              discoveredAudioTracks = found;
+              audioScanDone = true;
+              if (attachedVideo) postTelemetry(attachedVideo);
+            }
+          } catch (e) {}
+          audioScanBusy = false;
+        }, 260);
+        return;
+      }
+
+      // C. VidCore Server Picker (Supreme, Prime, Super, Class)
+      var vcSrv = document.querySelector('.ui-recovery-servers, [aria-label="Servers"]');
+      if (vcSrv) {
+        vcSrv.click();
+        setTimeout(function() {
+          try {
+            var btns = document.querySelectorAll('button');
+            var found = [];
+            for (var i = 0; i < btns.length; i++) {
+              var tx = (btns[i].textContent || '').trim().replace(/\s+/g, ' ');
+              if (!tx || tx.length > 52) continue;
+              if (tx.toLowerCase().indexOf('original audio') !== -1 || tx.toLowerCase().indexOf('dub') !== -1) {
+                var id = 'vcsrv:' + found.length;
+                found.push({
+                  id: id,
+                  label: tx,
+                  lang: guessAudioLang(tx),
+                  active: activeAudioId ? (activeAudioId === id) : (found.length === 0),
+                  kind: 'server'
+                });
+              }
+            }
+            if (found.length > 0) {
+              discoveredAudioTracks = found;
+              audioScanDone = true;
+              if (attachedVideo) postTelemetry(attachedVideo);
+            }
+          } catch (e) {}
+          audioScanBusy = false;
+        }, 260);
+        return;
+      }
+
+      // D. HTML5 <video>.audioTracks / Video.js audioTracks fallback
+      var tracksOut = [];
+      if (v && v.audioTracks && v.audioTracks.length > 1) {
+        for (var a = 0; a < v.audioTracks.length; a++) {
+          var at = v.audioTracks[a];
+          tracksOut.push({
+            id: 'html5:' + a,
+            label: at.label || at.language || ('Audio ' + (a + 1)),
+            lang: at.language || guessAudioLang(at.label),
+            active: !!at.enabled,
+            kind: 'audio'
+          });
+        }
+      }
+      if (tracksOut.length > 0) {
+        discoveredAudioTracks = tracksOut;
+        audioScanDone = true;
+      }
+    } catch (e) {}
+    audioScanBusy = false;
+  }
+
+  function selectProviderAudioSource(v, payload) {
+    if (!payload) return;
+    var targetId = String(payload.id || '');
+    var targetLabel = String(payload.label || '').trim().toLowerCase();
+    activeAudioId = targetId;
+    for (var i = 0; i < discoveredAudioTracks.length; i++) {
+      discoveredAudioTracks[i].active = (discoveredAudioTracks[i].id === targetId);
+    }
+    lastAudioSig = '';
+
+    // 1. EmbedWave / Nxsha Multi-Lang source click
+    if (targetId.indexOf('nx:') === 0) {
+      var nxPill = findNxshaSourcePill();
+      if (nxPill) {
+        nxPill.click();
+        setTimeout(function() {
+          var btns = document.querySelectorAll('button, [role="menuitem"], [role="option"]');
+          var hit = null;
+          for (var j = 0; j < btns.length; j++) {
+            var cls = String(btns[j].className || '');
+            if (cls.indexOf('cinematic-pill') !== -1) continue;
+            var tx = (btns[j].textContent || '').trim().replace(/\s+/g, ' ').replace(/(\d+p)(FHD|HD|UHD|4K)\b/g, '$1 $2').toLowerCase();
+            if (tx && tx === targetLabel) { hit = btns[j]; break; }
+          }
+          if (hit) hit.click();
+          else try { nxPill.click(); } catch (e) {}
+          setTimeout(function() { if (attachedVideo) postTelemetry(attachedVideo); }, 350);
+        }, 220);
+      }
+      return;
+    }
+
+    // 2. VidFast internal server switch
+    if (targetId.indexOf('vfsrv:') === 0) {
+      var srvIdx = parseInt(targetId.slice(6), 10);
+      var vfBtn = document.querySelector('.vf-server-button');
+      if (vfBtn && isFinite(srvIdx)) {
+        if (vfBtn.getAttribute('aria-expanded') !== 'true') vfBtn.click();
+        setTimeout(function() {
+          var menu = document.querySelector('.vf-picker-popup [data-vf-menu], .vf-picker-popup .vf-menu');
+          var row = menu && menu.children && menu.children[srvIdx];
+          if (row) row.click();
+          else if (vfBtn.getAttribute('aria-expanded') === 'true') vfBtn.click();
+          seenHlsUrls = {};
+          seenSubUrls = {};
+          setTimeout(function() { if (attachedVideo) postTelemetry(attachedVideo); }, 500);
+        }, 240);
+      }
+      return;
+    }
+
+    // 3. VidCore internal server switch
+    if (targetId.indexOf('vcsrv:') === 0) {
+      var vcBtn = document.querySelector('.ui-recovery-servers, [aria-label="Servers"]');
+      if (vcBtn) vcBtn.click();
+      setTimeout(function() {
+        var btns = document.querySelectorAll('button');
+        for (var k = 0; k < btns.length; k++) {
+          var tx = (btns[k].textContent || '').trim().replace(/\s+/g, ' ').toLowerCase();
+          if (tx && tx === targetLabel) { btns[k].click(); break; }
+        }
+        setTimeout(function() { if (attachedVideo) postTelemetry(attachedVideo); }, 500);
+      }, 240);
+      return;
+    }
+
+    // 4. HTML5 <video>.audioTracks
+    if (targetId.indexOf('html5:') === 0 && v && v.audioTracks) {
+      var aIdx = parseInt(targetId.slice(6), 10);
+      for (var a = 0; a < v.audioTracks.length; a++) {
+        v.audioTracks[a].enabled = (a === aIdx);
+      }
     }
   }
 
@@ -1211,9 +1565,33 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
     }
   }
 
+  function hasProviderErrorOverlay() {
+    try {
+      var err = document.querySelector('.ui-server-error, .vc-wait.ui-server-error');
+      if (err) {
+        var cs = getComputedStyle(err);
+        if (cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) > 0.1) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
   function postTelemetry(v) {
     if (!v) return;
-    var ready = v.readyState >= 1 || (isFinite(v.duration) && v.duration > 0) || !v.paused;
+    // CRITICAL UNIVERSAL PROVIDER FIX:
+    // Only mark bridgeReady = true (which activates Pro HUD & .pro-stage-hit overlay) when `<video>`
+    // has ACTUALLY loaded playable media (`readyState >= 2` + `duration > 15s`, OR actively playing)
+    // AND no provider error/recovery overlay (like VidCore 404 Server Picker) is showing!
+    var hasPlayableMedia = (v.readyState >= 2 && isFinite(v.duration) && v.duration > 15)
+      || (!v.paused && v.currentTime > 0.15 && v.readyState >= 2);
+    var ready = hasPlayableMedia && !hasProviderErrorOverlay();
+
+    // Auto-kickstart paused-at-0 ready streams (e.g. VidLink loads readyState=4 paused at 0s!)
+    if (ready && v.paused && v.currentTime < 0.25 && !autoPlayAttempted) {
+      autoPlayAttempted = true;
+      try { v.play().catch(function(){}); } catch (e) {}
+    }
+
     if (ready && !nativeChromeForced) {
       ensureStyle();
       var firstAttach = !document.documentElement.classList.contains('savero-pro-hud');
@@ -1222,6 +1600,8 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       tagProviderChrome(firstAttach);
       if (firstAttach) {
         setTimeout(function() { maybeAutoSelectIndonesian(v); }, 650);
+        setTimeout(function() { if (!audioScanDone) scanProviderAudioSources(v); }, 950);
+        setTimeout(function() { if (!audioScanDone) scanProviderAudioSources(v); }, 2800);
         setTimeout(scanExistingSubResources, 600);
         setTimeout(scanExistingSubResources, 1800);
         setTimeout(scanExistingSubResources, 4500);
@@ -1229,6 +1609,8 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       if (!Object.keys(seenSubUrls).length) {
         extractActiveTrackCues(v);
       }
+    } else if (!ready) {
+      document.documentElement.classList.remove('savero-pro-hud');
     }
     var payload = {
       __saveroBridge: true,
@@ -1249,6 +1631,13 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       if (sig !== lastSubsSig) {
         lastSubsSig = sig;
         payload.nativeSubs = subs;
+      }
+    } catch (e) {}
+    try {
+      var asig = discoveredAudioTracks.map(function(a) { return a.id + ':' + (a.active ? '1' : '0'); }).join('|');
+      if (asig !== lastAudioSig) {
+        lastAudioSig = asig;
+        payload.audioTracks = discoveredAudioTracks;
       }
     } catch (e) {}
     try {
@@ -1303,7 +1692,8 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
     }
     if (d.action === 'toggleNativeChrome') {
       nativeChromeForced = !!d.value;
-      document.documentElement.classList.toggle('savero-pro-hud', !nativeChromeForced);
+      document.documentElement.classList.toggle('savero-pro-hud', !nativeChromeForced && !!attachedVideo);
+      document.documentElement.classList.toggle('savero-wrapper-quiet', !nativeChromeForced && !attachedVideo && !!document.querySelector('.emb-btn'));
       return;
     }
     if (d.action === 'subtitleStyle') {
@@ -1385,15 +1775,48 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
           selectSubtitleTrack(v, isFinite(idx) ? idx : -1, lbl);
         } catch (e) {}
         break;
+      case 'setAudioTrack':
+        try {
+          selectProviderAudioSource(v, d.value);
+        } catch (e) {}
+        break;
     }
     postTelemetry(v);
   });
+
+  // Hide floating outer-wrapper server bar on EmbedWave (`embedwave.cc`) when child iframe is playing
+  var wrapperAutoPlayTried = false;
+  function tryClickWrapperSplash() {
+    if (wrapperAutoPlayTried || attachedVideo) return;
+    // Auto-advance safe single-click splash gates on VidSrc.sh / VidSrc.mov / 2Embed / MultiEmbed
+    // ONLY when there is no Turnstile/CAPTCHA visible!
+    if (document.querySelector('iframe[src*="challenges.cloudflare.com"]')) return;
+    var splash = document.querySelector('#bigPlay.jw-bigplay, .playbtnx, .play-button');
+    if (splash) {
+      wrapperAutoPlayTried = true;
+      setTimeout(function() {
+        try { splash.click(); } catch (e) {}
+      }, 450);
+    }
+  }
 
   function scan() {
     var v = attachedVideo && document.contains(attachedVideo) ? attachedVideo : findVideo(document);
     if (v) {
       bindVideo(v);
       postTelemetry(v);
+    } else {
+      // Quietly hide EmbedWave's outer wrapper chrome ("SERVER Multi HD" / "EmbedWave" badge)
+      // once its child player iframe is mounted so our Pro HUD has 100% clean cinema borders!
+      if (!nativeChromeForced && document.querySelector('.emb-btn') && document.querySelector('iframe[src*="nxsha"], iframe[src*="cinesrc"], iframe[src*="videasy"]')) {
+        ensureStyle();
+        document.documentElement.classList.add('savero-wrapper-quiet');
+        var eb = document.querySelectorAll('.emb-btn, [class*="emb-"], a, span');
+        for (var k = 0; k < eb.length; k++) {
+          if (!eb[k].querySelector('iframe')) eb[k].setAttribute('data-savero-hidden-ui', '1');
+        }
+      }
+      tryClickWrapperSplash();
     }
   }
 

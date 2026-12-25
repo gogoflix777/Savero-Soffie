@@ -778,6 +778,7 @@ impl CinemaCatalogItem {
             poster_url: self.poster_url(),
             backdrop_url: self.backdrop_url(),
             logo_url: self.logo_url.clone(),
+            original_language: None,
             release_year: self.release_year,
             vote_average: self.vote_average,
             runtime_minutes: None,
@@ -826,6 +827,8 @@ pub struct CinemaTitleDetail {
     pub backdrop_url: Option<String>,
     #[serde(default)]
     pub logo_url: Option<String>,
+    #[serde(default)]
+    pub original_language: Option<String>,
     pub release_year: Option<i32>,
     pub vote_average: f64,
     pub runtime_minutes: Option<i32>,
