@@ -19,7 +19,7 @@ use crate::views::us_agenda::{AgendaWorkspaceView, SettingsWorkspaceView, UsWork
 use dioxus::prelude::*;
 use savero_backend::updater;
 use savero_core::embed_providers::{EmbedUrlOptions, build_embed_url};
-use savero_core::models::{CoupleProfile, DesktopTab, MusicPlayerSkin, format_mm_ss};
+use savero_core::models::{DesktopTab, MusicPlayerSkin, format_mm_ss};
 
 #[component]
 pub fn DesktopShell() -> Element {
@@ -786,9 +786,19 @@ fn CallOverlayModal() -> Element {
 fn CinemaPipMiniWindow(item: savero_core::models::CinemaPlaybackItem) -> Element {
     let mut state = use_context::<AppState>();
     let provider = (state.active_provider)();
-    let embed_url =
-        build_embed_url(provider, &item, &EmbedUrlOptions::default()).unwrap_or_default();
-    let _me = (state.profile)().unwrap_or(CoupleProfile::Savero);
+    let prefs = state.prefs.read();
+    let palette = prefs.theme.resolve();
+    let cur_sec = *state.cinema_current_sec.peek();
+    let opts = EmbedUrlOptions {
+        auto_play: true,
+        start_at_seconds: (cur_sec >= 1.0).then_some(cur_sec),
+        accent_hex: palette.accent.hex_bare(),
+        secondary_hex: palette.surface.hex_bare(),
+        subtitle_lang: prefs.auto_subtitle_lang.clone(),
+        preferred_quality: prefs.preferred_quality.clone(),
+        vidsrc_sh_mirror_index: 0,
+    };
+    let embed_url = build_embed_url(provider, &item, &opts).unwrap_or_default();
 
     rsx! {
         div { class: "nf-pip-window anim-modal",

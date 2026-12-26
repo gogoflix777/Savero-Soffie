@@ -733,6 +733,49 @@ impl AppState {
         });
     }
 
+    /// Broadcasts the current active playback session for Watch Together at the exact live
+    /// timestamp WITHOUT reloading the iframe or wiping subtitles/Danmaku!
+    pub fn broadcast_watch_together_open(mut self) {
+        let Some(item) = self.active_playback.peek().clone() else {
+            return;
+        };
+        let existing_sid = self.watch_together_session_id.peek().clone();
+        let sid = existing_sid.unwrap_or_else(|| {
+            let id = uuid::Uuid::new_v4().to_string();
+            self.watch_together_session_id.set(Some(id.clone()));
+            id
+        });
+        let (Some(prof), Some(rt)) = (
+            self.profile.peek().to_owned(),
+            self.realtime_handle.peek().clone(),
+        ) else {
+            return;
+        };
+        let pkt = WatchTogetherPacket {
+            session_id: sid,
+            action: "open".to_owned(),
+            media_type: item.media_type.as_str().to_owned(),
+            external_id: item.external_id(),
+            tmdb_id: item.tmdb_id,
+            imdb_id: item.imdb_id,
+            mal_id: item.mal_id,
+            title: item.title,
+            poster_path: item.poster_path,
+            season: item.season,
+            episode: item.episode,
+            provider_id: self.active_provider.peek().as_str().to_owned(),
+            position_sec: (*self.cinema_current_sec.peek()).max(0.0),
+            anchor_ms: chrono::Utc::now().timestamp_millis() as f64,
+            is_playing: !*self.cinema_is_paused.peek(),
+            reaction_emoji: None,
+            updated_by: prof.as_str().to_owned(),
+            sent_at_ms: chrono::Utc::now().timestamp_millis() as f64,
+        };
+        if let Ok(val) = serde_json::to_value(pkt) {
+            rt.send_broadcast("cinema_watch_sync", val);
+        }
+    }
+
     pub fn trigger_cinema_reaction(mut self, emoji: &str, broadcast: bool) {
         let id = chrono::Utc::now().timestamp_millis().unsigned_abs();
         let em = emoji.to_owned();

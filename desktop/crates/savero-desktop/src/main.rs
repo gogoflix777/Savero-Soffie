@@ -65,6 +65,34 @@ fn main() {
         )
         .init();
 
+    // Record any unexpected panic location & payload to `%LOCALAPPDATA%/SaveroSoffie/crash.log`
+    std::panic::set_hook(Box::new(|info| {
+        let loc = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "unknown".to_owned());
+        let msg = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_owned()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "non-string panic payload".to_owned()
+        };
+        let line = format!(
+            "[{}] PANIC at {}: {}\n",
+            chrono::Utc::now().to_rfc3339(),
+            loc,
+            msg
+        );
+        eprintln!("{line}");
+        let log_path = storage::app_data_dir().join("crash.log");
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
+    }));
+
     let config = AppConfig::load();
     let ytm = YouTubeMusicClient::new();
     let assets_dir = resolve_assets_dir();
@@ -814,26 +842,38 @@ fn main() {
     dioxus::LaunchBuilder::desktop().with_cfg(cfg).launch(app);
 }
 
-/// True OS Fullscreen helper: un-maximizes first on Windows so `WS_MAXIMIZE` never clamps
-/// the window above the Windows taskbar, guaranteeing 100% monitor-edge coverage!
-pub fn apply_os_fullscreen(enable: bool) {
+/// True OS Fullscreen helper operating directly on a `tao::window::Window` so it is 100% safe
+/// to call from both Dioxus UI handlers AND native WebView2 COM callbacks (outside Dioxus runtime).
+/// Un-maximizes first on Windows so `WS_MAXIMIZE` never clamps the window above the taskbar!
+pub fn apply_os_fullscreen_on_window(win: &dioxus_desktop::tao::window::Window, enable: bool) {
+    use dioxus_desktop::tao::window::Fullscreen;
     use std::sync::atomic::{AtomicBool, Ordering};
     static PRE_FS_MAXIMIZED: AtomicBool = AtomicBool::new(false);
 
-    let win = dioxus_desktop::window();
+    if win.fullscreen().is_some() == enable {
+        return;
+    }
+
     if enable {
         if win.is_maximized() {
             PRE_FS_MAXIMIZED.store(true, Ordering::SeqCst);
             win.set_maximized(false);
         }
-        win.set_fullscreen(true);
+        let monitor = win.current_monitor();
+        win.set_fullscreen(Some(Fullscreen::Borderless(monitor)));
         win.set_focus();
     } else {
-        win.set_fullscreen(false);
+        win.set_fullscreen(None);
         if PRE_FS_MAXIMIZED.swap(false, Ordering::SeqCst) {
             win.set_maximized(true);
         }
     }
+}
+
+/// True OS Fullscreen helper callable from inside Dioxus UI event handlers.
+pub fn apply_os_fullscreen(enable: bool) {
+    let ctx = dioxus_desktop::window();
+    apply_os_fullscreen_on_window(&ctx.window, enable);
 }
 
 /// Subframe Video Bridge injected cleanly into streaming provider iframes via official
@@ -2195,6 +2235,9 @@ unsafe fn trim_process_working_sets(
     }
 }
 
+#[cfg(target_os = "windows")]
+static KEEP_AUDIO_ALIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Hybrid WebView2 background lifecycle manager (strictly follows Microsoft WebView2 rules
 /// without ever mixing `TrySuspend` and `MemoryUsageTargetLevel` on the same cycle):
 /// - Minimized + idle (no music/call/active video) -> `SetIsVisible(false)` + `TrySuspend` + `K32EmptyWorkingSet`
@@ -2202,7 +2245,11 @@ unsafe fn trim_process_working_sets(
 /// - Restored -> instant `Resume()` / `SetIsVisible(true)` or `MemoryUsageTargetLevel::NORMAL`
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
-fn apply_webview2_background_mode(minimized: bool, keep_audio_alive: bool) {
+fn apply_webview2_background_mode(
+    win: &dioxus_desktop::DesktopContext,
+    minimized: bool,
+    keep_audio_alive: bool,
+) {
     use dioxus_desktop::wry::WebViewExtWindows;
     use std::sync::atomic::{AtomicU8, Ordering};
     use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -2227,7 +2274,6 @@ fn apply_webview2_background_mode(minimized: bool, keep_audio_alive: bool) {
         return;
     }
 
-    let win = dioxus_desktop::window();
     let webview = win.webview.webview();
     let controller = win.webview.controller();
     let env = win.webview.environment();
@@ -2276,8 +2322,10 @@ fn apply_webview2_background_mode(minimized: bool, keep_audio_alive: bool) {
                 if let Ok(wv3) = webview.cast::<ICoreWebView2_3>() {
                     let env_cb = env.clone();
                     let handler = TrySuspendCompletedHandler::create(Box::new(move |_, _| {
-                        // Trim physical working sets immediately after Chromium finishes freezing
-                        trim_process_working_sets(&env_cb);
+                        // Trim physical working sets ONLY if the window is still minimized
+                        if BG_STATE.load(Ordering::Acquire) == 2 {
+                            trim_process_working_sets(&env_cb);
+                        }
                         Ok(())
                     }));
                     if wv3.TrySuspend(&handler).is_err() {
@@ -2322,6 +2370,7 @@ fn install_webview2_native_hooks() {
     }
 
     let win = dioxus_desktop::window();
+    let tao_win = std::sync::Arc::clone(&win.window);
     let webview = win.webview.webview();
     let env = win.webview.environment();
 
@@ -2386,15 +2435,18 @@ fn install_webview2_native_hooks() {
         }));
         let _ = webview.add_WebResourceRequested(&req_handler, &mut req_token);
 
-        // 2. True OS Fullscreen sync covering the Windows Taskbar
+        // 2. True OS Fullscreen sync covering the Windows Taskbar.
+        // CRITICAL: WebView2 COM callbacks fire outside Dioxus's RuntimeGuard, so we MUST use
+        // our cloned `Arc<tao::window::Window>` and NEVER call `dioxus_desktop::window()` here!
         let mut fs_token: i64 = 0;
+        let fs_tao_win = std::sync::Arc::clone(&tao_win);
         let fs_handler = ContainsFullScreenElementChangedEventHandler::create(Box::new(
             move |sender, _| {
                 if let Some(wv) = sender {
                     let mut is_fs = BOOL(0);
                     if wv.ContainsFullScreenElement(&mut is_fs).is_ok() {
                         let fs = is_fs.as_bool();
-                        apply_os_fullscreen(fs);
+                        apply_os_fullscreen_on_window(&fs_tao_win, fs);
                         let sync_js = HSTRING::from(format!(
                             "window.__saveroOsFullscreenSync && window.__saveroOsFullscreenSync({});",
                             if fs { "true" } else { "false" }
@@ -2435,26 +2487,43 @@ fn app() -> Element {
 
     // Hybrid Smart Deep-Freeze when minimized: TrySuspend + EmptyWorkingSet if idle,
     // or MemoryUsageTargetLevel::LOW if music/call/video is actively playing.
+    // Uses a lock-free AtomicBool + captured DesktopContext so hot Win32 events NEVER borrow
+    // Dioxus signals or call `dioxus_desktop::window()` re-entrantly!
     #[cfg(target_os = "windows")]
-    dioxus_desktop::use_wry_event_handler(move |event, _| {
-        use dioxus_desktop::tao::event::{Event, WindowEvent};
-        let keep_audio_alive = *state.is_playing.peek()
-            || state.active_call.peek().is_some()
-            || (state.active_playback.peek().is_some() && !*state.cinema_is_paused.peek());
-        if let Event::WindowEvent { event, .. } = event {
-            match event {
-                WindowEvent::Resized(size) => {
-                    let minimized = (size.width == 0 && size.height == 0)
-                        || dioxus_desktop::window().is_minimized();
-                    apply_webview2_background_mode(minimized, keep_audio_alive);
+    {
+        use std::sync::atomic::Ordering;
+
+        use_effect(move || {
+            let active = (state.is_playing)()
+                || (state.active_call)().is_some()
+                || ((state.active_playback)().is_some() && !(state.cinema_is_paused)());
+            KEEP_AUDIO_ALIVE.store(active, Ordering::Relaxed);
+        });
+
+        let win_ctx = dioxus_desktop::window();
+        dioxus_desktop::use_wry_event_handler(move |event, _| {
+            use dioxus_desktop::tao::event::{Event, WindowEvent};
+            if let Event::WindowEvent { event, .. } = event {
+                match event {
+                    WindowEvent::Resized(size) => {
+                        if win_ctx.window.fullscreen().is_some() {
+                            apply_webview2_background_mode(&win_ctx, false, true);
+                            return;
+                        }
+                        let minimized =
+                            (size.width == 0 && size.height == 0) || win_ctx.is_minimized();
+                        let keep_audio = KEEP_AUDIO_ALIVE.load(Ordering::Relaxed);
+                        apply_webview2_background_mode(&win_ctx, minimized, keep_audio);
+                    }
+                    WindowEvent::Focused(true) if !win_ctx.is_minimized() => {
+                        let keep_audio = KEEP_AUDIO_ALIVE.load(Ordering::Relaxed);
+                        apply_webview2_background_mode(&win_ctx, false, keep_audio);
+                    }
+                    _ => {}
                 }
-                WindowEvent::Focused(true) if !dioxus_desktop::window().is_minimized() => {
-                    apply_webview2_background_mode(false, keep_audio_alive);
-                }
-                _ => {}
             }
-        }
-    });
+        });
+    }
 
     // Cold-launch restore DPAPI-encrypted session automatically (or debug preview fixture)
     use_effect(move || {
