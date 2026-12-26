@@ -438,6 +438,21 @@ pub fn MusicWorkspaceView() -> Element {
                                     span { style: "text-align:right;", "Durasi" }
                                     span {}
                                 }
+                                if searching() {
+                                    for si in 0..6 {
+                                        div { key: "skel-tr-{si}", class: "sp-track-row", style: "pointer-events:none;",
+                                            div { class: "skel-block", style: "width:16px;height:12px;border-radius:4px;margin:auto;" }
+                                            div { class: "skel-block", style: "width:38px;height:38px;border-radius:6px;" }
+                                            div { style: "display:flex;flex-direction:column;gap:5px;",
+                                                div { class: "skel-block", style: "width:66%;height:12px;border-radius:4px;" }
+                                                div { class: "skel-block", style: "width:40%;height:10px;border-radius:4px;" }
+                                            }
+                                            div { class: "skel-block", style: "width:54%;height:11px;border-radius:4px;" }
+                                            div { class: "skel-block", style: "width:32px;height:11px;border-radius:4px;" }
+                                            div {}
+                                        }
+                                    }
+                                }
                                 for (idx, tr) in display_tracks.iter().enumerate() {
                                     {
                                         let is_cur = current_track

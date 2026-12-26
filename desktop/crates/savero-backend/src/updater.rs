@@ -3,7 +3,6 @@
 
 use crate::error::{BackendError, BackendResult};
 use futures_util::StreamExt;
-use reqwest::Client;
 use savero_core::config::AppConfig;
 use savero_core::models::UpdateManifest;
 use semver::Version;
@@ -18,12 +17,13 @@ pub enum UpdateCheckOutcome {
 }
 
 pub async fn check_for_update(config: &AppConfig) -> BackendResult<UpdateCheckOutcome> {
-    let client = Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .user_agent(format!("SaveroSoffieDesktop/{}", config.app_version))
-        .build()?;
+    let client = crate::http_pool::shared_http_client();
 
-    let resp = client.get(config.update_manifest_url()).send().await?;
+    let resp = client
+        .get(config.update_manifest_url())
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await?;
     if !resp.status().is_success() {
         return Err(BackendError::Update(format!(
             "manifest tidak ditemukan (HTTP {})",
@@ -51,12 +51,13 @@ pub async fn download_and_verify_installer<F>(
 where
     F: FnMut(u8),
 {
-    let client = Client::builder()
-        .timeout(std::time::Duration::from_secs(300))
-        .user_agent("SaveroSoffieDesktop-Updater")
-        .build()?;
+    let client = crate::http_pool::shared_http_client();
 
-    let resp = client.get(&manifest.download_url).send().await?;
+    let resp = client
+        .get(&manifest.download_url)
+        .timeout(std::time::Duration::from_secs(300))
+        .send()
+        .await?;
     if !resp.status().is_success() {
         return Err(BackendError::Update(format!(
             "gagal mengunduh installer (HTTP {})",

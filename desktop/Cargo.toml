@@ -36,6 +36,7 @@ rand = "0.9"
 directories = "6.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+mimalloc = { version = "0.1", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "warn"
@@ -47,8 +48,8 @@ panic = "warn"
 todo = "warn"
 
 [profile.release]
-opt-level = "s"
-lto = "thin"
+opt-level = 3
+lto = "fat"
 codegen-units = 1
 strip = true
 panic = "abort"

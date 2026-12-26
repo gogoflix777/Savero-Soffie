@@ -59,24 +59,43 @@ const QUALITY_CHOICES: [(&str, &str); 4] = [
 pub fn CinemaWorkspaceView() -> Element {
     let mut state = use_context::<AppState>();
     let mut active_nav = use_signal(|| CinemaBrowseNav::All);
-    let mut hero_index = use_signal(|| 0usize);
-    let mut hero_paused = use_signal(|| false);
 
-    // CRITICAL: Keep all hooks BEFORE any conditional early returns so Dioxus hook order
-    // never shifts and background hero rotation never leaks duplicate tasks!
-    use_effect(move || {
-        spawn(async move {
-            loop {
-                tokio::time::sleep(std::time::Duration::from_secs(7)).await;
-                if !hero_paused()
-                    && (state.active_playback)().is_none()
-                    && (state.detail_modal)().is_none()
-                    && !(state.cinema_search_open)()
-                {
-                    hero_index.set((hero_index() + 1) % 5);
-                }
+    // Memoize recommendation scoring & Top 10 pool so UI toggles never re-run ranking math!
+    let recs_memo = use_memo(move || {
+        let tm = state.trending_movies.read();
+        let tv = state.trending_tv.read();
+        let cw = state.continue_watching.read();
+        let ml = state.my_list.read();
+        let mut pool = Vec::with_capacity(tm.len() + tv.len());
+        pool.extend(tm.iter().cloned());
+        pool.extend(tv.iter().cloned());
+        let preferred_genres: Vec<i32> = ml
+            .iter()
+            .flat_map(|m| m.genre_ids.iter().copied())
+            .collect();
+        rank_recommendations(&pool, &cw, &preferred_genres, 14)
+    });
+
+    let top10_memo = use_memo(move || {
+        let tm = state.trending_movies.read();
+        let tv = state.trending_tv.read();
+        let mut top10: Vec<CinemaCatalogItem> = Vec::with_capacity(10);
+        for i in 0..10 {
+            if let Some(m) = tm.get(i) {
+                top10.push(m.clone());
             }
-        });
+            if top10.len() >= 10 {
+                break;
+            }
+            if let Some(t) = tv.get(i) {
+                top10.push(t.clone());
+            }
+            if top10.len() >= 10 {
+                break;
+            }
+        }
+        top10.truncate(10);
+        top10
     });
 
     let active_playback = (state.active_playback)();
@@ -102,25 +121,17 @@ pub fn CinemaWorkspaceView() -> Element {
         return rsx! { CinemaFullDetailView { key: "det-{det.tmdb_id}", det } };
     }
 
-    let trending_movies = (state.trending_movies)();
-    let trending_tv = (state.trending_tv)();
-    let popular_anime = (state.popular_anime)();
-    let continue_watching = (state.continue_watching)();
-    let my_list = (state.my_list)();
-    let latest_comments = (state.latest_comments)();
+    let trending_movies = state.trending_movies.read();
+    let trending_tv = state.trending_tv.read();
+    let popular_anime = state.popular_anime.read();
+    let continue_watching = state.continue_watching.read();
+    let my_list = state.my_list.read();
+    let latest_comments = state.latest_comments.read();
     let selected_platform = (state.selected_platform_id)();
-    let platform_items = (state.platform_items)();
-    let artworks = (state.card_artworks)();
-
-    // Multi-signal "You May Also Like" recommendation ranking
-    let mut pool = Vec::with_capacity(trending_movies.len() + trending_tv.len());
-    pool.extend(trending_movies.iter().cloned());
-    pool.extend(trending_tv.iter().cloned());
-    let preferred_genres: Vec<i32> = my_list
-        .iter()
-        .flat_map(|m| m.genre_ids.iter().copied())
-        .collect();
-    let recs = rank_recommendations(&pool, &continue_watching, &preferred_genres, 14);
+    let platform_items = state.platform_items.read();
+    let artworks = state.card_artworks.read();
+    let recs = recs_memo.read();
+    let top10 = top10_memo.read();
 
     // Build 5-slide Hero Showcase pool
     let hero_slides: Vec<CinemaCatalogItem> = match active_nav() {
@@ -142,28 +153,6 @@ pub fn CinemaWorkspaceView() -> Element {
             list
         }
     };
-    let active_hero = hero_slides
-        .get(hero_index() % hero_slides.len().max(1))
-        .or_else(|| hero_slides.first())
-        .cloned();
-
-    // Top 10 Today pool (mix of top movies & TV)
-    let mut top10: Vec<CinemaCatalogItem> = Vec::with_capacity(10);
-    for i in 0..10 {
-        if let Some(m) = trending_movies.get(i) {
-            top10.push(m.clone());
-        }
-        if top10.len() >= 10 {
-            break;
-        }
-        if let Some(t) = trending_tv.get(i) {
-            top10.push(t.clone());
-        }
-        if top10.len() >= 10 {
-            break;
-        }
-    }
-    top10.truncate(10);
 
     let open_detail = move |item: CinemaCatalogItem| {
         state.open_cinema_detail(item);
@@ -173,7 +162,9 @@ pub fn CinemaWorkspaceView() -> Element {
         let Some(supa) = (state.supabase)() else {
             return;
         };
-        let exists = (state.my_list)()
+        let exists = state
+            .my_list
+            .peek()
             .iter()
             .any(|m| m.tmdb_id == item.tmdb_id && m.media_type == item.media_type);
         spawn(async move {
@@ -196,132 +187,49 @@ pub fn CinemaWorkspaceView() -> Element {
         });
     };
 
-    let is_light_theme = (state.prefs)().theme.resolve().is_light;
-    let has_fullbleed_hero = active_nav() != CinemaBrowseNav::MyList && active_hero.is_some();
+    let is_light_theme = state.prefs.read().theme.resolve().is_light;
+    let is_catalog_loading = trending_movies.is_empty() && trending_tv.is_empty();
+    let has_fullbleed_hero = active_nav() != CinemaBrowseNav::MyList && !hero_slides.is_empty();
 
     rsx! {
         div { class: "atv-cinema-scroll stage-fade",
-            // 1. Full-Bleed Edge-to-Edge GogoFlix × Netflix Hero (ZERO Container Box, Blurs Seamlessly Downward!)
+            // 1. Isolated Full-Bleed Hero Showcase (7-second rotation NEVER re-renders the shelves below!)
             if has_fullbleed_hero {
-                if let Some(h) = &active_hero {
-                    {
-                        let h_play = h.to_playback_item();
-                        let h_det = h.clone();
-                        let h_ml = h.clone();
-                        let in_list = my_list.iter().any(|m| m.tmdb_id == h.tmdb_id);
-                        let hero_logo = h.logo_url.clone().or_else(|| {
-                            artworks
-                                .get(&(h.media_type, h.tmdb_id))
-                                .and_then(|a| a.logo_url.clone())
-                        });
-                        let cur_idx = hero_index() % hero_slides.len().max(1);
-                        rsx! {
-                            section { class: "atv-hero-showcase",
-                                if let Some(bg) = h.backdrop_url() {
-                                    img {
-                                        key: "hero-bg-{h.tmdb_id}",
-                                        class: "atv-hero-img",
-                                        src: "{bg}",
-                                        decoding: "async",
-                                    }
-                                }
-                                div { class: "atv-hero-scrim" }
-                                div { class: "atv-hero-bottom-blur" }
-
-                                div { class: "atv-hero-lockup",
-                                    if let Some(logo) = hero_logo {
-                                        img {
-                                            class: "atv-hero-logo",
-                                            src: "{logo}",
-                                            alt: "{h.title}",
-                                            decoding: "async",
-                                        }
-                                    } else {
-                                        h1 { class: "atv-hero-title clamp-2", "{h.title}" }
-                                    }
-
-                                    div { class: "atv-hero-meta tnum",
-                                        span { style: "display:inline-flex;align-items:center;gap:4px;color:#F6C343;font-weight:600;",
-                                            SvgIcon { path: ICON_STAR, size: 12, filled: true, color: "#F6C343".to_owned() }
-                                            "{h.vote_average:.1}"
-                                        }
-                                        if let Some(y) = h.release_year {
-                                            span { "· {y}" }
-                                        }
-                                        span { "· {h.media_type.label()}" }
-                                    }
-
-                                    p { class: "atv-hero-overview clamp-2", "{h.overview}" }
-
-                                    div { class: "atv-hero-actions",
-                                        button {
-                                            class: "atv-btn-white",
-                                            onclick: move |_| state.open_cinema_player(h_play.clone(), true),
-                                            SvgIcon { path: ICON_PLAY, size: 15, filled: true }
-                                            "Putar"
-                                        }
-                                        button {
-                                            class: "atv-btn-glass",
-                                            onclick: move |_| open_detail(h_det.clone()),
-                                            SvgIcon { path: ICON_INFO, size: 15 }
-                                            "Selengkapnya"
-                                        }
-                                        button {
-                                            class: "atv-icon-glass",
-                                            title: if in_list { "Hapus dari My List" } else { "Tambah ke My List" },
-                                            onclick: move |_| toggle_my_list(h_ml.clone()),
-                                            MorphPlusCheckSvg { checked: in_list, size: 16 }
-                                        }
-                                    }
-                                }
-
-                                // Bottom-Right 5-Thumbnail Carousel Switcher + Morphing Pause Button
-                                if hero_slides.len() > 1 {
-                                    div { class: "atv-hero-thumbs",
-                                        for (idx, sl) in hero_slides.iter().enumerate() {
-                                            {
-                                                let thumb_u = sl
-                                                    .thumb_backdrop_url()
-                                                    .or_else(|| sl.poster_url())
-                                                    .unwrap_or_default();
-                                                let is_act = idx == cur_idx;
-                                                rsx! {
-                                                    button {
-                                                        key: "ht-{sl.tmdb_id}",
-                                                        class: if is_act { "atv-hero-thumb active" } else { "atv-hero-thumb" },
-                                                        title: "{sl.title}",
-                                                        onclick: move |_| hero_index.set(idx),
-                                                        if !thumb_u.is_empty() {
-                                                            img { src: "{thumb_u}", loading: "lazy", decoding: "async" }
-                                                        }
-                                                        if is_act && !hero_paused() {
-                                                            div {
-                                                                key: "prog-{idx}",
-                                                                class: "atv-hero-thumb-progress",
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        button {
-                                            class: "atv-hero-pause-btn",
-                                            title: if hero_paused() { "Lanjutkan rotasi" } else { "Jeda rotasi" },
-                                            onclick: move |_| hero_paused.set(!hero_paused()),
-                                            MorphPlayPauseSvg {
-                                                is_playing: !hero_paused(),
-                                                size: 12,
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                CinemaHeroShowcase {
+                    slides: hero_slides,
+                    on_detail: open_detail,
+                    on_toggle_list: toggle_my_list,
+                }
+            } else if is_catalog_loading && active_nav() != CinemaBrowseNav::MyList {
+                div { class: "skel-hero-stage",
+                    div { class: "skel-hero-content",
+                        div { class: "skel-block", style: "width:240px;height:44px;border-radius:10px;" }
+                        div { class: "skel-block", style: "width:160px;height:14px;border-radius:6px;" }
+                        div { class: "skel-block", style: "width:420px;max-width:80vw;height:14px;border-radius:6px;" }
+                        div { style: "display:flex;gap:10px;margin-top:8px;",
+                            div { class: "skel-block", style: "width:110px;height:40px;border-radius:999px;" }
+                            div { class: "skel-block", style: "width:140px;height:40px;border-radius:999px;" }
                         }
                     }
                 }
             }
 
             div { class: if has_fullbleed_hero { "atv-cinema-inner over-hero" } else { "atv-cinema-inner" },
+                if is_catalog_loading && active_nav() != CinemaBrowseNav::MyList {
+                    for row_i in 0..2 {
+                        section { key: "skel-row-{row_i}", class: "atv-shelf-section",
+                            div { class: "skel-block", style: "width:180px;height:20px;border-radius:6px;" }
+                            div { class: "atv-rail",
+                                for card_i in 0..5 {
+                                    div { key: "skel-c-{row_i}-{card_i}", class: "atv-16x9-card",
+                                        div { class: "skel-block", style: "width:100%;aspect-ratio:16/9;border-radius:12px;" }
+                                        div { class: "skel-block", style: "width:70%;height:13px;border-radius:5px;" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // 2. Clean Inline Sub-Filter & Platform Strip (ZERO glow, quiet borderless chips)
                 div { class: "atv-filter-bar",
@@ -459,7 +367,7 @@ pub fn CinemaWorkspaceView() -> Element {
                             CinemaTitledShelf {
                                 rail_id: "rail-platform",
                                 title: format!("Populer di {}", pid.to_ascii_uppercase()),
-                                items: platform_items,
+                                items: platform_items.to_vec(),
                                 on_select: open_detail,
                                 on_toggle_list: toggle_my_list,
                             }
@@ -562,7 +470,7 @@ pub fn CinemaWorkspaceView() -> Element {
                         CinemaTitledShelf {
                             rail_id: "rail-trending",
                             title: "Sedang Tren Minggu Ini".to_owned(),
-                            items: top10.clone(),
+                            items: top10.to_vec(),
                             on_select: open_detail,
                             on_toggle_list: toggle_my_list,
                         }
@@ -572,7 +480,7 @@ pub fn CinemaWorkspaceView() -> Element {
                         CinemaTitledShelf {
                             rail_id: "rail-tv",
                             title: "Serial Populer".to_owned(),
-                            items: trending_tv,
+                            items: trending_tv.to_vec(),
                             on_select: open_detail,
                             on_toggle_list: toggle_my_list,
                         }
@@ -582,7 +490,7 @@ pub fn CinemaWorkspaceView() -> Element {
                         CinemaTitledShelf {
                             rail_id: "rail-movies",
                             title: "Film Populer".to_owned(),
-                            items: trending_movies,
+                            items: trending_movies.to_vec(),
                             on_select: open_detail,
                             on_toggle_list: toggle_my_list,
                         }
@@ -638,7 +546,7 @@ pub fn CinemaWorkspaceView() -> Element {
                         CinemaTitledShelf {
                             rail_id: "rail-mylist",
                             title: "My List Berdua".to_owned(),
-                            items: my_list.clone(),
+                            items: my_list.to_vec(),
                             on_select: open_detail,
                             on_toggle_list: toggle_my_list,
                         }
@@ -648,7 +556,7 @@ pub fn CinemaWorkspaceView() -> Element {
                         CinemaTitledShelf {
                             rail_id: "rail-recs",
                             title: "Rekomendasi untuk Kalian".to_owned(),
-                            items: recs,
+                            items: recs.to_vec(),
                             on_select: open_detail,
                             on_toggle_list: toggle_my_list,
                         }
@@ -658,7 +566,7 @@ pub fn CinemaWorkspaceView() -> Element {
                         CinemaTitledShelf {
                             rail_id: "rail-anime",
                             title: "Anime Populer".to_owned(),
-                            items: popular_anime,
+                            items: popular_anime.to_vec(),
                             on_select: open_detail,
                             on_toggle_list: toggle_my_list,
                         }
@@ -3712,9 +3620,14 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                             div { class: "cw-side-list",
                                 if watch_episodes.is_empty() {
                                     if watch_episodes_loading {
-                                        div { style: "padding:14px 4px;color:var(--muted-ink);font-size:12.5px;display:flex;align-items:center;gap:8px;",
-                                            div { class: "spinner", style: "width:13px;height:13px;" }
-                                            span { "Memuat daftar episode..." }
+                                        for si in 0..5 {
+                                            div { key: "skel-ep-{si}", class: "cw-side-ep", style: "pointer-events:none;",
+                                                div { class: "skel-block", style: "width:112px;height:63px;border-radius:8px;flex-shrink:0;" }
+                                                div { style: "flex:1;display:flex;flex-direction:column;gap:6px;padding-top:4px;",
+                                                    div { class: "skel-block", style: "width:78%;height:12px;border-radius:4px;" }
+                                                    div { class: "skel-block", style: "width:54%;height:10px;border-radius:4px;" }
+                                                }
+                                            }
                                         }
                                     } else {
                                         div { style: "padding:14px 4px;color:var(--muted-ink);font-size:12.5px;",
@@ -3872,8 +3785,11 @@ fn TitledBackdropCard(
     let mut show_trailer = use_signal(|| false);
     let mut trailer_muted = use_signal(|| true);
 
-    let artworks = (state.card_artworks)();
-    let art = artworks.get(&(item.media_type, item.tmdb_id)).cloned();
+    let art = state
+        .card_artworks
+        .read()
+        .get(&(item.media_type, item.tmdb_id))
+        .cloned();
     let titled_bg = item
         .titled_backdrop_url
         .clone()
@@ -3889,7 +3805,9 @@ fn TitledBackdropCard(
 
     let display_img = titled_bg.clone().or_else(|| item.card_backdrop_url());
     let has_titled_art = titled_bg.is_some();
-    let in_list = (state.my_list)()
+    let in_list = state
+        .my_list
+        .read()
         .iter()
         .any(|m| m.tmdb_id == item.tmdb_id && m.media_type == item.media_type);
 
@@ -3915,7 +3833,9 @@ fn TitledBackdropCard(
                         return;
                     }
                     let mut key = init_yt.or_else(|| {
-                        (state.card_artworks)()
+                        state
+                            .card_artworks
+                            .peek()
                             .get(&(hover_mt, hover_tid))
                             .and_then(|a| a.trailer_youtube_key.clone())
                     });
@@ -4057,14 +3977,163 @@ fn apply_locked_ai_sync(mut state: AppState, raw_off: f64, clip_start: f64, cur_
     }
 }
 
-/// Isolated Danmaku overlay leaf — subscribes to `cinema_current_sec` without re-rendering player shell.
+/// Isolated 7-second Hero Carousel leaf so automatic slide changes NEVER re-render Cinema shelves.
+#[component]
+fn CinemaHeroShowcase(
+    slides: Vec<CinemaCatalogItem>,
+    on_detail: EventHandler<CinemaCatalogItem>,
+    on_toggle_list: EventHandler<CinemaCatalogItem>,
+) -> Element {
+    let state = use_context::<AppState>();
+    let mut hero_index = use_signal(|| 0usize);
+    let mut hero_paused = use_signal(|| false);
+
+    use_effect(move || {
+        spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(7)).await;
+                if !*hero_paused.peek()
+                    && state.active_playback.peek().is_none()
+                    && state.detail_modal.peek().is_none()
+                    && !*state.cinema_search_open.peek()
+                {
+                    let next = (*hero_index.peek() + 1) % 5;
+                    hero_index.set(next);
+                }
+            }
+        });
+    });
+
+    let slide_count = slides.len().max(1);
+    let cur_idx = hero_index() % slide_count;
+    let Some(h) = slides.get(cur_idx).or_else(|| slides.first()) else {
+        return rsx! {};
+    };
+    let h_play = h.to_playback_item();
+    let h_det = h.clone();
+    let h_ml = h.clone();
+    let in_list = state.my_list.read().iter().any(|m| m.tmdb_id == h.tmdb_id);
+    let hero_logo = h.logo_url.clone().or_else(|| {
+        state
+            .card_artworks
+            .read()
+            .get(&(h.media_type, h.tmdb_id))
+            .and_then(|a| a.logo_url.clone())
+    });
+
+    rsx! {
+        section { class: "atv-hero-showcase",
+            if let Some(bg) = h.backdrop_url() {
+                img {
+                    key: "hero-bg-{h.tmdb_id}",
+                    class: "atv-hero-img",
+                    src: "{bg}",
+                    decoding: "async",
+                }
+            }
+            div { class: "atv-hero-scrim" }
+            div { class: "atv-hero-bottom-blur" }
+
+            div {
+                key: "hero-lock-{h.tmdb_id}",
+                class: "atv-hero-lockup anim-enter",
+                if let Some(logo) = hero_logo {
+                    img {
+                        class: "atv-hero-logo",
+                        src: "{logo}",
+                        alt: "{h.title}",
+                        decoding: "async",
+                    }
+                } else {
+                    h1 { class: "atv-hero-title clamp-2", "{h.title}" }
+                }
+
+                div { class: "atv-hero-meta tnum",
+                    span { style: "display:inline-flex;align-items:center;gap:4px;color:#F6C343;font-weight:600;",
+                        SvgIcon { path: ICON_STAR, size: 12, filled: true, color: "#F6C343".to_owned() }
+                        "{h.vote_average:.1}"
+                    }
+                    if let Some(y) = h.release_year {
+                        span { "· {y}" }
+                    }
+                    span { "· {h.media_type.label()}" }
+                }
+
+                p { class: "atv-hero-overview clamp-2", "{h.overview}" }
+
+                div { class: "atv-hero-actions",
+                    button {
+                        class: "atv-btn-white",
+                        onclick: move |_| state.open_cinema_player(h_play.clone(), true),
+                        SvgIcon { path: ICON_PLAY, size: 15, filled: true }
+                        "Putar"
+                    }
+                    button {
+                        class: "atv-btn-glass",
+                        onclick: move |_| on_detail.call(h_det.clone()),
+                        SvgIcon { path: ICON_INFO, size: 15 }
+                        "Selengkapnya"
+                    }
+                    button {
+                        class: "atv-icon-glass",
+                        title: if in_list { "Hapus dari My List" } else { "Tambah ke My List" },
+                        onclick: move |_| on_toggle_list.call(h_ml.clone()),
+                        MorphPlusCheckSvg { checked: in_list, size: 16 }
+                    }
+                }
+            }
+
+            if slides.len() > 1 {
+                div { class: "atv-hero-thumbs",
+                    for (idx, sl) in slides.iter().enumerate() {
+                        {
+                            let thumb_u = sl
+                                .thumb_backdrop_url()
+                                .or_else(|| sl.poster_url())
+                                .unwrap_or_default();
+                            let is_act = idx == cur_idx;
+                            rsx! {
+                                button {
+                                    key: "ht-{sl.tmdb_id}",
+                                    class: if is_act { "atv-hero-thumb active" } else { "atv-hero-thumb" },
+                                    title: "{sl.title}",
+                                    onclick: move |_| hero_index.set(idx),
+                                    if !thumb_u.is_empty() {
+                                        img { src: "{thumb_u}", loading: "lazy", decoding: "async" }
+                                    }
+                                    if is_act && !hero_paused() {
+                                        div {
+                                            key: "prog-{idx}",
+                                            class: "atv-hero-thumb-progress",
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    button {
+                        class: "atv-hero-pause-btn",
+                        title: if hero_paused() { "Lanjutkan rotasi" } else { "Jeda rotasi" },
+                        onclick: move |_| hero_paused.set(!hero_paused()),
+                        MorphPlayPauseSvg {
+                            is_playing: !hero_paused(),
+                            size: 12,
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Isolated Danmaku overlay leaf — zero-copy `.read()` on `cinema_danmaku_rows`, never re-renders player shell.
 #[component]
 fn CinemaDanmakuOverlay(show_pause_card: bool) -> Element {
     let state = use_context::<AppState>();
     if show_pause_card || !(state.cinema_danmaku_enabled)() {
         return rsx! {};
     }
-    let danmaku_rows = (state.cinema_danmaku_rows)();
+    let danmaku_rows = state.cinema_danmaku_rows.read();
     if danmaku_rows.is_empty() {
         return rsx! {};
     }
@@ -4112,14 +4181,14 @@ fn CinemaDanmakuOverlay(show_pause_card: bool) -> Element {
     }
 }
 
-/// Isolated authentic Netflix subtitle overlay leaf — only re-renders when active time/cue changes.
+/// Isolated authentic Netflix subtitle overlay leaf — zero-copy `.read()` on hundreds of subtitle cues!
 #[component]
 fn CinemaExternalSubtitleOverlay(show_pause_card: bool, hud_shown: bool) -> Element {
     let state = use_context::<AppState>();
-    if show_pause_card || (state.selected_sub_id)().is_none() {
+    if show_pause_card || state.selected_sub_id.read().is_none() {
         return rsx! {};
     }
-    let cues = (state.active_sub_cues)();
+    let cues = state.active_sub_cues.read();
     if cues.is_empty() {
         return rsx! {};
     }
@@ -4129,7 +4198,7 @@ fn CinemaExternalSubtitleOverlay(show_pause_card: bool, hud_shown: bool) -> Elem
     let Some(cue_text) = active_cue_at_linear(&cues, cur_sec, sub_offset, sub_scale) else {
         return rsx! {};
     };
-    let sub_inline_css = (state.prefs)().subtitle_appearance.inline_css();
+    let sub_inline_css = state.prefs.read().subtitle_appearance.inline_css();
     let lines = format_netflix_lines(cue_text);
 
     rsx! {

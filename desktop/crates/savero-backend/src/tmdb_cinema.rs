@@ -41,19 +41,9 @@ pub struct TmdbCinemaClient {
 impl TmdbCinemaClient {
     #[must_use]
     pub fn new(config: &AppConfig) -> Self {
-        let http = Client::builder()
-            .timeout(std::time::Duration::from_secs(15))
-            .user_agent("SaveroSoffieDesktop/0.2")
-            .build()
-            .unwrap_or_else(|_| Client::new());
-        let probe_http = Client::builder()
-            .timeout(std::time::Duration::from_millis(3200))
-            .user_agent("SaveroSoffieDesktop/0.2")
-            .build()
-            .unwrap_or_else(|_| Client::new());
         Self {
-            http,
-            probe_http,
+            http: crate::http_pool::shared_http_client(),
+            probe_http: crate::http_pool::shared_probe_client(),
             api_key: config
                 .tmdb_api_key
                 .trim()

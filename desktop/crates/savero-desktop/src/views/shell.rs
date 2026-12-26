@@ -52,7 +52,8 @@ pub fn DesktopShell() -> Element {
     let overlay_hero_topbar = active_tab == DesktopTab::Cinema
         && active_cinema.is_none()
         && !search_open
-        && !settings_open;
+        && !settings_open
+        && !chat_drawer_open;
 
     // Keep global HTML5 <audio> synced with reactive Music state
     use_effect(move || {
@@ -205,7 +206,7 @@ pub fn DesktopShell() -> Element {
         // Apple TV macOS / Netflix Floating Top Navigation Bar (transparent over full-bleed Hero, hidden in True Fullscreen!)
         if !is_true_fullscreen {
             header {
-                class: if detail_open || overlay_hero_topbar { "atv-topbar overlay-mode" } else { "atv-topbar" },
+                class: if (detail_open || overlay_hero_topbar) && !chat_drawer_open { "atv-topbar overlay-mode" } else { "atv-topbar" },
                 onmousedown: move |_| {
                     dioxus_desktop::window().drag();
                 },

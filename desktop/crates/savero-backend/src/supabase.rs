@@ -84,12 +84,8 @@ pub struct SupabaseClient {
 impl SupabaseClient {
     #[must_use]
     pub fn new(config: AppConfig, access_token: String) -> Self {
-        let http = Client::builder()
-            .timeout(std::time::Duration::from_secs(25))
-            .build()
-            .unwrap_or_else(|_| Client::new());
         Self {
-            http,
+            http: crate::http_pool::shared_http_client(),
             config,
             access_token: Arc::new(RwLock::new(access_token)),
         }

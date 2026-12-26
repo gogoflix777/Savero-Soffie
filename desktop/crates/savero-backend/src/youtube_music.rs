@@ -80,12 +80,8 @@ impl Default for YouTubeMusicClient {
 impl YouTubeMusicClient {
     #[must_use]
     pub fn new() -> Self {
-        let http = Client::builder()
-            .timeout(Duration::from_secs(20))
-            .build()
-            .unwrap_or_else(|_| Client::new());
         Self {
-            http,
+            http: crate::http_pool::shared_http_client(),
             stream_cache: Arc::new(RwLock::new(HashMap::new())),
         }
     }
@@ -303,21 +299,22 @@ pub async fn spawn_local_media_server(
 ) -> BackendResult<u16> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
-    let http = Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .unwrap_or_else(|_| Client::new());
+    let http = crate::http_pool::shared_http_client();
+    let asset_cache: Arc<RwLock<HashMap<String, Arc<[u8]>>>> =
+        Arc::new(RwLock::new(HashMap::new()));
 
     tokio::spawn(async move {
         loop {
             let Ok((mut stream, _)) = listener.accept().await else {
                 continue;
             };
+            let _ = stream.set_nodelay(true);
             let ytm = ytm.clone();
             let http = http.clone();
             let assets = assets_root.clone();
+            let cache = asset_cache.clone();
             tokio::spawn(async move {
-                let _ = handle_local_http(&mut stream, &ytm, &http, &assets).await;
+                let _ = handle_local_http(&mut stream, &ytm, &http, &assets, &cache).await;
             });
         }
     });
@@ -330,6 +327,7 @@ async fn handle_local_http(
     ytm: &YouTubeMusicClient,
     http: &Client,
     assets_root: &Path,
+    asset_cache: &RwLock<HashMap<String, Arc<[u8]>>>,
 ) -> BackendResult<()> {
     let mut buf = vec![0u8; 4096];
     let n = stream.read(&mut buf).await?;
@@ -396,11 +394,30 @@ async fn handle_local_http(
                 .await;
             return Ok(());
         }
-        let target = assets_root.join(clean_rel);
-        if let Ok(bytes) = tokio::fs::read(&target).await {
+        let cached = { asset_cache.read().await.get(clean_rel).cloned() };
+        let bytes_opt: Option<Arc<[u8]>> = if let Some(hit) = cached {
+            Some(hit)
+        } else {
+            let target = assets_root.join(clean_rel);
+            match tokio::fs::read(&target).await {
+                Ok(raw) => {
+                    let arc: Arc<[u8]> = Arc::from(raw);
+                    // Cache small bundled assets (chibis, platform SVGs, logos) in RAM for 0-disk I/O
+                    if arc.len() <= 512 * 1024 {
+                        let mut guard = asset_cache.write().await;
+                        if guard.len() < 64 {
+                            guard.insert(clean_rel.to_owned(), arc.clone());
+                        }
+                    }
+                    Some(arc)
+                }
+                Err(_) => None,
+            }
+        };
+        if let Some(bytes) = bytes_opt {
             let mime = guess_mime(clean_rel);
             let header = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: public, max-age=86400\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: public, max-age=31536000, immutable\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
                 bytes.len()
             );
             let _ = stream.write_all(header.as_bytes()).await;

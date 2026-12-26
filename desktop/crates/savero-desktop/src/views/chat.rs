@@ -11,18 +11,13 @@ use crate::state::AppState;
 use dioxus::prelude::*;
 use savero_core::models::{
     ChatMessageRecord, ChatRichCard, ChatThreadKind, CinemaCatalogItem, CinemaMediaType,
-    CinemaPlaybackItem, DesktopTab,
+    CinemaPlaybackItem, CoupleProfile, DesktopTab,
 };
 use std::collections::HashMap;
 
 #[component]
 pub fn ChatCompanionDrawer() -> Element {
     let mut state = use_context::<AppState>();
-    let mut draft = use_signal(String::new);
-    let mut sending = use_signal(|| false);
-    let mut slash_open = use_signal(|| false);
-    let mut nonton_query = use_signal(String::new);
-    let mut nonton_results = use_signal(Vec::<CinemaCatalogItem>::new);
     let mut confirm_clear = use_signal(|| false);
 
     let active_thread = (state.active_thread)();
@@ -30,9 +25,6 @@ pub fn ChatCompanionDrawer() -> Element {
     let profile = (state.profile)();
     let prefs = (state.prefs)();
     let palette = prefs.theme.resolve();
-    let partner_msgs = (state.partner_messages)();
-    let mimo_msgs = (state.mimo_messages)();
-    let reply_target = (state.reply_target)();
     let mimo_busy = (state.mimo_busy)();
 
     let wp_bg = prefs.theme.chat_wallpaper_css();
@@ -57,71 +49,13 @@ pub fn ChatCompanionDrawer() -> Element {
     };
     let partner = me.partner();
 
-    let messages: Vec<ChatMessageRecord> = match active_thread {
-        ChatThreadKind::Partner => partner_msgs.clone(),
-        ChatThreadKind::Mimo => mimo_msgs.clone(),
+    // Zero-copy read of ONLY the active thread (never deep-clones messages on every keystroke!)
+    let messages = match active_thread {
+        ChatThreadKind::Partner => state.partner_messages.read(),
+        ChatThreadKind::Mimo => state.mimo_messages.read(),
     };
 
-    let streak_days = (state.daily_checkins)().len().max(1);
-
-    let mut do_send = move || {
-        let text = draft().trim().to_owned();
-        if text.is_empty() || sending() {
-            return;
-        }
-        let Some(supa) = (state.supabase)() else {
-            return;
-        };
-        let thread = (state.active_thread)();
-        let tid = thread.db_thread_id(me);
-        let reply = (state.reply_target)();
-
-        if let Some(q) = text.strip_prefix("/nonton") {
-            let trimmed = q.trim().to_owned();
-            slash_open.set(true);
-            nonton_query.set(trimmed.clone());
-            draft.set(String::new());
-            if !trimmed.is_empty() {
-                let tmdb = (state.tmdb)();
-                spawn(async move {
-                    if let Ok(found) = tmdb.search_multi(&trimmed).await {
-                        nonton_results.set(found);
-                    }
-                });
-            }
-            return;
-        }
-
-        sending.set(true);
-        draft.set(String::new());
-        state.reply_target.set(None);
-
-        let invoke_mimo = thread == ChatThreadKind::Mimo
-            || text.to_ascii_lowercase().contains("@mimo")
-            || text.starts_with("/bioskop");
-
-        spawn(async move {
-            match supa
-                .send_chat_message(tid, me, &text, reply.as_ref(), None)
-                .await
-            {
-                Ok(saved) => {
-                    match thread {
-                        ChatThreadKind::Partner => state.partner_messages.write().push(saved),
-                        ChatThreadKind::Mimo => state.mimo_messages.write().push(saved),
-                    }
-                    if invoke_mimo {
-                        state.mimo_busy.set(true);
-                        let _ = supa.invoke_mimo_agent(&text, tid, me).await;
-                        state.reload_chat(&supa, me).await;
-                        state.mimo_busy.set(false);
-                    }
-                }
-                Err(e) => state.show_toast(format!("Gagal kirim pesan: {e}")),
-            }
-            sending.set(false);
-        });
-    };
+    let streak_days = state.daily_checkins.read().len().max(1);
 
     let start_call = move |is_video: bool| {
         let Some(supa) = (state.supabase)() else {
@@ -135,52 +69,6 @@ pub fn ChatCompanionDrawer() -> Element {
                 }
                 Err(e) => state.show_toast(format!("Gagal memulai panggilan: {e}")),
             }
-        });
-    };
-
-    let mut share_nonton_item = move |item: CinemaCatalogItem| {
-        let Some(supa) = (state.supabase)() else {
-            return;
-        };
-        let tid = (state.active_thread)().db_thread_id(me);
-        let subtitle = format!(
-            "{} · {} · {:.1}",
-            item.media_type.label(),
-            item.release_year
-                .map(|y| y.to_string())
-                .unwrap_or_else(|| "Baru".to_owned()),
-            item.vote_average
-        );
-        let card = ChatRichCard {
-            kind: "cinema_share".to_owned(),
-            kicker_left: "Rekomendasi Sinema".to_owned(),
-            kicker_right: Some(item.media_type.label().to_owned()),
-            title: item.title.clone(),
-            subtitle,
-            action_label: Some("Tonton Sekarang".to_owned()),
-            action_target: Some(format!(
-                "cinema_share|{}|{}",
-                item.media_type.as_str(),
-                item.tmdb_id
-            )),
-            action_url: item.card_backdrop_url(),
-            cinema_movies: None,
-        };
-        let body = format!("Bagikan tontonan: {}", item.title);
-        let playback = item.to_playback_item();
-        slash_open.set(false);
-        spawn(async move {
-            if let Ok(saved) = supa
-                .send_chat_message(tid, me, &body, None, Some(&card))
-                .await
-            {
-                match (state.active_thread)() {
-                    ChatThreadKind::Partner => state.partner_messages.write().push(saved),
-                    ChatThreadKind::Mimo => state.mimo_messages.write().push(saved),
-                }
-            }
-            state.open_cinema_player(playback, true);
-            state.active_tab.set(DesktopTab::Cinema);
         });
     };
 
@@ -496,155 +384,8 @@ pub fn ChatCompanionDrawer() -> Element {
                 }
             }
 
-            // Composer + /nonton & /bioskop Popover
-            div { class: "wa-composer-wrap glass-overlay",
-                if slash_open() {
-                    div { class: "wa-slash-popup anim-modal",
-                        div { style: "display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;",
-                            div { style: "display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;",
-                                SvgIcon { path: ICON_CINEMA, size: 15 }
-                                "Perintah Cepat"
-                            }
-                            button {
-                                class: "icon-btn",
-                                style: "width:26px;height:26px;",
-                                onclick: move |_| slash_open.set(false),
-                                SvgIcon { path: ICON_CLOSE, size: 14 }
-                            }
-                        }
-
-                        div { style: "display:flex;gap:8px;margin-bottom:10px;",
-                            div { class: "search-box", style: "flex:1;",
-                                SvgIcon { path: ICON_SEARCH, size: 14 }
-                                input {
-                                    placeholder: "Cari film, serial, anime",
-                                    value: "{nonton_query}",
-                                    oninput: move |ev| {
-                                        let val = ev.value();
-                                        nonton_query.set(val.clone());
-                                        if val.trim().len() >= 2 {
-                                            let tmdb = (state.tmdb)();
-                                            spawn(async move {
-                                                if let Ok(found) = tmdb.search_multi(&val).await {
-                                                    nonton_results.set(found);
-                                                }
-                                            });
-                                        }
-                                    },
-                                }
-                            }
-                            button {
-                                class: "btn-secondary",
-                                style: "height:34px;font-size:12px;",
-                                onclick: move |_| {
-                                    slash_open.set(false);
-                                    draft.set("/bioskop Semarang hari ini".to_owned());
-                                },
-                                "/bioskop"
-                            }
-                        }
-
-                        if nonton_query().trim().is_empty() && !(state.continue_watching)().is_empty() {
-                            div { style: "font-size:11px;color:var(--muted-ink);margin-bottom:6px;padding:0 6px;",
-                                "Lanjutkan Menonton"
-                            }
-                            div { style: "display:flex;flex-direction:column;gap:2px;max-height:180px;overflow-y:auto;",
-                                for cw in (state.continue_watching)().into_iter().take(5) {
-                                    button {
-                                        class: "mac-nav-item",
-                                        style: "height:40px;justify-content:space-between;",
-                                        onclick: move |_| {
-                                            slash_open.set(false);
-                                            state.open_cinema_player(cw.to_playback_item(), true);
-                                            state.active_tab.set(DesktopTab::Cinema);
-                                        },
-                                        span { class: "truncate", style: "font-weight:500;", "{cw.title}" }
-                                        span { class: "tnum", style: "font-size:11px;color:var(--muted-ink);flex-shrink:0;",
-                                            "{cw.profile} · S{cw.season}E{cw.episode}"
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            div { style: "display:flex;flex-direction:column;gap:2px;max-height:200px;overflow-y:auto;",
-                                for item in nonton_results().into_iter().take(8) {
-                                    button {
-                                        class: "mac-nav-item",
-                                        style: "height:44px;justify-content:space-between;",
-                                        onclick: move |_| share_nonton_item(item.clone()),
-                                        div { style: "display:flex;align-items:center;gap:10px;min-width:0;flex:1;",
-                                            if let Some(p) = item.poster_url() {
-                                                img {
-                                                    src: "{p}",
-                                                    style: "width:26px;height:36px;border-radius:4px;object-fit:cover;flex-shrink:0;",
-                                                }
-                                            }
-                                            span { class: "truncate", "{item.title}" }
-                                        }
-                                        span { class: "tnum", style: "font-size:11px;color:var(--muted-ink);flex-shrink:0;",
-                                            "{item.media_type.label()} · {item.vote_average:.1}"
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if let Some(rp) = &reply_target {
-                    div {
-                        style: "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;margin-bottom:8px;border-radius:10px;background:var(--surface);border:1px solid var(--separator);font-size:12px;",
-                        div { class: "truncate",
-                            span { style: "font-weight:600;color:var(--accent);", "Membalas {rp.sender_role}: " }
-                            span { style: "color:var(--secondary-ink);", "{rp.body}" }
-                        }
-                        button {
-                            class: "icon-btn",
-                            style: "width:22px;height:22px;",
-                            onclick: move |_| state.reply_target.set(None),
-                            SvgIcon { path: ICON_CLOSE, size: 12 }
-                        }
-                    }
-                }
-
-                div { class: "wa-composer",
-                    button {
-                        class: if slash_open() { "icon-btn active" } else { "icon-btn" },
-                        title: "Perintah /nonton & /bioskop",
-                        onclick: move |_| slash_open.set(!slash_open()),
-                        SvgIcon { path: ICON_SLASH, size: 15 }
-                    }
-                    textarea {
-                        rows: "1",
-                        placeholder: if active_thread == ChatThreadKind::Partner {
-                            "Ketik pesan, /nonton, @mimo"
-                        } else {
-                            "Tanya Mimo (kafe, promo, /bioskop)"
-                        },
-                        value: "{draft}",
-                        oninput: move |ev| {
-                            let v = ev.value();
-                            if v == "/" {
-                                slash_open.set(true);
-                            }
-                            draft.set(v);
-                        },
-                        onkeydown: move |ev| {
-                            if ev.key() == Key::Enter && !ev.modifiers().shift() {
-                                ev.prevent_default();
-                                do_send();
-                            }
-                        },
-                    }
-                    button {
-                        class: "wa-send-btn",
-                        disabled: sending(),
-                        title: "Kirim (Enter)",
-                        onclick: move |_| do_send(),
-                        SvgIcon { path: ICON_SEND, size: 14 }
-                    }
-                }
-            }
+            // Isolated Composer + /nonton & /bioskop Popover (typing NEVER re-renders 60 message bubbles!)
+            ChatComposerDock { me, active_thread }
         }
 
         if confirm_clear() {
@@ -666,7 +407,10 @@ pub fn ChatCompanionDrawer() -> Element {
                             onclick: move |_| {
                                 confirm_clear.set(false);
                                 if let Some(supa) = (state.supabase)() {
-                                    let msgs_to_clear = messages.clone();
+                                    let msgs_to_clear: Vec<ChatMessageRecord> = match active_thread {
+                                        ChatThreadKind::Partner => state.partner_messages.peek().clone(),
+                                        ChatThreadKind::Mimo => state.mimo_messages.peek().clone(),
+                                    };
                                     spawn(async move {
                                         let _ = supa.clear_thread_for_me(&msgs_to_clear, me).await;
                                         state.reload_chat(&supa, me).await;
@@ -677,6 +421,276 @@ pub fn ChatCompanionDrawer() -> Element {
                             "Bersihkan"
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/// Isolated chat composer & `/nonton` popover leaf so keystrokes never re-render the chat timeline.
+#[component]
+fn ChatComposerDock(me: CoupleProfile, active_thread: ChatThreadKind) -> Element {
+    let mut state = use_context::<AppState>();
+    let mut draft = use_signal(String::new);
+    let mut sending = use_signal(|| false);
+    let mut slash_open = use_signal(|| false);
+    let mut nonton_query = use_signal(String::new);
+    let mut nonton_results = use_signal(Vec::<CinemaCatalogItem>::new);
+    let reply_target = (state.reply_target)();
+
+    let mut do_send = move || {
+        let text = draft().trim().to_owned();
+        if text.is_empty() || sending() {
+            return;
+        }
+        let Some(supa) = (state.supabase)() else {
+            return;
+        };
+        let thread = (state.active_thread)();
+        let tid = thread.db_thread_id(me);
+        let reply = (state.reply_target)();
+
+        if let Some(q) = text.strip_prefix("/nonton") {
+            let trimmed = q.trim().to_owned();
+            slash_open.set(true);
+            nonton_query.set(trimmed.clone());
+            draft.set(String::new());
+            if !trimmed.is_empty() {
+                let tmdb = (state.tmdb)();
+                spawn(async move {
+                    if let Ok(found) = tmdb.search_multi(&trimmed).await {
+                        nonton_results.set(found);
+                    }
+                });
+            }
+            return;
+        }
+
+        sending.set(true);
+        draft.set(String::new());
+        state.reply_target.set(None);
+
+        let invoke_mimo = thread == ChatThreadKind::Mimo
+            || text.to_ascii_lowercase().contains("@mimo")
+            || text.starts_with("/bioskop");
+
+        spawn(async move {
+            match supa
+                .send_chat_message(tid, me, &text, reply.as_ref(), None)
+                .await
+            {
+                Ok(saved) => {
+                    match thread {
+                        ChatThreadKind::Partner => state.partner_messages.write().push(saved),
+                        ChatThreadKind::Mimo => state.mimo_messages.write().push(saved),
+                    }
+                    if invoke_mimo {
+                        state.mimo_busy.set(true);
+                        let _ = supa.invoke_mimo_agent(&text, tid, me).await;
+                        state.reload_chat(&supa, me).await;
+                        state.mimo_busy.set(false);
+                    }
+                }
+                Err(e) => state.show_toast(format!("Gagal kirim pesan: {e}")),
+            }
+            sending.set(false);
+        });
+    };
+
+    let mut share_nonton_item = move |item: CinemaCatalogItem| {
+        let Some(supa) = (state.supabase)() else {
+            return;
+        };
+        let tid = (state.active_thread)().db_thread_id(me);
+        let subtitle = format!(
+            "{} · {} · {:.1}",
+            item.media_type.label(),
+            item.release_year
+                .map(|y| y.to_string())
+                .unwrap_or_else(|| "Baru".to_owned()),
+            item.vote_average
+        );
+        let card = ChatRichCard {
+            kind: "cinema_share".to_owned(),
+            kicker_left: "Rekomendasi Sinema".to_owned(),
+            kicker_right: Some(item.media_type.label().to_owned()),
+            title: item.title.clone(),
+            subtitle,
+            action_label: Some("Tonton Sekarang".to_owned()),
+            action_target: Some(format!(
+                "cinema_share|{}|{}",
+                item.media_type.as_str(),
+                item.tmdb_id
+            )),
+            action_url: item.card_backdrop_url(),
+            cinema_movies: None,
+        };
+        let body = format!("Bagikan tontonan: {}", item.title);
+        let playback = item.to_playback_item();
+        slash_open.set(false);
+        spawn(async move {
+            if let Ok(saved) = supa
+                .send_chat_message(tid, me, &body, None, Some(&card))
+                .await
+            {
+                match (state.active_thread)() {
+                    ChatThreadKind::Partner => state.partner_messages.write().push(saved),
+                    ChatThreadKind::Mimo => state.mimo_messages.write().push(saved),
+                }
+            }
+            state.open_cinema_player(playback, true);
+            state.active_tab.set(DesktopTab::Cinema);
+        });
+    };
+
+    rsx! {
+        div { class: "wa-composer-wrap glass-overlay",
+            if slash_open() {
+                div { class: "wa-slash-popup anim-modal",
+                    div { style: "display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;",
+                        div { style: "display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;",
+                            SvgIcon { path: ICON_CINEMA, size: 15 }
+                            "Perintah Cepat"
+                        }
+                        button {
+                            class: "icon-btn",
+                            style: "width:26px;height:26px;",
+                            onclick: move |_| slash_open.set(false),
+                            SvgIcon { path: ICON_CLOSE, size: 14 }
+                        }
+                    }
+
+                    div { style: "display:flex;gap:8px;margin-bottom:10px;",
+                        div { class: "search-box", style: "flex:1;",
+                            SvgIcon { path: ICON_SEARCH, size: 14 }
+                            input {
+                                placeholder: "Cari film, serial, anime",
+                                value: "{nonton_query}",
+                                oninput: move |ev| {
+                                    let val = ev.value();
+                                    nonton_query.set(val.clone());
+                                    if val.trim().len() >= 2 {
+                                        let tmdb = (state.tmdb)();
+                                        spawn(async move {
+                                            if let Ok(found) = tmdb.search_multi(&val).await {
+                                                nonton_results.set(found);
+                                            }
+                                        });
+                                    }
+                                },
+                            }
+                        }
+                        button {
+                            class: "btn-secondary",
+                            style: "height:34px;font-size:12px;",
+                            onclick: move |_| {
+                                slash_open.set(false);
+                                draft.set("/bioskop Semarang hari ini".to_owned());
+                            },
+                            "/bioskop"
+                        }
+                    }
+
+                    if nonton_query().trim().is_empty() && !state.continue_watching.read().is_empty() {
+                        div { style: "font-size:11px;color:var(--muted-ink);margin-bottom:6px;padding:0 6px;",
+                            "Lanjutkan Menonton"
+                        }
+                        div { style: "display:flex;flex-direction:column;gap:2px;max-height:180px;overflow-y:auto;",
+                            for cw in state.continue_watching.read().iter().take(5).cloned() {
+                                button {
+                                    class: "mac-nav-item",
+                                    style: "height:40px;justify-content:space-between;",
+                                    onclick: move |_| {
+                                        slash_open.set(false);
+                                        state.open_cinema_player(cw.to_playback_item(), true);
+                                        state.active_tab.set(DesktopTab::Cinema);
+                                    },
+                                    span { class: "truncate", style: "font-weight:500;", "{cw.title}" }
+                                    span { class: "tnum", style: "font-size:11px;color:var(--muted-ink);flex-shrink:0;",
+                                        "{cw.profile} · S{cw.season}E{cw.episode}"
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        div { style: "display:flex;flex-direction:column;gap:2px;max-height:200px;overflow-y:auto;",
+                            for item in nonton_results().into_iter().take(8) {
+                                button {
+                                    class: "mac-nav-item",
+                                    style: "height:44px;justify-content:space-between;",
+                                    onclick: move |_| share_nonton_item(item.clone()),
+                                    div { style: "display:flex;align-items:center;gap:10px;min-width:0;flex:1;",
+                                        if let Some(p) = item.poster_url() {
+                                            img {
+                                                src: "{p}",
+                                                loading: "lazy",
+                                                decoding: "async",
+                                                style: "width:26px;height:36px;border-radius:4px;object-fit:cover;flex-shrink:0;",
+                                            }
+                                        }
+                                        span { class: "truncate", "{item.title}" }
+                                    }
+                                    span { class: "tnum", style: "font-size:11px;color:var(--muted-ink);flex-shrink:0;",
+                                        "{item.media_type.label()} · {item.vote_average:.1}"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let Some(rp) = &reply_target {
+                div {
+                    style: "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;margin-bottom:8px;border-radius:10px;background:var(--surface);border:1px solid var(--separator);font-size:12px;",
+                    div { class: "truncate",
+                        span { style: "font-weight:600;color:var(--accent);", "Membalas {rp.sender_role}: " }
+                        span { style: "color:var(--secondary-ink);", "{rp.body}" }
+                    }
+                    button {
+                        class: "icon-btn",
+                        style: "width:22px;height:22px;",
+                        onclick: move |_| state.reply_target.set(None),
+                        SvgIcon { path: ICON_CLOSE, size: 12 }
+                    }
+                }
+            }
+
+            div { class: "wa-composer",
+                button {
+                    class: if slash_open() { "icon-btn active" } else { "icon-btn" },
+                    title: "Perintah /nonton & /bioskop",
+                    onclick: move |_| slash_open.set(!slash_open()),
+                    SvgIcon { path: ICON_SLASH, size: 15 }
+                }
+                textarea {
+                    rows: "1",
+                    placeholder: if active_thread == ChatThreadKind::Partner {
+                        "Ketik pesan, /nonton, @mimo"
+                    } else {
+                        "Tanya Mimo (kafe, promo, /bioskop)"
+                    },
+                    value: "{draft}",
+                    oninput: move |ev| {
+                        let v = ev.value();
+                        if v == "/" {
+                            slash_open.set(true);
+                        }
+                        draft.set(v);
+                    },
+                    onkeydown: move |ev| {
+                        if ev.key() == Key::Enter && !ev.modifiers().shift() {
+                            ev.prevent_default();
+                            do_send();
+                        }
+                    },
+                }
+                button {
+                    class: "wa-send-btn",
+                    disabled: sending(),
+                    title: "Kirim (Enter)",
+                    onclick: move |_| do_send(),
+                    SvgIcon { path: ICON_SEND, size: 14 }
                 }
             }
         }

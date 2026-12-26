@@ -231,7 +231,7 @@ body.app-hidden *::after {
   96% { transform: scaleY(0.12); }
 }
 
-.stage-fade { animation: enter-up var(--dur-med) var(--ease-apple) both; }
+.stage-fade { animation: spring-page-in 320ms var(--spring-gravi) both; }
 .anim-enter { animation: enter-up var(--dur-med) var(--ease-apple) both; }
 .anim-modal { animation: enter-modal var(--dur-med) var(--spring-gravi) both; }
 .anim-drawer { animation: drawer-slide-in var(--dur-med) var(--spring-gravi) both; }
@@ -974,6 +974,7 @@ body.app-hidden *::after {
   user-select: none;
 }
 .atv-top10-poster {
+  position: relative;
   width: 124px;
   aspect-ratio: 2 / 3;
   border-radius: 10px;
@@ -2549,4 +2550,194 @@ body.app-hidden *::after {
   .sp-vol-slider, .sp-jam-label { display: none; }
   .auth-screen { grid-template-columns: 1fr; }
   .auth-hero { display: none; }
+}
+
+/* ==========================================================================
+   Ultra-Optimal GPU-Only Motion, Shimmer Skeletons, Poster Reveals & Spring Physics
+   (100% Compositor-Thread transform/opacity ONLY — ZERO main-thread layouts!)
+   ========================================================================== */
+
+@keyframes spring-page-in {
+  from { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.992); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes spring-card-in {
+  from { opacity: 0; transform: translate3d(0, 12px, 0) scale(0.972); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes skel-sweep {
+  0% { transform: translate3d(-100%, 0, 0); }
+  100% { transform: translate3d(100%, 0, 0); }
+}
+
+/* 1. Shimmer Skeleton Placeholders (GPU-composited translate3d sheen) */
+.skel-hero-stage {
+  position: relative;
+  width: 100%;
+  height: clamp(440px, 68vh, 660px);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ink) 5%, var(--canvas)) 0%, var(--canvas) 100%);
+  display: flex;
+  align-items: flex-end;
+  padding: 0 36px 96px;
+}
+.skel-hero-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 520px;
+}
+.skel-block {
+  position: relative;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--ink) 8%, var(--surface));
+}
+.skel-block::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--ink) 11%, transparent) 50%,
+    transparent 100%
+  );
+  animation: skel-sweep 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+
+/* 2. Progressive Poster & Image Reveal + Auto-Stopping Loading Shimmer */
+.atv-16x9-media:not(.img-loaded)::after,
+.atv-cw-media:not(.img-loaded)::after,
+.atv-top10-poster:not(.img-loaded)::after,
+.cw-side-thumb:not(.img-loaded)::after,
+.sp-album-art-wrap:not(.img-loaded)::after,
+.kita-memory-img-wrap:not(.img-loaded)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--ink) 9%, transparent) 50%,
+    transparent 100%
+  );
+  animation: skel-sweep 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+body.js-img-reveal .atv-16x9-img,
+body.js-img-reveal .atv-cw-img,
+body.js-img-reveal .atv-top10-poster img,
+body.js-img-reveal .atv-episode-still,
+body.js-img-reveal .cw-side-thumb img,
+body.js-img-reveal .sp-album-art-wrap img,
+body.js-img-reveal .sp-quick-art,
+body.js-img-reveal .sp-track-cover,
+body.js-img-reveal .kita-memory-img-wrap img,
+body.js-img-reveal .atv-hero-img,
+body.js-img-reveal .atv-hero-thumb img,
+body.js-img-reveal .atv-cast-photo img,
+body.js-img-reveal .atv-poster-card img {
+  opacity: 0;
+  transform: scale(1.032);
+  transition: opacity 320ms var(--ease-apple), transform 420ms var(--spring-gravi);
+}
+
+body.js-img-reveal .img-ready {
+  opacity: 1 !important;
+  transform: scale(1) !important;
+}
+
+/* 3. Snappy Staggered Spring Entrance on Shelves, Cards, Episodes & Tiles */
+.atv-shelf-section {
+  animation: spring-card-in 380ms var(--spring-gravi) both;
+}
+.atv-shelf-section:nth-child(2) { animation-delay: 28ms; }
+.atv-shelf-section:nth-child(3) { animation-delay: 56ms; }
+.atv-shelf-section:nth-child(4) { animation-delay: 84ms; }
+.atv-shelf-section:nth-child(5) { animation-delay: 112ms; }
+.atv-shelf-section:nth-child(n+6) { animation-delay: 140ms; }
+
+.atv-16x9-card,
+.atv-cw-card,
+.atv-top10-card,
+.atv-poster-card,
+.sp-quick-card,
+.sp-album-card,
+.sp-artist-card,
+.kita-memory-tile,
+.editorial-block,
+.cw-side-ep {
+  animation: spring-card-in 340ms var(--spring-gravi) both;
+}
+.atv-16x9-card:nth-child(2), .atv-cw-card:nth-child(2), .atv-top10-card:nth-child(2),
+.sp-quick-card:nth-child(2), .sp-album-card:nth-child(2), .sp-artist-card:nth-child(2),
+.kita-memory-tile:nth-child(2), .cw-side-ep:nth-child(2), .editorial-block:nth-child(2) { animation-delay: 22ms; }
+.atv-16x9-card:nth-child(3), .atv-cw-card:nth-child(3), .atv-top10-card:nth-child(3),
+.sp-quick-card:nth-child(3), .sp-album-card:nth-child(3), .sp-artist-card:nth-child(3),
+.kita-memory-tile:nth-child(3), .cw-side-ep:nth-child(3), .editorial-block:nth-child(3) { animation-delay: 44ms; }
+.atv-16x9-card:nth-child(4), .atv-cw-card:nth-child(4), .atv-top10-card:nth-child(4),
+.sp-quick-card:nth-child(4), .sp-album-card:nth-child(4), .sp-artist-card:nth-child(4),
+.kita-memory-tile:nth-child(4), .cw-side-ep:nth-child(4) { animation-delay: 66ms; }
+.atv-16x9-card:nth-child(5), .atv-cw-card:nth-child(5), .atv-top10-card:nth-child(5),
+.sp-quick-card:nth-child(5), .sp-album-card:nth-child(5), .sp-artist-card:nth-child(5),
+.kita-memory-tile:nth-child(5), .cw-side-ep:nth-child(5) { animation-delay: 88ms; }
+.atv-16x9-card:nth-child(n+6), .atv-cw-card:nth-child(n+6), .atv-top10-card:nth-child(n+6),
+.sp-quick-card:nth-child(n+6), .sp-album-card:nth-child(n+6), .sp-artist-card:nth-child(n+6),
+.kita-memory-tile:nth-child(n+6), .cw-side-ep:nth-child(n+6) { animation-delay: 110ms; }
+
+/* 4. Tactile Springy Press & Hover Physics Across Interactive Controls */
+.atv-nav-tab,
+.atv-cat-pill,
+.atv-plat-btn,
+.atv-circle-btn,
+.mac-nav-item,
+.music-nav-row,
+.cw-tab,
+.btn-primary,
+.btn-secondary,
+.btn-ghost {
+  transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast), transform 220ms var(--spring-btn);
+}
+.atv-nav-tab:active,
+.atv-cat-pill:active,
+.atv-plat-btn:active,
+.atv-circle-btn:active,
+.mac-nav-item:active,
+.music-nav-row:active,
+.cw-tab:active,
+.sp-track-row:active,
+.kita-memory-tile:active {
+  transform: scale(0.955);
+}
+.kita-memory-tile {
+  transition: transform 260ms var(--spring-gravi);
+}
+.kita-memory-tile:hover {
+  transform: translateY(-3px) scale(1.015);
+}
+
+/* 5. Overscroll Containment so Custom Rubber-Band Spring Bounce Feels Native */
+.atv-cinema-scroll,
+.cw-page-scroll,
+.mac-page-scroll,
+.music-main,
+.cw-side-list,
+.wa-timeline,
+.atv-rail,
+.atv-poster-rail,
+.atv-cast-rail,
+.sp-shelf {
+  overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

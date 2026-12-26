@@ -60,11 +60,10 @@ pub struct AuthClient {
 impl AuthClient {
     #[must_use]
     pub fn new(config: AppConfig) -> Self {
-        let http = Client::builder()
-            .timeout(std::time::Duration::from_secs(20))
-            .build()
-            .unwrap_or_else(|_| Client::new());
-        Self { http, config }
+        Self {
+            http: crate::http_pool::shared_http_client(),
+            config,
+        }
     }
 
     pub async fn sign_in_email(&self, email: &str, password: &str) -> BackendResult<AuthSession> {

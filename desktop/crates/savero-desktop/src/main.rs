@@ -1,5 +1,8 @@
 #![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod icons;
 #[cfg(debug_assertions)]
 mod preview;
@@ -101,11 +104,32 @@ fn main() {
 <link rel="preconnect" href="https://vidsrc.sh" crossorigin>
 <link rel="preconnect" href="https://opensubtitles-v3.strem.io" crossorigin>
 <style>{THEME_CSS}</style>
-<script src="http://127.0.0.1:{local_port}/asset/vendor/livekit-client.umd.min.js" defer></script>
 <script>
 (function() {{
   // Layer 4 Popup Shield: suppress stray window.open popups without breaking embed players
   try {{ window.open = function() {{ return null; }}; }} catch (e) {{}}
+
+  // Lazy-load LiveKit SDK on-demand ONLY when user initiates or joins a Call (zero startup V8 bloat!)
+  window.__saveroLiveKitPromise = null;
+  window.__saveroEnsureLiveKit = function() {{
+    if (window.LivekitClient) return Promise.resolve(window.LivekitClient);
+    if (window.__saveroLiveKitPromise) return window.__saveroLiveKitPromise;
+    window.__saveroLiveKitPromise = new Promise(function(resolve, reject) {{
+      var s = document.createElement('script');
+      s.src = 'http://127.0.0.1:{local_port}/asset/vendor/livekit-client.umd.min.js';
+      s.async = true;
+      s.onload = function() {{
+        if (window.LivekitClient) resolve(window.LivekitClient);
+        else reject(new Error('LiveKit SDK tidak tersedia'));
+      }};
+      s.onerror = function() {{
+        window.__saveroLiveKitPromise = null;
+        reject(new Error('Gagal memuat LiveKit SDK'));
+      }};
+      document.head.appendChild(s);
+    }});
+    return window.__saveroLiveKitPromise;
+  }};
 
   // Global Music Audio Engine Bridge (smooth seeking, volume & state sync)
   window.__saveroAudio = null;
@@ -125,16 +149,17 @@ fn main() {
     if (el && isFinite(sec)) el.currentTime = Math.max(0, sec);
   }};
 
-  // LiveKit WebRTC Desktop Call Bridge
+  // LiveKit WebRTC Desktop Call Bridge (lazy-loads LiveKit SDK only on first call!)
   window.__saveroLiveKitRoom = null;
   window.__saveroJoinCall = async function(url, token, isVideo) {{
     try {{
-      if (!window.LivekitClient) return 'LiveKit SDK belum termuat';
+      var lk = await window.__saveroEnsureLiveKit();
+      if (!lk) return 'LiveKit SDK belum termuat';
       if (window.__saveroLiveKitRoom) {{
         await window.__saveroLiveKitRoom.disconnect();
       }}
-      var room = new window.LivekitClient.Room({{ adaptiveStream: true, dynacast: true }});
-      room.on(window.LivekitClient.RoomEvent.TrackSubscribed, function(track) {{
+      var room = new lk.Room({{ adaptiveStream: true, dynacast: true }});
+      room.on(lk.RoomEvent.TrackSubscribed, function(track) {{
         var host = document.getElementById('savero-call-remote-media');
         if (!host) return;
         var el = track.attach();
@@ -549,6 +574,168 @@ fn main() {
       tip.style.left = clampedLeft.toFixed(1) + 'px';
     }}
   }}, {{ passive: true }});
+
+  // -------------------------------------------------------------------------
+  // Smooth Progressive Poster Reveal (Zero Harsh Pop-In, Zero Idle Polling!)
+  // -------------------------------------------------------------------------
+  var REVEAL_SEL = '.atv-16x9-img, .atv-cw-img, .atv-top10-poster img, .atv-episode-still, .cw-side-thumb img, .sp-album-art-wrap img, .sp-quick-art, .sp-track-cover, .kita-memory-img-wrap img, .atv-hero-img, .atv-hero-thumb img, .atv-cast-photo img, .atv-poster-card img';
+  function markImgReady(img) {{
+    if (!img || img.nodeType !== 1) return;
+    if (!img.classList.contains('img-ready')) {{
+      img.classList.add('img-ready');
+      var host = img.parentElement;
+      if (host) host.classList.add('img-loaded');
+    }}
+  }}
+  function sweepCompleteImgs(root) {{
+    try {{
+      var imgs = (root && root.querySelectorAll) ? root.querySelectorAll(REVEAL_SEL) : [];
+      for (var i = 0; i < imgs.length; i++) {{
+        if (imgs[i].complete) markImgReady(imgs[i]);
+      }}
+    }} catch (e) {{}}
+  }}
+  document.addEventListener('load', function(e) {{
+    var t = e.target;
+    if (t && t.tagName === 'IMG') markImgReady(t);
+  }}, true);
+  document.addEventListener('error', function(e) {{
+    var t = e.target;
+    if (t && t.tagName === 'IMG') markImgReady(t);
+  }}, true);
+  function initImgReveal() {{
+    if (document.body) document.body.classList.add('js-img-reveal');
+    sweepCompleteImgs(document);
+    try {{
+      new MutationObserver(function(muts) {{
+        for (var m = 0; m < muts.length; m++) {{
+          var nodes = muts[m].addedNodes;
+          for (var n = 0; n < nodes.length; n++) {{
+            var nd = nodes[n];
+            if (!nd || nd.nodeType !== 1) continue;
+            if (nd.tagName === 'IMG') {{
+              if (nd.complete) markImgReady(nd);
+            }} else if (nd.querySelector) {{
+              sweepCompleteImgs(nd);
+            }}
+          }}
+        }}
+      }}).observe(document.documentElement, {{ childList: true, subtree: true }});
+    }} catch (e) {{}}
+  }}
+  if (document.readyState === 'loading') {{
+    document.addEventListener('DOMContentLoaded', initImgReveal, {{ once: true }});
+  }} else {{
+    initImgReveal();
+  }}
+
+  // -------------------------------------------------------------------------
+  // Apple macOS/iOS Rubber-Band Overscroll Spring Physics (120fps GPU-Only)
+  // Wakes rAF ONLY when bouncing at scroll edge; 0% CPU and 0 layers at rest!
+  // -------------------------------------------------------------------------
+  var V_SCROLLER_SEL = '.atv-cinema-scroll, .cw-page-scroll, .mac-page-scroll, .music-main, .cw-side-list, .wa-timeline';
+  var H_SCROLLER_SEL = '.atv-rail, .atv-poster-rail, .atv-cast-rail, .sp-shelf';
+  var bounceMap = new WeakMap();
+  var activeBounces = new Set();
+  var bounceRaf = 0;
+  var lastBounceTs = 0;
+
+  function rubberBand(raw, maxPull) {{
+    var sign = raw < 0 ? -1 : 1;
+    var a = Math.abs(raw);
+    return sign * maxPull * (1.0 - 1.0 / (1.0 + a / (maxPull * 1.45)));
+  }}
+
+  function stepBounces(ts) {{
+    var dt = lastBounceTs ? Math.min(0.032, (ts - lastBounceTs) / 1000.0) : 0.016;
+    lastBounceTs = ts;
+    var now = performance.now();
+    activeBounces.forEach(function(el) {{
+      var st = bounceMap.get(el);
+      if (!st || !document.contains(el)) {{
+        activeBounces.delete(el);
+        return;
+      }}
+      if (now - st.lastWheelMs < 72) {{
+        var rx = rubberBand(st.rawX, 44);
+        var ry = rubberBand(st.rawY, 34);
+        st.x = rx;
+        st.y = ry;
+        el.style.transform = 'translate3d(' + rx.toFixed(2) + 'px,' + ry.toFixed(2) + 'px,0)';
+        return;
+      }}
+      // Critically-damped Apple spring return (k=290, c=25)
+      st.rawX = 0;
+      st.rawY = 0;
+      var ax = -290.0 * st.x - 25.0 * st.vx;
+      var ay = -290.0 * st.y - 25.0 * st.vy;
+      st.vx += ax * dt;
+      st.vy += ay * dt;
+      st.x += st.vx * dt;
+      st.y += st.vy * dt;
+      if (Math.abs(st.x) < 0.2 && Math.abs(st.y) < 0.2 && Math.abs(st.vx) < 0.6 && Math.abs(st.vy) < 0.6) {{
+        st.x = 0; st.y = 0; st.vx = 0; st.vy = 0;
+        el.style.transform = '';
+        activeBounces.delete(el);
+      }} else {{
+        el.style.transform = 'translate3d(' + st.x.toFixed(2) + 'px,' + st.y.toFixed(2) + 'px,0)';
+      }}
+    }});
+    if (activeBounces.size > 0) {{
+      bounceRaf = requestAnimationFrame(stepBounces);
+    }} else {{
+      bounceRaf = 0;
+      lastBounceTs = 0;
+    }}
+  }}
+
+  function kickBounce(el, addX, addY) {{
+    var st = bounceMap.get(el);
+    if (!st) {{
+      st = {{ rawX: 0, rawY: 0, x: 0, y: 0, vx: 0, vy: 0, lastWheelMs: 0 }};
+      bounceMap.set(el, st);
+    }}
+    st.rawX = Math.max(-240, Math.min(240, st.rawX + addX));
+    st.rawY = Math.max(-220, Math.min(220, st.rawY + addY));
+    st.vx = 0;
+    st.vy = 0;
+    st.lastWheelMs = performance.now();
+    activeBounces.add(el);
+    if (!bounceRaf) bounceRaf = requestAnimationFrame(stepBounces);
+  }}
+
+  document.addEventListener('wheel', function(e) {{
+    if (document.hidden || e.ctrlKey) return;
+    var target = e.target;
+    if (!target || !target.closest) return;
+    var dx = e.shiftKey && Math.abs(e.deltaY) > 0 ? e.deltaY : e.deltaX;
+    var dy = e.shiftKey ? 0 : e.deltaY;
+
+    // 1. Horizontal rail edge bounce
+    if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 1) {{
+      var hEl = target.closest(H_SCROLLER_SEL);
+      if (hEl && hEl.scrollWidth > hEl.clientWidth + 2) {{
+        var atLeft = hEl.scrollLeft <= 1 && dx < 0;
+        var atRight = (hEl.scrollLeft + hEl.clientWidth >= hEl.scrollWidth - 2) && dx > 0;
+        if (atLeft || atRight) {{
+          kickBounce(hEl, -dx * 0.42, 0);
+          return;
+        }}
+      }}
+    }}
+
+    // 2. Vertical page/list edge bounce
+    if (Math.abs(dy) > 1) {{
+      var vEl = target.closest(V_SCROLLER_SEL);
+      if (vEl && vEl.scrollHeight > vEl.clientHeight + 2) {{
+        var atTop = vEl.scrollTop <= 1 && dy < 0;
+        var atBottom = (vEl.scrollTop + vEl.clientHeight >= vEl.scrollHeight - 2) && dy > 0;
+        if (atTop || atBottom) {{
+          kickBounce(vEl, 0, -dy * 0.36);
+        }}
+      }}
+    }}
+  }}, {{ passive: true }});
 }})();
 </script>"#
     );
@@ -599,12 +786,15 @@ fn main() {
         .with_menu(None)
         .with_background_color((10, 10, 12, 255))
         .with_data_directory(webview_data_dir)
-        // Clean Chromium WebView2 flags: let Windows DirectComposition + Hardware MPO & native
-        // background throttling work cleanly on Optimus/hybrid GPUs without blocking audio playback.
+        // Clean Chromium WebView2 flags: preserve Windows DirectComposition + Hardware MPO on
+        // Optimus/hybrid GPUs while stripping unneeded background browser services for lowest RAM.
         .with_windows_browser_args(
             "--autoplay-policy=no-user-gesture-required \
              --enable-quic \
-             --enable-features=HardwareMediaKeyHandling",
+             --enable-features=HardwareMediaKeyHandling \
+             --disable-features=CalculateNativeWinOcclusion,InterestFeedContentSuggestions,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication \
+             --disable-component-update \
+             --disable-domain-reliability",
         )
         .with_custom_head(custom_head)
         // Layer 2 Navigation Shield: never allow main window to be hijacked by ad redirects
@@ -1956,44 +2146,149 @@ unsafe fn attach_subframe_video_bridge(
     }
 }
 
-/// Dynamically toggles WebView2 `ICoreWebView2_19::SetMemoryUsageTargetLevel` between
-/// `LOW` (when window is minimized) and `NORMAL` (when visible), shedding Blink/V8/GPU caches
-/// without suspending background HTML5 music playback or native Tokio Realtime streams.
+/// Trims physical RAM working sets of our Pure Rust host AND every child WebView2 process
+/// via native `K32EmptyWorkingSet` (kernel32.dll) when the window is minimized.
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
-fn set_webview2_memory_target_low(low: bool) {
+unsafe fn trim_process_working_sets(
+    env: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment,
+) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment8;
+    use windows_core::Interface;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::ProcessStatus::K32EmptyWorkingSet;
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_SET_QUOTA,
+    };
+
+    // SAFETY: `GetCurrentProcess()` returns the valid pseudo-handle for our own process.
+    unsafe {
+        let _ = K32EmptyWorkingSet(GetCurrentProcess());
+    }
+
+    // SAFETY: `env` is a live WebView2 environment; we query its child process PIDs and
+    // request an OS working-set trim on each handle before closing it immediately.
+    unsafe {
+        if let Ok(env8) = env.cast::<ICoreWebView2Environment8>()
+            && let Ok(infos) = env8.GetProcessInfos()
+        {
+            let mut count: u32 = 0;
+            if infos.Count(&mut count).is_ok() {
+                for idx in 0..count {
+                    if let Ok(info) = infos.GetValueAtIndex(idx) {
+                        let mut pid: i32 = 0;
+                        if info.ProcessId(&mut pid).is_ok() && pid > 0 {
+                            let h = OpenProcess(
+                                PROCESS_QUERY_INFORMATION | PROCESS_SET_QUOTA,
+                                0,
+                                pid as u32,
+                            );
+                            if !h.is_null() {
+                                let _ = K32EmptyWorkingSet(h);
+                                let _ = CloseHandle(h);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Hybrid WebView2 background lifecycle manager (strictly follows Microsoft WebView2 rules
+/// without ever mixing `TrySuspend` and `MemoryUsageTargetLevel` on the same cycle):
+/// - Minimized + idle (no music/call/active video) -> `SetIsVisible(false)` + `TrySuspend` + `K32EmptyWorkingSet`
+/// - Minimized + audio/call active -> `MemoryUsageTargetLevel::LOW` + `K32EmptyWorkingSet` (zero audio interruption)
+/// - Restored -> instant `Resume()` / `SetIsVisible(true)` or `MemoryUsageTargetLevel::NORMAL`
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn apply_webview2_background_mode(minimized: bool, keep_audio_alive: bool) {
     use dioxus_desktop::wry::WebViewExtWindows;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicU8, Ordering};
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
-        ICoreWebView2_19,
+        ICoreWebView2_3, ICoreWebView2_19,
     };
+    use webview2_com::TrySuspendCompletedHandler;
     use windows_core::{HSTRING, Interface};
 
-    static IS_LOW: AtomicBool = AtomicBool::new(false);
-    if IS_LOW.swap(low, Ordering::AcqRel) == low {
+    // 0 = Foreground, 1 = MinimizedLowMem, 2 = MinimizedDeepFreeze
+    static BG_STATE: AtomicU8 = AtomicU8::new(0);
+    let desired: u8 = if !minimized {
+        0
+    } else if keep_audio_alive {
+        1
+    } else {
+        2
+    };
+
+    let prev = BG_STATE.swap(desired, Ordering::AcqRel);
+    if prev == desired {
         return;
     }
 
     let win = dioxus_desktop::window();
     let webview = win.webview.webview();
-    let level = if low {
-        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
-    } else {
-        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
-    };
-    let hidden_js = HSTRING::from(if low {
-        "window.__saveroSetAppHidden && window.__saveroSetAppHidden(true);"
-    } else {
-        "window.__saveroSetAppHidden && window.__saveroSetAppHidden(false);"
-    });
+    let controller = win.webview.controller();
+    let env = win.webview.environment();
 
-    // SAFETY: `webview` is a valid COM interface owned by the live Wry WebView2 controller on the UI thread.
+    // SAFETY: `webview`, `controller`, and `env` are valid COM interfaces owned by the live Wry
+    // WebView2 host on the UI thread.
     unsafe {
-        if let Ok(wv19) = webview.cast::<ICoreWebView2_19>() {
-            let _ = wv19.SetMemoryUsageTargetLevel(level);
+        match desired {
+            0 => {
+                // Restoring to foreground
+                let _ = controller.SetIsVisible(true);
+                if prev == 2 {
+                    if let Ok(wv3) = webview.cast::<ICoreWebView2_3>() {
+                        let _ = wv3.Resume();
+                    }
+                } else if prev == 1
+                    && let Ok(wv19) = webview.cast::<ICoreWebView2_19>()
+                {
+                    let _ = wv19
+                        .SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
+                }
+                let js = HSTRING::from(
+                    "window.__saveroSetAppHidden && window.__saveroSetAppHidden(false);",
+                );
+                let _ = webview.ExecuteScript(&js, None);
+            }
+            1 => {
+                // Minimized while music / call / active playback is running -> LOW memory without suspend
+                let js = HSTRING::from(
+                    "window.__saveroSetAppHidden && window.__saveroSetAppHidden(true);",
+                );
+                let _ = webview.ExecuteScript(&js, None);
+                if let Ok(wv19) = webview.cast::<ICoreWebView2_19>() {
+                    let _ =
+                        wv19.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+                }
+                trim_process_working_sets(&env);
+            }
+            2 => {
+                // Minimized & idle -> Deep-Freeze WebView2 (0% CPU + massive physical RAM reclamation)
+                let js = HSTRING::from(
+                    "window.__saveroSetAppHidden && window.__saveroSetAppHidden(true);",
+                );
+                let _ = webview.ExecuteScript(&js, None);
+                let _ = controller.SetIsVisible(false);
+                if let Ok(wv3) = webview.cast::<ICoreWebView2_3>() {
+                    let env_cb = env.clone();
+                    let handler = TrySuspendCompletedHandler::create(Box::new(move |_, _| {
+                        // Trim physical working sets immediately after Chromium finishes freezing
+                        trim_process_working_sets(&env_cb);
+                        Ok(())
+                    }));
+                    if wv3.TrySuspend(&handler).is_err() {
+                        trim_process_working_sets(&env);
+                    }
+                } else {
+                    trim_process_working_sets(&env);
+                }
+            }
+            _ => {}
         }
-        let _ = webview.ExecuteScript(&hidden_js, None);
     }
 }
 
@@ -2138,19 +2433,23 @@ fn app() -> Element {
 
     let mut state = use_context_provider(|| AppState::init(cfg, port, ytm));
 
-    // Automatically shift WebView2 memory target to LOW when minimized, and back to NORMAL on restore
+    // Hybrid Smart Deep-Freeze when minimized: TrySuspend + EmptyWorkingSet if idle,
+    // or MemoryUsageTargetLevel::LOW if music/call/video is actively playing.
     #[cfg(target_os = "windows")]
     dioxus_desktop::use_wry_event_handler(move |event, _| {
         use dioxus_desktop::tao::event::{Event, WindowEvent};
+        let keep_audio_alive = *state.is_playing.peek()
+            || state.active_call.peek().is_some()
+            || (state.active_playback.peek().is_some() && !*state.cinema_is_paused.peek());
         if let Event::WindowEvent { event, .. } = event {
             match event {
                 WindowEvent::Resized(size) => {
                     let minimized = (size.width == 0 && size.height == 0)
                         || dioxus_desktop::window().is_minimized();
-                    set_webview2_memory_target_low(minimized);
+                    apply_webview2_background_mode(minimized, keep_audio_alive);
                 }
                 WindowEvent::Focused(true) if !dioxus_desktop::window().is_minimized() => {
-                    set_webview2_memory_target_low(false);
+                    apply_webview2_background_mode(false, keep_audio_alive);
                 }
                 _ => {}
             }
