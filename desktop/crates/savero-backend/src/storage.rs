@@ -2,6 +2,7 @@
 
 use crate::error::{BackendError, BackendResult};
 use directories::ProjectDirs;
+use savero_core::media_segments::MediaSkipSegments;
 use savero_core::models::{AuthSession, EmbedProviderId, SubtitleAppearance};
 use savero_core::theme::DesktopThemeSettings;
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,10 @@ use std::path::PathBuf;
 
 const fn default_true() -> bool {
     true
+}
+
+fn default_platform_id() -> String {
+    "netflix".to_owned()
 }
 
 const SUBTITLE_STYLE_CURRENT_VERSION: u8 = 4;
@@ -27,6 +32,12 @@ pub struct DesktopPreferences {
     pub prefer_provider_subtitles: bool,
     #[serde(default = "default_true")]
     pub danmaku_enabled: bool,
+    #[serde(default = "default_true")]
+    pub auto_next_episode: bool,
+    #[serde(default)]
+    pub auto_skip_intro: bool,
+    #[serde(default = "default_platform_id")]
+    pub preferred_platform_id: String,
     #[serde(default)]
     pub subtitle_offsets: HashMap<String, f64>,
 }
@@ -42,6 +53,9 @@ impl Default for DesktopPreferences {
             auto_subtitle_lang: "id".to_owned(),
             prefer_provider_subtitles: true,
             danmaku_enabled: true,
+            auto_next_episode: true,
+            auto_skip_intro: false,
+            preferred_platform_id: default_platform_id(),
             subtitle_offsets: HashMap::new(),
         }
     }
@@ -155,6 +169,32 @@ pub fn load_session() -> Option<AuthSession> {
 
 pub fn clear_session() {
     let _ = std::fs::remove_file(session_file_path());
+}
+
+fn skip_segments_cache_path() -> PathBuf {
+    app_data_dir().join("skip_segments_cache.json")
+}
+
+#[must_use]
+pub fn load_skip_segments_cache() -> HashMap<String, MediaSkipSegments> {
+    std::fs::read(skip_segments_cache_path())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_skip_segments_cache_entry(key: &str, segments: &MediaSkipSegments) {
+    let mut map = load_skip_segments_cache();
+    if map.len() >= 500
+        && !map.contains_key(key)
+        && let Some(first_key) = map.keys().next().cloned()
+    {
+        map.remove(&first_key);
+    }
+    map.insert(key.to_owned(), segments.clone());
+    if let Ok(bytes) = serde_json::to_vec(&map) {
+        let _ = std::fs::write(skip_segments_cache_path(), bytes);
+    }
 }
 
 #[cfg(windows)]

@@ -2,14 +2,17 @@
 //! Concurrent Streaming Provider Latency Prober, and OpenSubtitles v3/v2 Auto-Subtitle Cascade.
 
 use crate::error::{BackendError, BackendResult};
+use crate::storage;
 use futures_util::future::join_all;
 use reqwest::Client;
 use savero_core::config::AppConfig;
 use savero_core::embed_providers::provider_origin_url;
+use savero_core::media_segments::{MediaSkipSegments, parse_aniskip_json, parse_theintrodb_json};
 use savero_core::models::{
     CinemaCardArtwork, CinemaCastMember, CinemaCatalogItem, CinemaEpisodeItem, CinemaMediaType,
     CinemaPlaybackItem, CinemaTitleDetail, EmbedProviderId, ProviderHealth, resolve_tmdb_image,
 };
+use savero_core::recommendation::CinemaMoodPreset;
 use savero_core::subtitles::{CinemaExternalSubtitleTrack, CinemaSubtitleCue, parse_subtitles};
 use serde::Deserialize;
 use serde_json::Value;
@@ -36,6 +39,8 @@ pub struct TmdbCinemaClient {
     probe_http: Client,
     api_key: String,
     artwork_cache: Arc<RwLock<HashMap<(CinemaMediaType, i64), CinemaCardArtwork>>>,
+    skip_segments_cache: Arc<RwLock<HashMap<String, MediaSkipSegments>>>,
+    mal_id_cache: Arc<RwLock<HashMap<i64, i64>>>,
 }
 
 impl TmdbCinemaClient {
@@ -51,6 +56,8 @@ impl TmdbCinemaClient {
                 .trim_matches('\'')
                 .to_owned(),
             artwork_cache: Arc::new(RwLock::new(HashMap::new())),
+            skip_segments_cache: Arc::new(RwLock::new(storage::load_skip_segments_cache())),
+            mal_id_cache: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -135,6 +142,121 @@ impl TmdbCinemaClient {
             )
             .await?;
         Ok(parse_tmdb_list(&json, Some(media_type)))
+    }
+
+    /// Fetches personalized TMDB recommendations for a recently watched title
+    /// ("Karena kalian baru nonton [Judul]").
+    pub async fn fetch_recommendations_for(
+        &self,
+        media_type: CinemaMediaType,
+        tmdb_id: i64,
+    ) -> BackendResult<Vec<CinemaCatalogItem>> {
+        if tmdb_id <= 0 {
+            return Ok(Vec::new());
+        }
+        let kind = if media_type == CinemaMediaType::Movie {
+            "movie"
+        } else {
+            "tv"
+        };
+        let json = self
+            .get_tmdb(&format!("{kind}/{tmdb_id}/recommendations"), &[])
+            .await?;
+        let mut items = parse_tmdb_list(&json, Some(media_type));
+        if items.is_empty()
+            && let Ok(sim_json) = self
+                .get_tmdb(&format!("{kind}/{tmdb_id}/similar"), &[])
+                .await
+        {
+            items = parse_tmdb_list(&sim_json, Some(media_type));
+        }
+        Ok(items)
+    }
+
+    /// Discovers high-rated titles curated for a specific emotional `CinemaMoodPreset`.
+    pub async fn discover_by_mood(
+        &self,
+        mood: CinemaMoodPreset,
+        media_filter: Option<CinemaMediaType>,
+    ) -> BackendResult<Vec<CinemaCatalogItem>> {
+        match media_filter {
+            Some(CinemaMediaType::Movie) => {
+                let json = self
+                    .get_tmdb(
+                        "discover/movie",
+                        &[
+                            ("with_genres", mood.tmdb_movie_discover_genres()),
+                            ("sort_by", "popularity.desc"),
+                            ("vote_count.gte", "150"),
+                            ("vote_average.gte", "6.6"),
+                        ],
+                    )
+                    .await?;
+                Ok(parse_tmdb_list(&json, Some(CinemaMediaType::Movie)))
+            }
+            Some(CinemaMediaType::Tv) => {
+                let json = self
+                    .get_tmdb(
+                        "discover/tv",
+                        &[
+                            ("with_genres", mood.tmdb_tv_discover_genres()),
+                            ("sort_by", "popularity.desc"),
+                            ("vote_count.gte", "100"),
+                            ("vote_average.gte", "6.8"),
+                        ],
+                    )
+                    .await?;
+                Ok(parse_tmdb_list(&json, Some(CinemaMediaType::Tv)))
+            }
+            Some(CinemaMediaType::Anime) => {
+                let json = self
+                    .get_tmdb(
+                        "discover/tv",
+                        &[
+                            ("with_genres", "16"),
+                            ("with_original_language", "ja"),
+                            ("sort_by", "vote_average.desc"),
+                            ("vote_count.gte", "120"),
+                        ],
+                    )
+                    .await?;
+                Ok(parse_tmdb_list(&json, Some(CinemaMediaType::Anime)))
+            }
+            None => {
+                let mv_params = [
+                    ("with_genres", mood.tmdb_movie_discover_genres()),
+                    ("sort_by", "popularity.desc"),
+                    ("vote_count.gte", "150"),
+                    ("vote_average.gte", "6.8"),
+                ];
+                let tv_params = [
+                    ("with_genres", mood.tmdb_tv_discover_genres()),
+                    ("sort_by", "popularity.desc"),
+                    ("vote_count.gte", "100"),
+                    ("vote_average.gte", "7.0"),
+                ];
+                let (mv_res, tv_res) = tokio::join!(
+                    self.get_tmdb("discover/movie", &mv_params),
+                    self.get_tmdb("discover/tv", &tv_params),
+                );
+                let mv = mv_res
+                    .map(|j| parse_tmdb_list(&j, Some(CinemaMediaType::Movie)))
+                    .unwrap_or_default();
+                let tv = tv_res
+                    .map(|j| parse_tmdb_list(&j, Some(CinemaMediaType::Tv)))
+                    .unwrap_or_default();
+                let mut mixed = Vec::with_capacity(18);
+                for idx in 0..9 {
+                    if let Some(m) = mv.get(idx) {
+                        mixed.push(m.clone());
+                    }
+                    if let Some(t) = tv.get(idx) {
+                        mixed.push(t.clone());
+                    }
+                }
+                Ok(mixed)
+            }
+        }
     }
 
     pub async fn search_multi(&self, query: &str) -> BackendResult<Vec<CinemaCatalogItem>> {
@@ -590,6 +712,130 @@ impl TmdbCinemaClient {
             return Vec::new();
         };
         parse_subtitles(&text)
+    }
+
+    /// Fetches exact millisecond skip segments (recap, intro, credits, preview) via a
+    /// disk-cached 2-API cascade:
+    /// 1. **TheIntroDB v4** (`api.theintrodb.org/v4/media?tmdb_id=...`) — TV, K-Drama, Anime, Movies.
+    /// 2. **ARM + AniSkip v2** (`api.aniskip.com/v2/skip-times/{mal_id}/{ep}`) — Anime fallback.
+    pub async fn fetch_media_segments(&self, item: &CinemaPlaybackItem) -> MediaSkipSegments {
+        let Some(tmdb_id) = item.tmdb_id.filter(|&id| id > 0) else {
+            return MediaSkipSegments::default();
+        };
+        let cache_key = if item.media_type == CinemaMediaType::Movie {
+            format!("movie:{tmdb_id}")
+        } else {
+            format!(
+                "{}:{tmdb_id}:s{}:e{}",
+                item.media_type.as_str(),
+                item.season.max(1),
+                item.episode.max(1)
+            )
+        };
+
+        if let Some(hit) = self
+            .skip_segments_cache
+            .read()
+            .await
+            .get(&cache_key)
+            .cloned()
+        {
+            return hit;
+        }
+
+        // Layer 1: TheIntroDB API v4 (free, anonymous read, exact ms segments)
+        let theintro_url = if item.media_type == CinemaMediaType::Movie {
+            format!("https://api.theintrodb.org/v4/media?tmdb_id={tmdb_id}")
+        } else {
+            format!(
+                "https://api.theintrodb.org/v4/media?tmdb_id={tmdb_id}&season={}&episode={}",
+                item.season.max(1),
+                item.episode.max(1)
+            )
+        };
+
+        let mut resolved = MediaSkipSegments::default();
+        if let Ok(resp) = self
+            .http
+            .get(&theintro_url)
+            .header("Accept", "application/json")
+            .header("User-Agent", "SaveroSoffieDesktop/1.0")
+            .send()
+            .await
+            && resp.status().is_success()
+            && let Ok(json) = resp.json::<Value>().await
+        {
+            let parsed = parse_theintrodb_json(&json);
+            if !parsed.is_empty() {
+                resolved = parsed;
+            }
+        }
+
+        // Layer 2: AniSkip v2 fallback for Anime (or TV episodes when TheIntroDB missed)
+        if resolved.is_empty() && item.media_type != CinemaMediaType::Movie {
+            let mal_id = if let Some(m) = item.mal_id.filter(|&id| id > 0) {
+                Some(m)
+            } else if item.media_type == CinemaMediaType::Anime {
+                self.resolve_mal_id_for_tmdb(tmdb_id).await
+            } else {
+                None
+            };
+
+            if let Some(mid) = mal_id {
+                let aniskip_url = format!(
+                    "https://api.aniskip.com/v2/skip-times/{mid}/{}?types=op&types=ed&types=recap&episodeLength=0",
+                    item.episode.max(1)
+                );
+                if let Ok(resp) = self
+                    .http
+                    .get(&aniskip_url)
+                    .header("Accept", "application/json")
+                    .send()
+                    .await
+                    && resp.status().is_success()
+                    && let Ok(json) = resp.json::<Value>().await
+                {
+                    let parsed = parse_aniskip_json(&json);
+                    if !parsed.is_empty() {
+                        resolved = parsed;
+                    }
+                }
+            }
+        }
+
+        if !resolved.is_empty() {
+            self.skip_segments_cache
+                .write()
+                .await
+                .insert(cache_key.clone(), resolved.clone());
+            storage::save_skip_segments_cache_entry(&cache_key, &resolved);
+        }
+        resolved
+    }
+
+    async fn resolve_mal_id_for_tmdb(&self, tmdb_id: i64) -> Option<i64> {
+        if let Some(&hit) = self.mal_id_cache.read().await.get(&tmdb_id) {
+            return Some(hit);
+        }
+        let url =
+            format!("https://arm.haglund.dev/api/v2/themoviedb?id={tmdb_id}&include=myanimelist");
+        let resp = self
+            .http
+            .get(&url)
+            .header("Accept", "application/json")
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let json: Value = resp.json().await.ok()?;
+        let mal_id = json
+            .as_array()?
+            .iter()
+            .find_map(|entry| entry.get("myanimelist").and_then(Value::as_i64))?;
+        self.mal_id_cache.write().await.insert(tmdb_id, mal_id);
+        Some(mal_id)
     }
 }
 

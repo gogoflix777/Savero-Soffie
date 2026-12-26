@@ -14,15 +14,18 @@ use savero_backend::updater::{self, UpdateCheckOutcome};
 use savero_backend::youtube_music::YouTubeMusicClient;
 use savero_core::config::AppConfig;
 use savero_core::hls_audio::HlsMediaPlaylist;
+use savero_core::media_segments::MediaSkipSegments;
 use savero_core::models::{
-    AuthSession, CallSessionRecord, ChatMessageRecord, ChatThreadKind, CinemaCardArtwork,
-    CinemaCatalogItem, CinemaCommentRow, CinemaDanmakuRow, CinemaEpisodeItem, CinemaMediaType,
-    CinemaPlaybackItem, CinemaTitleDetail, CinemaWatchProgressRow, CoupleMusicTrackRow,
-    CoupleProfile, CoupleReminderItem, CycleRecord, DailyCheckin, DailyHeartProgressRow,
-    DesktopTab, EmbedProviderId, GalleryMemoryItem, ListenTogetherPacket, MusicListeningStateRow,
-    MusicPlayHistoryRow, MusicPlayerSkin, MusicPlaylistRow, MusicTrack, ProviderHealth,
-    SyncedLyricsResult, UpdateManifest, WatchTogetherPacket, WishlistPlace, WorkShiftRecord,
+    AuthSession, CINEMA_PLATFORMS, CallSessionRecord, ChatMessageRecord, ChatThreadKind,
+    CinemaCardArtwork, CinemaCatalogItem, CinemaCommentRow, CinemaDanmakuRow, CinemaEpisodeItem,
+    CinemaMediaType, CinemaPlaybackItem, CinemaTitleDetail, CinemaWatchProgressRow,
+    CoupleMusicTrackRow, CoupleProfile, CoupleReminderItem, CycleRecord, DailyCheckin,
+    DailyHeartProgressRow, DesktopTab, EmbedProviderId, GalleryMemoryItem, ListenTogetherPacket,
+    MusicListeningStateRow, MusicPlayHistoryRow, MusicPlayerSkin, MusicPlaylistRow, MusicTrack,
+    ProviderHealth, SyncedLyricsResult, UpdateManifest, WatchTogetherPacket, WishlistPlace,
+    WorkShiftRecord,
 };
+use savero_core::recommendation::CinemaMoodPreset;
 use savero_core::subtitles::{
     CinemaExternalSubtitleTrack, CinemaSubtitleCue, estimate_intro_offset_sec,
 };
@@ -111,6 +114,13 @@ pub struct AppState {
     pub latest_comments: Signal<Vec<CinemaCommentRow>>,
     pub selected_platform_id: Signal<Option<String>>,
     pub platform_items: Signal<Vec<CinemaCatalogItem>>,
+    pub platform_catalog_cache: Signal<HashMap<String, Vec<CinemaCatalogItem>>>,
+    pub platform_loading: Signal<bool>,
+    pub cinema_selected_mood: Signal<Option<CinemaMoodPreset>>,
+    pub cinema_mood_items: Signal<Vec<CinemaCatalogItem>>,
+    pub cinema_mood_loading: Signal<bool>,
+    pub cinema_because_title: Signal<Option<String>>,
+    pub cinema_because_items: Signal<Vec<CinemaCatalogItem>>,
     pub card_artworks: Signal<HashMap<(CinemaMediaType, i64), CinemaCardArtwork>>,
     pub provider_health: Signal<Vec<ProviderHealth>>,
 
@@ -139,6 +149,9 @@ pub struct AppState {
     pub cinema_duration_sec: Signal<f64>,
     pub cinema_buffered_sec: Signal<f64>,
     pub cinema_bridge_ready: Signal<bool>,
+    pub cinema_provider_blocked: Signal<bool>,
+    pub cinema_skip_segments: Signal<MediaSkipSegments>,
+    pub cinema_consecutive_binge_eps: Signal<u8>,
     pub cinema_volume: Signal<f64>,
     pub cinema_muted: Signal<bool>,
     pub cinema_playback_rate: Signal<f64>,
@@ -190,6 +203,14 @@ impl AppState {
         let prefs = storage::load_preferences();
         let default_provider = prefs.preferred_provider;
         let danmaku_on = prefs.danmaku_enabled;
+        let default_platform = if CINEMA_PLATFORMS
+            .iter()
+            .any(|p| p.id == prefs.preferred_platform_id)
+        {
+            prefs.preferred_platform_id.clone()
+        } else {
+            "netflix".to_owned()
+        };
         let tmdb = TmdbCinemaClient::new(&config);
 
         Self {
@@ -251,8 +272,15 @@ impl AppState {
             continue_watching: Signal::new(Vec::new()),
             my_list: Signal::new(Vec::new()),
             latest_comments: Signal::new(Vec::new()),
-            selected_platform_id: Signal::new(None),
+            selected_platform_id: Signal::new(Some(default_platform)),
             platform_items: Signal::new(Vec::new()),
+            platform_catalog_cache: Signal::new(HashMap::new()),
+            platform_loading: Signal::new(false),
+            cinema_selected_mood: Signal::new(None),
+            cinema_mood_items: Signal::new(Vec::new()),
+            cinema_mood_loading: Signal::new(false),
+            cinema_because_title: Signal::new(None),
+            cinema_because_items: Signal::new(Vec::new()),
             card_artworks: Signal::new(HashMap::new()),
             provider_health: Signal::new(Vec::new()),
 
@@ -279,6 +307,9 @@ impl AppState {
             cinema_duration_sec: Signal::new(0.0),
             cinema_buffered_sec: Signal::new(0.0),
             cinema_bridge_ready: Signal::new(false),
+            cinema_provider_blocked: Signal::new(false),
+            cinema_skip_segments: Signal::new(MediaSkipSegments::default()),
+            cinema_consecutive_binge_eps: Signal::new(0),
             cinema_volume: Signal::new(1.0),
             cinema_muted: Signal::new(false),
             cinema_playback_rate: Signal::new(1.0),
@@ -564,14 +595,6 @@ impl AppState {
         ));
     }
 
-    pub fn cinema_set_native_chrome(mut self, show: bool) {
-        self.cinema_native_chrome.set(show);
-        let _ = document::eval(&format!(
-            "window.__saveroCinemaCmd && window.__saveroCinemaCmd('toggleNativeChrome', {});",
-            if show { "true" } else { "false" }
-        ));
-    }
-
     pub fn cinema_notify_hud_visible(&self, visible: bool) {
         let _ = document::eval(&format!(
             "window.__saveroCinemaCmd && window.__saveroCinemaCmd('hudVisible', {});",
@@ -733,12 +756,106 @@ impl AppState {
         });
     }
 
+    pub fn play_couple_chime(&self) {
+        let _ =
+            document::eval("window.__saveroPlayCoupleChime && window.__saveroPlayCoupleChime();");
+    }
+
+    /// Loads (or serves from instant in-memory cache) a studio platform's catalog so the
+    /// Studio Row below Continue Watching is ALWAYS populated and switching studios feels 0ms.
+    pub fn load_platform_catalog(
+        mut self,
+        platform_id: String,
+        nav_key: &'static str,
+        media_filter: Option<CinemaMediaType>,
+    ) {
+        let Some(plat) = CINEMA_PLATFORMS.iter().find(|p| p.id == platform_id) else {
+            return;
+        };
+        let tmdb_pid = plat.tmdb_provider_id;
+        let cache_key = format!("{platform_id}:{nav_key}");
+        self.selected_platform_id.set(Some(platform_id.clone()));
+
+        if let Some(cached) = self.platform_catalog_cache.peek().get(&cache_key).cloned()
+            && !cached.is_empty()
+        {
+            self.platform_items.set(cached);
+            self.platform_loading.set(false);
+            return;
+        }
+
+        self.platform_loading.set(true);
+        let tmdb = (self.tmdb)();
+        spawn(async move {
+            let found = match media_filter {
+                Some(mt) => tmdb
+                    .discover_by_provider(tmdb_pid, mt)
+                    .await
+                    .unwrap_or_default(),
+                None => {
+                    let (tv_res, mv_res) = tokio::join!(
+                        tmdb.discover_by_provider(tmdb_pid, CinemaMediaType::Tv),
+                        tmdb.discover_by_provider(tmdb_pid, CinemaMediaType::Movie),
+                    );
+                    let tv = tv_res.unwrap_or_default();
+                    let mv = mv_res.unwrap_or_default();
+                    let mut mixed = Vec::with_capacity(16);
+                    for idx in 0..8 {
+                        if let Some(t) = tv.get(idx) {
+                            mixed.push(t.clone());
+                        }
+                        if let Some(m) = mv.get(idx) {
+                            mixed.push(m.clone());
+                        }
+                    }
+                    mixed
+                }
+            };
+            if !found.is_empty() {
+                let enriched = tmdb.enrich_catalog_artworks(&found, 10).await;
+                if !enriched.is_empty() {
+                    self.card_artworks.write().extend(enriched);
+                }
+                self.platform_catalog_cache
+                    .write()
+                    .insert(cache_key, found.clone());
+                if self.selected_platform_id.peek().as_deref() == Some(platform_id.as_str()) {
+                    self.platform_items.set(found);
+                }
+            }
+            self.platform_loading.set(false);
+        });
+    }
+
+    /// Loads curated TMDB titles matching an emotional `CinemaMoodPreset` (auto couple mood or chip).
+    pub fn load_mood_catalog(
+        mut self,
+        mood: CinemaMoodPreset,
+        media_filter: Option<CinemaMediaType>,
+    ) {
+        self.cinema_mood_loading.set(true);
+        let tmdb = (self.tmdb)();
+        spawn(async move {
+            if let Ok(items) = tmdb.discover_by_mood(mood, media_filter).await
+                && !items.is_empty()
+            {
+                let enriched = tmdb.enrich_catalog_artworks(&items, 10).await;
+                if !enriched.is_empty() {
+                    self.card_artworks.write().extend(enriched);
+                }
+                self.cinema_mood_items.set(items);
+            }
+            self.cinema_mood_loading.set(false);
+        });
+    }
+
     /// Broadcasts the current active playback session for Watch Together at the exact live
     /// timestamp WITHOUT reloading the iframe or wiping subtitles/Danmaku!
     pub fn broadcast_watch_together_open(mut self) {
         let Some(item) = self.active_playback.peek().clone() else {
             return;
         };
+        self.play_couple_chime();
         let existing_sid = self.watch_together_session_id.peek().clone();
         let sid = existing_sid.unwrap_or_else(|| {
             let id = uuid::Uuid::new_v4().to_string();
@@ -1064,6 +1181,37 @@ impl AppState {
                     self.card_artworks.write().extend(enriched);
                 }
             }
+
+            // Always-Shown Studio Row: pre-hydrate active studio catalog (default Netflix) immediately
+            let default_plat = self
+                .selected_platform_id
+                .peek()
+                .clone()
+                .unwrap_or_else(|| "netflix".to_owned());
+            self.load_platform_catalog(default_plat, "all", None);
+
+            // Weapon #2: Hydrate "Karena kalian baru nonton [Judul]" from latest Continue Watching entry
+            if let Some(latest_cw) = self.continue_watching.peek().first().cloned()
+                && let Some(tid) = latest_cw.tmdb_id.filter(|&id| id > 0)
+            {
+                let mt = CinemaMediaType::from_db(&latest_cw.media_type);
+                let because_title = latest_cw.title.clone();
+                if let Ok(sim_items) = tmdb.fetch_recommendations_for(mt, tid).await
+                    && !sim_items.is_empty()
+                {
+                    let enriched = tmdb.enrich_catalog_artworks(&sim_items, 10).await;
+                    if !enriched.is_empty() {
+                        self.card_artworks.write().extend(enriched);
+                    }
+                    self.cinema_because_title.set(Some(because_title));
+                    self.cinema_because_items.set(sim_items);
+                }
+            }
+
+            // Weapon #2: Hydrate active couple mood shelf immediately
+            let initial_mood = (self.cinema_selected_mood)()
+                .unwrap_or_else(|| CinemaMoodPreset::from_couple_mood_slug(&self.my_mood.peek()));
+            self.load_mood_catalog(initial_mood, None);
         });
 
         // Concurrent Streaming Provider CDN Latency Prober (shows real ms ping & recommends fastest server!)
@@ -1078,8 +1226,14 @@ impl AppState {
             let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
             if let Ok(ch) = s3.load_daily_checkins(24).await {
                 if let Some(my_last) = ch.iter().find(|c| c.profile == prof) {
-                    self.my_mood
-                        .set(mood_to_slug(&my_last.expression).to_owned());
+                    let slug = mood_to_slug(&my_last.expression).to_owned();
+                    self.my_mood.set(slug.clone());
+                    if self.cinema_selected_mood.peek().is_none() {
+                        self.load_mood_catalog(
+                            CinemaMoodPreset::from_couple_mood_slug(&slug),
+                            None,
+                        );
+                    }
                 }
                 self.daily_checkins.set(ch);
             }
@@ -1357,6 +1511,8 @@ impl AppState {
         self.cinema_duration_sec.set(safe_start.max(60.0));
         self.cinema_buffered_sec.set(safe_start);
         self.cinema_bridge_ready.set(false);
+        self.cinema_provider_blocked.set(false);
+        self.cinema_skip_segments.set(MediaSkipSegments::default());
         self.cinema_playback_rate.set(1.0);
         self.cinema_fit_cover.set(false);
         self.cinema_native_chrome.set(false);
@@ -1472,6 +1628,20 @@ impl AppState {
             } else {
                 self.cinema_watch_episodes_loading.set(false);
             }
+
+            // 4-Layer Accurate Skip Intro / Recap / Credits / Preview Fetcher (TheIntroDB v4 -> AniSkip v2)
+            let seg_item = effective_item.clone();
+            let tmdb_seg = tmdb.clone();
+            spawn(async move {
+                let segs = tmdb_seg.fetch_media_segments(&seg_item).await;
+                if self.active_playback.peek().as_ref().is_some_and(|cur| {
+                    cur.tmdb_id == seg_item.tmdb_id
+                        && cur.season == seg_item.season
+                        && cur.episode == seg_item.episode
+                }) {
+                    self.cinema_skip_segments.set(segs);
+                }
+            });
 
             if let Some(supa_c) = supa_opt {
                 let ext_id = effective_item.external_id();

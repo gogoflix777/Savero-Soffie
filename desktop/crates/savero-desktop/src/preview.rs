@@ -572,6 +572,13 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
         body: "Bagian docking station musik Hans Zimmer-nya bikin merinding banget!".to_owned(),
         created_at: "2026-12-24T09:00:00Z".to_owned(),
     }]);
+    state.selected_platform_id.set(Some("netflix".to_owned()));
+    state.platform_items.set(movies.clone());
+    state
+        .cinema_because_title
+        .set(Some("The Last of Us".to_owned()));
+    state.cinema_because_items.set(movies.clone());
+    state.cinema_mood_items.set(movies.clone());
 
     // Us & Agenda fixtures
     state.heart_progress.set(vec![
@@ -723,7 +730,11 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             state.music_right_open.set(true);
         }
         "cinema" => state.active_tab.set(DesktopTab::Cinema),
-        "cinema-watch" | "cinema-watch-paused" | "cinema-watch-fullscreen" => {
+        "cinema-watch"
+        | "cinema-watch-paused"
+        | "cinema-watch-fullscreen"
+        | "cinema-watch-skip"
+        | "cinema-watch-postplay" => {
             state.active_tab.set(DesktopTab::Cinema);
             state
                 .cinema_fullscreen
@@ -834,7 +845,26 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             }]);
             state.cinema_danmaku_enabled.set(true);
             state.cinema_bridge_ready.set(true);
-            state.cinema_current_sec.set(1620.0);
+            state
+                .cinema_skip_segments
+                .set(savero_core::media_segments::MediaSkipSegments {
+                    source: savero_core::media_segments::SkipSegmentSource::TheIntroDb,
+                    recap: Vec::new(),
+                    intro: vec![savero_core::media_segments::MediaSegment {
+                        start_sec: 120.0,
+                        end_sec: Some(205.0),
+                    }],
+                    credits: vec![savero_core::media_segments::MediaSegment {
+                        start_sec: 3190.0,
+                        end_sec: None,
+                    }],
+                    preview: Vec::new(),
+                });
+            state.cinema_current_sec.set(match screen {
+                "cinema-watch-skip" => 145.0,
+                "cinema-watch-postplay" => 3200.0,
+                _ => 1620.0,
+            });
             state.cinema_duration_sec.set(3360.0);
             state.cinema_buffered_sec.set(2140.0);
             state.cinema_auto_sync_locked.set(true);
