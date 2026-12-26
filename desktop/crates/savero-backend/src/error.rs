@@ -9,7 +9,7 @@ pub enum BackendError {
     Unauthenticated,
     #[error("authentication failed: {0}")]
     Auth(String),
-    #[error("http request failed: {0}")]
+    #[error("http request failed: {}", format_reqwest_error(.0))]
     Http(#[from] reqwest::Error),
     #[error("server returned status {status}: {body}")]
     ApiStatus { status: u16, body: String },
@@ -26,3 +26,17 @@ pub enum BackendError {
 }
 
 pub type BackendResult<T> = Result<T, BackendError>;
+
+fn format_reqwest_error(err: &reqwest::Error) -> String {
+    use std::error::Error;
+    let mut parts = vec![err.to_string()];
+    let mut cur = err.source();
+    while let Some(src) = cur {
+        let s = src.to_string();
+        if !parts.iter().any(|p| p.contains(&s)) {
+            parts.push(s);
+        }
+        cur = src.source();
+    }
+    parts.join(" -> ")
+}

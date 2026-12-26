@@ -128,6 +128,19 @@ impl AuthClient {
 
         open_system_browser(&auth_url)?;
 
+        // Pre-warm the shared TLS/TCP socket to Supabase while the user completes Google OAuth
+        // in their browser so PKCE token exchange finishes in ~200ms even on high-latency VPN/WARP.
+        let warm_http = self.http.clone();
+        let warm_url = format!("{}/auth/v1/health", self.config.supabase_url);
+        let warm_key = self.config.supabase_anon_key.clone();
+        tokio::spawn(async move {
+            let _ = warm_http
+                .get(&warm_url)
+                .header("apikey", &warm_key)
+                .send()
+                .await;
+        });
+
         let callback = tokio::select! {
             _ = cancel_rx => {
                 return Err(BackendError::Auth("login google dibatalkan".into()));
@@ -144,17 +157,32 @@ impl AuthClient {
             OAuthCallbackResult::PkceCode(auth_code) => {
                 let token_url =
                     format!("{}/auth/v1/token?grant_type=pkce", self.config.supabase_url);
-                let resp = self
+                let payload = serde_json::json!({
+                    "auth_code": auth_code,
+                    "code_verifier": code_verifier,
+                });
+                let resp = match self
                     .http
                     .post(&token_url)
                     .header("apikey", &self.config.supabase_anon_key)
                     .header("Content-Type", "application/json")
-                    .json(&serde_json::json!({
-                        "auth_code": auth_code,
-                        "code_verifier": code_verifier,
-                    }))
+                    .json(&payload)
                     .send()
-                    .await?;
+                    .await
+                {
+                    Ok(r) => r,
+                    Err(first_err) if first_err.is_connect() || first_err.is_timeout() => {
+                        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                        self.http
+                            .post(&token_url)
+                            .header("apikey", &self.config.supabase_anon_key)
+                            .header("Content-Type", "application/json")
+                            .json(&payload)
+                            .send()
+                            .await?
+                    }
+                    Err(e) => return Err(e.into()),
+                };
                 parse_token_response(resp).await?
             }
             OAuthCallbackResult::ImplicitTokens {
