@@ -196,9 +196,9 @@ img {
 }
 
 @keyframes flame-dance {
-  0%, 100% { transform: scaleY(1) skewX(0deg); }
-  35% { transform: scaleY(1.06) skewX(-2deg); }
-  70% { transform: scaleY(0.96) skewX(2deg); }
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
+  35% { transform: translate3d(0, 0, 0) scale(1.06) rotate(-2deg); }
+  70% { transform: translate3d(0, 0, 0) scale(0.96) rotate(2deg); }
 }
 
 @keyframes float-up-emoji {
@@ -215,8 +215,15 @@ img {
 }
 
 @keyframes wave-slide {
-  from { transform: translateX(0); }
-  to { transform: translateX(120px); }
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-120px, 0, 0); }
+}
+
+/* Pause every infinite CSS animation immediately when minimized or hidden */
+body.app-hidden *,
+body.app-hidden *::before,
+body.app-hidden *::after {
+  animation-play-state: paused !important;
 }
 
 @keyframes mimo-blink {
@@ -265,7 +272,12 @@ img {
 .eq-bar.b2 { animation-delay: 180ms; animation-duration: 620ms; }
 .eq-bar.b3 { animation-delay: 340ms; animation-duration: 840ms; }
 
-.streak-flame-svg { animation: flame-dance 1.9s ease-in-out infinite; transform-origin: center bottom; }
+.streak-flame-wrap {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  transform-origin: center bottom;
+  animation: flame-dance 1.9s ease-in-out infinite;
+  will-change: transform;
+}
 
 /* ==========================================================================
    Shared Controls (Gravi Spring Press Physics)
@@ -318,9 +330,9 @@ img {
 .icon-circle {
   width: 36px; height: 36px; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
-  background: rgba(255, 255, 255, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  color: #FFFFFF; flex-shrink: 0; backdrop-filter: blur(12px);
+  background: rgba(18, 18, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  color: #FFFFFF; flex-shrink: 0;
   transition: background var(--dur-fast), transform 220ms var(--spring-btn);
 }
 .icon-circle:hover { background: rgba(255, 255, 255, 0.24); }
@@ -397,7 +409,7 @@ img {
   transition: background-color 260ms var(--ease-apple), color 220ms var(--ease-apple);
 }
 
-/* Single Unified Floating Apple TV Top Bar (56px) */
+/* Single Unified Floating Apple TV Top Bar (56px — zero scroll backdrop-filter tax!) */
 .atv-topbar {
   height: 56px;
   min-height: 56px;
@@ -406,8 +418,7 @@ img {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  background: color-mix(in srgb, var(--canvas) 82%, transparent);
-  backdrop-filter: blur(22px) saturate(1.4);
+  background: color-mix(in srgb, var(--canvas) 96%, var(--surface));
   border-bottom: 1px solid var(--separator);
   z-index: 40;
   flex-shrink: 0;
@@ -573,7 +584,7 @@ img {
 .atv-toast {
   position: fixed; bottom: 84px; left: 50%; transform: translateX(-50%);
   padding: 10px 18px; border-radius: var(--r-full);
-  background: var(--glass-bg); backdrop-filter: blur(20px);
+  background: color-mix(in srgb, var(--surface2) 96%, var(--canvas));
   border: 1px solid var(--glass-border); font-size: 13px;
   box-shadow: var(--card-shadow); z-index: 95; white-space: nowrap;
 }
@@ -592,20 +603,9 @@ img {
 
 .atv-ambient-wash {
   position: absolute;
-  top: -80px;
-  left: -80px;
-  right: -80px;
-  height: 540px;
-  pointer-events: none;
-  z-index: 0;
-  overflow: hidden;
-  opacity: 0.24;
-  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.3) 55%, transparent 100%);
-  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.3) 55%, transparent 100%);
-}
-.atv-ambient-wash img {
-  width: 100%; height: 100%; object-fit: cover; filter: blur(68px) saturate(1.4);
-  transform: scale(1.12);
+  top: 0; left: 0; right: 0; height: 420px;
+  pointer-events: none; z-index: 0;
+  background: radial-gradient(ellipse 75% 60% at 50% 0%, color-mix(in srgb, var(--accent) 16%, transparent) 0%, transparent 72%);
 }
 
 .atv-cinema-inner {
@@ -652,13 +652,10 @@ img {
 .atv-hero-bottom-blur {
   position: absolute;
   left: 0; right: 0; bottom: 0;
-  height: 150px;
+  height: 140px;
   pointer-events: none;
   z-index: 1;
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  mask-image: linear-gradient(0deg, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.6) 42%, transparent 100%);
-  -webkit-mask-image: linear-gradient(0deg, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0.6) 42%, transparent 100%);
+  background: linear-gradient(0deg, var(--canvas) 0%, color-mix(in srgb, var(--canvas) 78%, transparent) 42%, transparent 100%);
 }
 
 .atv-hero-lockup {
@@ -726,26 +723,25 @@ img {
 
 .atv-btn-glass {
   height: 40px; padding: 0 20px; border-radius: var(--r-full);
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(20, 20, 24, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.22);
   color: #FFFFFF; font-size: 13.5px; font-weight: 500;
-  backdrop-filter: blur(16px);
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   white-space: nowrap;
   transition: background var(--dur-fast), transform 220ms var(--spring-btn);
 }
-.atv-btn-glass:hover { background: rgba(255, 255, 255, 0.24); }
+.atv-btn-glass:hover { background: rgba(34, 34, 40, 0.86); }
 .atv-btn-glass:active { transform: scale(0.94); }
 
 .atv-icon-glass {
   width: 40px; height: 40px; border-radius: 50%;
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(20, 20, 24, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.22);
-  color: #FFFFFF; backdrop-filter: blur(16px);
+  color: #FFFFFF;
   display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
   transition: background var(--dur-fast), transform 220ms var(--spring-btn);
 }
-.atv-icon-glass:hover { background: rgba(255, 255, 255, 0.24); }
+.atv-icon-glass:hover { background: rgba(34, 34, 40, 0.86); }
 .atv-icon-glass:active { transform: scale(0.90); }
 
 /* 7Movies 5-Thumbnail Bottom-Right Hero Switcher */
@@ -788,9 +784,9 @@ img {
 
 .atv-hero-pause-btn {
   width: 32px; height: 32px; border-radius: 50%;
-  background: rgba(16, 16, 18, 0.62);
+  background: rgba(16, 16, 20, 0.78);
   border: 1px solid rgba(255, 255, 255, 0.24);
-  color: #FFFFFF; backdrop-filter: blur(12px);
+  color: #FFFFFF;
   display: inline-flex; align-items: center; justify-content: center;
   transition: background var(--dur-fast), transform 200ms var(--spring-btn);
 }
@@ -865,12 +861,15 @@ img {
 .atv-plat-btn img { height: 15px; width: auto; max-width: 48px; object-fit: contain; }
 .nf-logo-tpl-dark { filter: brightness(0) invert(1); }
 
-/* Shelves & Rails */
+/* Shelves & Rails (content-visibility: auto skips off-screen layout/paint up to 7x faster!) */
 .atv-shelf-section {
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 248px;
+  contain: layout style;
 }
 
 .atv-row-head {
@@ -1066,9 +1065,8 @@ img {
 .atv-cw-media .atv-hover-play.center {
   position: absolute; left: 50%; top: 50%; z-index: 5;
   width: 44px; height: 44px;
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(16, 16, 20, 0.78);
   color: #FFFFFF;
-  backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.34);
   transform: translate(-50%, -50%) scale(0.84);
   opacity: 0;
@@ -1082,9 +1080,9 @@ img {
 
 .atv-hover-mini-btn {
   width: 30px; height: 30px; border-radius: 50%;
-  background: rgba(16, 16, 18, 0.72);
+  background: rgba(16, 16, 20, 0.82);
   border: 1px solid rgba(255, 255, 255, 0.24);
-  color: #FFFFFF; backdrop-filter: blur(10px);
+  color: #FFFFFF;
   display: inline-flex; align-items: center; justify-content: center;
   transition: background var(--dur-fast), transform 200ms var(--spring-btn);
 }
@@ -1174,6 +1172,8 @@ img {
 .atv-episode-row {
   display: grid; grid-template-columns: 32px 136px minmax(0, 1fr); gap: 14px; align-items: center;
   padding: 12px 10px; border-bottom: 1px solid var(--separator); text-align: left; border-radius: 8px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 100px;
   transition: background var(--dur-fast);
 }
 .atv-episode-row:hover { background: var(--hover-bg); }
@@ -1256,19 +1256,15 @@ img {
   background: #000000; color: #FFFFFF; overflow: hidden; position: relative;
 }
 
-/* Subtle Ambient Cinema Backdrop Aura behind the 16:9 stage (GPU-light!) */
+/* Subtle Ambient Cinema Aura behind 16:9 stage (ZERO filter:blur shader — preserves Hardware MPO!) */
 .cw-ambient-glow {
   position: absolute;
-  top: -12px; left: 50%; transform: translateX(-50%) translateZ(0);
-  width: min(1240px, 100vw); height: 420px;
-  background-size: cover; background-position: center;
-  filter: blur(42px) saturate(1.25);
-  opacity: 0.18;
+  top: 0; left: 50%; transform: translateX(-50%);
+  width: min(1240px, 100vw); height: 360px;
+  background: radial-gradient(ellipse 68% 58% at 50% 0%, color-mix(in srgb, var(--accent) 16%, transparent) 0%, transparent 72%);
   pointer-events: none;
   z-index: 0;
   contain: strict;
-  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.35) 60%, transparent 100%);
-  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.35) 60%, transparent 100%);
 }
 
 /* Single Clean Apple TV Breadcrumb Header (Zero Duplicated Controls!) */
@@ -1358,13 +1354,11 @@ img {
   left: -4%;
   border-radius: 0 54% 54% 0 / 0 82% 82% 0;
   background: radial-gradient(circle at 26% 50%, rgba(255, 255, 255, 0.28) 0%, rgba(152, 158, 170, 0.20) 52%, rgba(88, 92, 102, 0.08) 82%, transparent 100%);
-  backdrop-filter: blur(2px);
 }
 .pro-seek-ripple.right {
   right: -4%;
   border-radius: 54% 0 0 54% / 82% 0 0 82%;
   background: radial-gradient(circle at 74% 50%, rgba(255, 255, 255, 0.28) 0%, rgba(152, 158, 170, 0.20) 52%, rgba(88, 92, 102, 0.08) 82%, transparent 100%);
-  backdrop-filter: blur(2px);
 }
 .pro-seek-chevrons {
   display: flex; align-items: center; gap: 2px; font-size: 26px; font-weight: 300; line-height: 1;
@@ -1378,12 +1372,11 @@ img {
   text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
 }
 
-/* Center Tactile Play/Pause Morphing Burst */
+/* Center Tactile Play/Pause Morphing Burst (MPO-friendly crisp obsidian disc) */
 .pro-center-burst {
   position: absolute; left: 50%; top: 50%; z-index: 20;
   width: 62px; height: 62px; border-radius: 50%;
-  background: rgba(14, 14, 18, 0.64);
-  backdrop-filter: blur(14px);
+  background: rgba(14, 14, 18, 0.78);
   border: 1px solid rgba(255, 255, 255, 0.22);
   color: #FFFFFF;
   display: flex; align-items: center; justify-content: center;
@@ -1406,22 +1399,22 @@ img {
 .pro-top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .pro-top-back {
   width: 34px; height: 34px; border-radius: 50%;
-  background: rgba(255, 255, 255, 0.12); backdrop-filter: blur(12px);
+  background: rgba(18, 18, 22, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.16); color: #FFFFFF;
   display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
   transition: background 150ms, transform 240ms var(--spring-btn);
 }
-.pro-top-back:hover { background: rgba(255, 255, 255, 0.24); transform: scale(1.06); }
+.pro-top-back:hover { background: rgba(34, 34, 40, 0.88); transform: scale(1.06); }
 .pro-top-back:active { transform: scale(0.90); }
 .pro-top-pill {
   height: 32px; padding: 0 12px; border-radius: var(--r-full);
-  background: rgba(255, 255, 255, 0.12); backdrop-filter: blur(12px);
+  background: rgba(18, 18, 22, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.16); color: #FFFFFF;
   font-size: 12px; font-weight: 500;
   display: inline-flex; align-items: center; gap: 6px;
   transition: background 150ms, transform 220ms var(--spring-btn);
 }
-.pro-top-pill:hover { background: rgba(255, 255, 255, 0.22); }
+.pro-top-pill:hover { background: rgba(34, 34, 40, 0.88); }
 .pro-top-pill.active { background: var(--accent); border-color: transparent; color: var(--accent-ink); }
 .pro-top-pill:active { transform: scale(0.93); }
 
@@ -1429,7 +1422,7 @@ img {
 .pro-native-return {
   position: absolute; top: 14px; right: 16px; z-index: 32;
   height: 30px; padding: 0 12px; border-radius: var(--r-full);
-  background: rgba(14, 14, 18, 0.84); backdrop-filter: blur(14px);
+  background: rgba(14, 14, 18, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.22); color: #FFFFFF;
   font-size: 11.5px; font-weight: 600;
   transition: transform 200ms var(--spring-btn), background 150ms;
@@ -1509,8 +1502,8 @@ img {
 .pro-scrub-tooltip {
   position: absolute; bottom: 22px; left: 26px; transform: translateX(-50%) translateY(4px) scale(0.95);
   padding: 4px 8px; border-radius: 8px;
-  background: rgba(18, 18, 22, 0.90); backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(16, 16, 20, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   color: #FFFFFF; font-size: 11.5px; font-weight: 600;
   pointer-events: none; opacity: 0; white-space: nowrap;
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.48);
@@ -1580,14 +1573,14 @@ img {
 .pro-time-cur { color: #FFFFFF; font-weight: 500; }
 .pro-time-sep, .pro-time-dur { color: rgba(255, 255, 255, 0.52); }
 
-/* Surgical Apple TV+ × macOS Frosted Inspector Popovers (Strict 4px Grid, Nested Radii 16->10->8) */
+/* Surgical Apple TV+ × macOS Obsidian Inspector Popovers (MPO-safe, zero video readback!) */
 .pro-popover {
   position: absolute; right: 16px; bottom: 62px; z-index: 42;
   max-height: min(412px, calc(100vh - 300px)); overflow-y: auto;
   padding: 12px; border-radius: 16px;
-  background: rgba(18, 18, 22, 0.92); backdrop-filter: blur(28px) saturate(1.4);
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  background: rgba(16, 16, 20, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   display: flex; flex-direction: column; gap: 9px; color: #FFFFFF;
 }
 .cw-player-box.fullscreen .pro-popover {
@@ -1752,15 +1745,14 @@ img {
   transform: translate(-50%, -56px);
 }
 
-/* Netflix Authentic Pause Screen Overlay (stays below bottom HUD z-index so scrubber stays clickable!) */
+/* Netflix Authentic Pause Screen Overlay (stays below bottom HUD z-index; MPO-safe gradient darken!) */
 .nf-pause-overlay {
   position: absolute;
   inset: 0;
   z-index: 22;
   cursor: pointer;
   background:
-    linear-gradient(90deg, rgba(0, 0, 0, 0.90) 0%, rgba(0, 0, 0, 0.62) 56%, rgba(0, 0, 0, 0.32) 100%);
-  backdrop-filter: blur(5px);
+    linear-gradient(90deg, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.68) 56%, rgba(0, 0, 0, 0.38) 100%);
   display: flex;
   align-items: center;
   padding: 36px 48px 92px;
@@ -1816,15 +1808,14 @@ img {
   gap: 7px;
   padding: 4px 12px 4px 5px;
   border-radius: var(--r-full);
-  background: rgba(14, 14, 16, 0.74);
-  backdrop-filter: blur(10px);
+  background: rgba(14, 14, 18, 0.86);
   border: 1px solid rgba(255, 255, 255, 0.16);
   color: #FFFFFF;
   white-space: nowrap;
   max-width: 340px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);
   transition: left 250ms linear;
-  will-change: left;
+  contain: layout style paint;
 }
 .danmaku-bubble.savero { border-color: color-mix(in srgb, #4A9EFF 55%, rgba(255,255,255,0.16)); }
 .danmaku-bubble.soffie { border-color: color-mix(in srgb, var(--accent) 62%, rgba(255,255,255,0.16)); }
@@ -1856,7 +1847,7 @@ img {
   position: absolute; right: 0; bottom: 42px; z-index: 30;
   display: inline-flex; align-items: center; gap: 2px; padding: 4px;
   border-radius: 999px;
-  background: var(--glass-bg); backdrop-filter: blur(22px);
+  background: color-mix(in srgb, var(--surface2) 96%, var(--canvas));
   border: 1px solid var(--glass-border); box-shadow: var(--card-shadow);
 }
 .cw-inline-react-btn {
@@ -1891,6 +1882,8 @@ img {
 .cw-side-ep {
   width: 100%; display: flex; align-items: flex-start; gap: 10px;
   padding: 7px; border-radius: 10px; text-align: left;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 77px;
   transition: background 150ms var(--ease-apple), transform 220ms var(--spring-btn);
 }
 .cw-side-ep:hover { background: var(--hover-bg); }
@@ -1921,9 +1914,8 @@ img {
   z-index: 35;
 }
 .cw-fs-compose-float .danmaku-composer {
-  background: rgba(16, 16, 18, 0.84);
-  backdrop-filter: blur(20px);
-  border-color: rgba(255, 255, 255, 0.2);
+  background: rgba(16, 16, 20, 0.94);
+  border-color: rgba(255, 255, 255, 0.20);
   color: #FFFFFF;
 }
 
@@ -1951,8 +1943,8 @@ img {
   position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 25;
   display: inline-flex; align-items: center; gap: 10px;
   padding: 6px 8px 6px 14px; border-radius: var(--r-full);
-  background: rgba(14, 14, 16, 0.86); border: 1px solid rgba(255, 255, 255, 0.18);
-  color: #FFFFFF; font-size: 12px; backdrop-filter: blur(14px);
+  background: rgba(14, 14, 18, 0.92); border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #FFFFFF; font-size: 12px;
 }
 
 .cw-utility-icons { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -1994,9 +1986,8 @@ img {
 
 .nf-glass-pill {
   height: 30px; padding: 0 12px; border-radius: var(--r-full);
-  background: rgba(16, 16, 18, 0.76); border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(16, 16, 20, 0.88); border: 1px solid rgba(255, 255, 255, 0.18);
   color: #FFFFFF; font-size: 12px; display: inline-flex; align-items: center; gap: 6px;
-  backdrop-filter: blur(14px);
 }
 .nf-pip-window {
   position: fixed; right: 20px; bottom: 84px; width: 340px; aspect-ratio: 16 / 9;
@@ -2027,8 +2018,7 @@ img {
   position: relative; z-index: 2;
   padding: 12px 14px;
   display: flex; flex-direction: column; gap: 10px;
-  background: color-mix(in srgb, var(--canvas) 84%, transparent);
-  backdrop-filter: blur(18px);
+  background: color-mix(in srgb, var(--canvas) 96%, var(--surface));
   border-bottom: 1px solid var(--separator);
 }
 .chat-drawer-toprow {
@@ -2055,7 +2045,11 @@ img {
   position: relative; z-index: 1; flex: 1; min-height: 0; overflow-y: auto;
   padding: 14px; display: flex; flex-direction: column; gap: 10px;
 }
-.wa-msg-row { display: flex; flex-direction: column; gap: 3px; max-width: 86%; }
+.wa-msg-row {
+  display: flex; flex-direction: column; gap: 3px; max-width: 86%;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}
 .wa-msg-row.mine { align-self: flex-end; align-items: flex-end; }
 .wa-msg-row.theirs { align-self: flex-start; align-items: flex-start; }
 
@@ -2111,8 +2105,8 @@ img {
 
 .wa-composer-wrap {
   position: relative; z-index: 2; padding: 10px 12px;
-  background: color-mix(in srgb, var(--canvas) 86%, transparent);
-  backdrop-filter: blur(18px); border-top: 1px solid var(--separator);
+  background: color-mix(in srgb, var(--canvas) 96%, var(--surface));
+  border-top: 1px solid var(--separator);
 }
 .wa-composer {
   display: flex; align-items: center; gap: 6px; padding: 4px 6px;
@@ -2132,7 +2126,7 @@ img {
 
 .wa-slash-popup {
   position: absolute; left: 12px; right: 12px; bottom: 62px; padding: 12px;
-  border-radius: 14px; background: var(--glass-bg); backdrop-filter: blur(24px);
+  border-radius: 14px; background: color-mix(in srgb, var(--surface2) 97%, var(--canvas));
   border: 1px solid var(--glass-border); box-shadow: var(--modal-shadow); z-index: 40;
 }
 
@@ -2177,8 +2171,8 @@ img {
   position: sticky; top: 0; z-index: 10;
   padding: 14px 24px; display: flex; align-items: center; justify-content: space-between;
   gap: 12px; flex-wrap: wrap;
-  background: color-mix(in srgb, var(--canvas) 84%, transparent);
-  backdrop-filter: blur(18px); border-bottom: 1px solid var(--separator);
+  background: color-mix(in srgb, var(--canvas) 96%, var(--surface));
+  border-bottom: 1px solid var(--separator);
 }
 .music-body { padding: 20px 24px 32px; display: flex; flex-direction: column; gap: 28px; }
 
@@ -2238,7 +2232,11 @@ img {
 .sp-track-head {
   font-size: 11px; color: var(--muted-ink); border-bottom: 1px solid var(--separator); margin-bottom: 4px;
 }
-.sp-track-row { cursor: pointer; transition: background var(--dur-fast); }
+.sp-track-row {
+  cursor: pointer; transition: background var(--dur-fast);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 50px;
+}
 .sp-track-row:hover { background: var(--hover-bg); }
 .sp-track-row.playing { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .sp-track-cover { width: 38px; height: 38px; border-radius: 6px; object-fit: cover; background: var(--surface); }
@@ -2293,20 +2291,20 @@ img {
 }
 .lyric-line {
   font-size: 13px; color: var(--muted-ink); line-height: 1.45; cursor: pointer;
-  filter: blur(0.6px); transition: color var(--dur-fast), filter var(--dur-fast), transform var(--dur-fast);
+  opacity: 0.56; transition: color var(--dur-fast), opacity var(--dur-fast);
 }
-.lyric-line:hover { color: var(--secondary-ink); filter: blur(0); }
+.lyric-line:hover { color: var(--secondary-ink); opacity: 0.88; }
 .lyric-line.active {
-  color: var(--ink); font-size: 14.5px; font-weight: 600; filter: blur(0);
+  color: var(--ink); font-size: 14.5px; font-weight: 600; opacity: 1;
 }
 
-/* Bottom Spotify Playback Bar */
+/* Bottom Spotify Playback Bar (zero scroll blur tax!) */
 .sp-deck {
   height: 68px; min-height: 68px; padding: 0 18px;
   display: grid; grid-template-columns: minmax(180px, 1fr) minmax(240px, 1.5fr) minmax(160px, 1fr);
   align-items: center; gap: 16px;
-  background: color-mix(in srgb, var(--canvas) 92%, transparent);
-  backdrop-filter: blur(20px); border-top: 1px solid var(--separator);
+  background: color-mix(in srgb, var(--canvas) 97%, var(--surface));
+  border-top: 1px solid var(--separator);
   z-index: 35; flex-shrink: 0;
 }
 .sp-deck-track { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -2376,9 +2374,30 @@ img {
   transition: transform 220ms var(--spring-btn);
 }
 .kita-heart-btn:active { transform: scale(0.92); }
-.lh-wave { animation: wave-slide 4.8s linear infinite; }
-.lh-wave-mid { animation-duration: 3.6s; animation-direction: reverse; }
-.lh-wave-front { animation-duration: 2.9s; }
+.liquid-heart-wrap {
+  width: 108px; height: 102px; position: relative; overflow: hidden;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.liquid-heart-stage {
+  position: relative; width: 120px; height: 114px;
+  transform: scale(0.9); transform-origin: center center;
+}
+.lh-layer-svg { position: absolute; inset: 0; pointer-events: none; }
+.lh-clip-box {
+  position: absolute; inset: 0; overflow: hidden; pointer-events: none;
+  clip-path: path("M60 103 C57 100 12 72 12 38 C12 20 25 10 41 10 C50 10 56 15 60 22 C64 15 70 10 79 10 C95 10 108 20 108 38 C108 72 63 100 60 103 Z");
+}
+.lh-level {
+  position: absolute; left: 0; top: 0; width: 120px; height: 120px;
+  transition: transform 460ms var(--ease-apple);
+  will-change: transform;
+}
+.lh-wave-strip {
+  position: absolute; left: 0; top: 0; width: 240px; height: 120px;
+  animation: wave-slide 4.6s linear infinite;
+  will-change: transform;
+}
+.lh-wave-front { animation-duration: 3.1s; animation-direction: reverse; }
 
 .kita-mood-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .kita-mood-btn {
@@ -2390,7 +2409,11 @@ img {
 .kita-mood-btn.active { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
 
 .kita-memory-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 12px; }
-.kita-memory-tile { display: flex; flex-direction: column; gap: 6px; text-align: left; }
+.kita-memory-tile {
+  display: flex; flex-direction: column; gap: 6px; text-align: left;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 156px;
+}
 .kita-memory-img-wrap {
   position: relative; aspect-ratio: 4 / 3; border-radius: 10px; overflow: hidden; background: var(--surface);
 }
@@ -2413,8 +2436,8 @@ img {
 }
 .settings-sheet {
   width: min(980px, 94vw); max-height: 86vh; border-radius: 20px;
-  background: color-mix(in srgb, var(--canvas) 94%, transparent);
-  backdrop-filter: blur(28px); border: 1px solid var(--glass-border); box-shadow: var(--modal-shadow);
+  background: color-mix(in srgb, var(--canvas) 97%, var(--surface));
+  border: 1px solid var(--glass-border); box-shadow: var(--modal-shadow);
   display: flex; flex-direction: column; overflow: hidden;
 }
 .settings-sheet-head {
@@ -2452,7 +2475,7 @@ img {
 .call-pill {
   position: fixed; left: 50%; top: 66px; transform: translateX(-50%); z-index: 60;
   display: inline-flex; align-items: center; gap: 10px; padding: 6px 12px;
-  border-radius: var(--r-full); background: var(--glass-bg); backdrop-filter: blur(20px);
+  border-radius: var(--r-full); background: color-mix(in srgb, var(--surface2) 96%, var(--canvas));
   border: 1px solid var(--glass-border); box-shadow: var(--card-shadow);
 }
 

@@ -511,7 +511,7 @@ impl TmdbCinemaClient {
                                 .to_owned(),
                             still_url: resolve_tmdb_image(
                                 e.get("still_path").and_then(|v| v.as_str()),
-                                "w500",
+                                "w300",
                             ),
                             runtime: e.get("runtime").and_then(|v| v.as_i64()).map(|r| r as i32),
                         })
@@ -620,7 +620,7 @@ fn extract_titled_backdrop(json: &Value) -> Option<String> {
         });
 
     pick.and_then(|b| b.get("file_path").and_then(|v| v.as_str()))
-        .and_then(|p| resolve_tmdb_image(Some(p), "w780"))
+        .and_then(|p| resolve_tmdb_image(Some(p), "w500"))
 }
 
 /// Official transparent PNG title logo (`en` -> `id` -> any non-SVG PNG logo).

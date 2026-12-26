@@ -588,6 +588,13 @@ impl CinemaPlaybackItem {
     pub fn backdrop_url(&self) -> Option<String> {
         resolve_tmdb_image(self.backdrop_path.as_deref(), "w1280")
     }
+
+    /// Compact 16:9 card still (`w500`) for Continue Watching cards — ~6.5x less VRAM than `w1280`.
+    #[must_use]
+    pub fn card_backdrop_url(&self) -> Option<String> {
+        resolve_tmdb_image(self.backdrop_path.as_deref(), "w500")
+            .or_else(|| resolve_tmdb_image(self.poster_path.as_deref(), "w342"))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -741,8 +748,15 @@ impl CinemaCatalogItem {
     pub fn card_backdrop_url(&self) -> Option<String> {
         self.titled_backdrop_url
             .clone()
-            .or_else(|| resolve_tmdb_image(self.backdrop_path.as_deref(), "w780"))
-            .or_else(|| resolve_tmdb_image(self.poster_path.as_deref(), "w500"))
+            .or_else(|| resolve_tmdb_image(self.backdrop_path.as_deref(), "w500"))
+            .or_else(|| resolve_tmdb_image(self.poster_path.as_deref(), "w342"))
+    }
+
+    /// Ultra-lightweight `w300` thumbnail for 88x50 hero carousel pills (~18x less VRAM than `w1280`).
+    #[must_use]
+    pub fn thumb_backdrop_url(&self) -> Option<String> {
+        resolve_tmdb_image(self.backdrop_path.as_deref(), "w300")
+            .or_else(|| resolve_tmdb_image(self.poster_path.as_deref(), "w185"))
     }
 
     #[must_use]

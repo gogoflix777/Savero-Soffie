@@ -334,6 +334,8 @@ pub fn ChatCompanionDrawer() -> Element {
                                         if msg.attachment_mime.as_deref().unwrap_or("").starts_with("image/") {
                                             img {
                                                 src: "{img_url}",
+                                                loading: "lazy",
+                                                decoding: "async",
                                                 style: "max-width:min(260px,100%);max-height:240px;border-radius:10px;margin-bottom:6px;object-fit:cover;",
                                             }
                                         }
@@ -354,7 +356,7 @@ pub fn ChatCompanionDrawer() -> Element {
                                             rsx! {
                                                 div { class: "wa-cinema-share-card",
                                                     if let Some(bg) = bg_opt {
-                                                        img { class: "wa-share-backdrop", src: "{bg}" }
+                                                        img { class: "wa-share-backdrop", src: "{bg}", loading: "lazy", decoding: "async" }
                                                         div { class: "wa-share-scrim" }
                                                     }
                                                     div { class: "wa-share-body",

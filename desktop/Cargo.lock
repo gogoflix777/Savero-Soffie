@@ -4061,7 +4061,7 @@ dependencies = [
 
 [[package]]
 name = "savero-backend"
-version = "0.1.0"
+version = "0.1.16"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4087,7 +4087,7 @@ dependencies = [
 
 [[package]]
 name = "savero-core"
-version = "0.1.0"
+version = "0.1.16"
 dependencies = [
  "semver",
  "serde",
@@ -4098,7 +4098,7 @@ dependencies = [
 
 [[package]]
 name = "savero-desktop"
-version = "0.1.0"
+version = "0.1.16"
 dependencies = [
  "chrono",
  "dioxus",

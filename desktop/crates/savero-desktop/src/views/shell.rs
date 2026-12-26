@@ -33,8 +33,6 @@ pub fn DesktopShell() -> Element {
     let update_pct = (state.update_progress)();
     let current_track = (state.current_track)();
     let is_playing = (state.is_playing)();
-    let music_time = (state.music_time)();
-    let music_dur = (state.music_duration)();
     let volume = (state.volume)();
     let muted = (state.music_muted)();
     let shuffle = (state.music_shuffle)();
@@ -143,11 +141,6 @@ pub fn DesktopShell() -> Element {
     };
 
     let effective_vol = if muted { 0.0 } else { volume };
-    let progress_pct = if music_dur > 0.0 {
-        ((music_time / music_dur) * 100.0).clamp(0.0, 100.0)
-    } else {
-        0.0
-    };
     let vol_pct = (effective_vol * 100.0).clamp(0.0, 100.0);
 
     let show_music_bar = !is_true_fullscreen
@@ -155,22 +148,37 @@ pub fn DesktopShell() -> Element {
         && current_track.is_some()
         && !(state.music_bar_dismissed)();
 
+    // Throttle <audio ontimeupdate> IPC to ~2Hz so music playback never spams WebView2 bridge
+    let last_audio_poll_ms = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(0i64)));
+
     rsx! {
         // Hidden persistent audio engine (stays alive across every tab & fullscreen)
         audio {
             id: "savero-global-audio",
             style: "display:none;",
             ontimeupdate: move |_| {
+                if !*state.is_playing.peek() {
+                    return;
+                }
+                let now = chrono::Utc::now().timestamp_millis();
+                if now - last_audio_poll_ms.get() < 480 {
+                    return;
+                }
+                last_audio_poll_ms.set(now);
                 spawn(async move {
                     let mut eval = document::eval(
                         "const a = document.getElementById('savero-global-audio'); dioxus.send(a ? [a.currentTime || 0, a.duration || 0] : [0,0]);"
                     );
                     if let Ok(arr) = eval.recv::<Vec<f64>>().await {
-                        if let Some(&t) = arr.first() {
+                        if let Some(&t) = arr.first()
+                            && (t - *state.music_time.peek()).abs() >= 0.45
+                        {
                             state.music_time.set(t);
                         }
                         if let Some(&d) = arr.get(1)
-                            && d.is_finite() && d > 0.0
+                            && d.is_finite()
+                            && d > 0.0
+                            && (d - *state.music_duration.peek()).abs() >= 0.5
                         {
                             state.music_duration.set(d);
                         }
@@ -512,27 +520,7 @@ pub fn DesktopShell() -> Element {
                         }
                     }
 
-                    div { class: "scrubber-row tnum",
-                        span { style: "min-width:34px;text-align:right;", "{format_mm_ss(music_time)}" }
-                        input {
-                            class: "range-slider",
-                            style: "background:linear-gradient(90deg, var(--ink) {progress_pct:.1}%, color-mix(in srgb, var(--ink) 16%, transparent) {progress_pct:.1}%);",
-                            r#type: "range",
-                            min: "0",
-                            max: "{music_dur.max(1.0)}",
-                            step: "0.5",
-                            value: "{music_time}",
-                            oninput: move |ev| {
-                                if let Ok(v) = ev.value().parse::<f64>() {
-                                    state.music_time.set(v);
-                                    let _ = document::eval(&format!(
-                                        "window.__saveroSeekAudio && window.__saveroSeekAudio({v:.2});"
-                                    ));
-                                }
-                            },
-                        }
-                        span { style: "min-width:34px;", "{format_mm_ss(music_dur)}" }
-                    }
+                    MusicDeckScrubber {}
                 }
 
                 div { class: "sp-deck-right",
@@ -618,6 +606,43 @@ pub fn DesktopShell() -> Element {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Isolated music scrubber leaf so 2Hz audio time ticks never re-render `DesktopShell`.
+#[component]
+fn MusicDeckScrubber() -> Element {
+    let mut state = use_context::<AppState>();
+    let music_time = (state.music_time)();
+    let music_dur = (state.music_duration)();
+    let progress_pct = if music_dur > 0.0 {
+        ((music_time / music_dur) * 100.0).clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
+
+    rsx! {
+        div { class: "scrubber-row tnum",
+            span { style: "min-width:34px;text-align:right;", "{format_mm_ss(music_time)}" }
+            input {
+                class: "range-slider",
+                style: "background:linear-gradient(90deg, var(--ink) {progress_pct:.1}%, color-mix(in srgb, var(--ink) 16%, transparent) {progress_pct:.1}%);",
+                r#type: "range",
+                min: "0",
+                max: "{music_dur.max(1.0)}",
+                step: "0.5",
+                value: "{music_time}",
+                oninput: move |ev| {
+                    if let Ok(v) = ev.value().parse::<f64>() {
+                        state.music_time.set(v);
+                        let _ = document::eval(&format!(
+                            "window.__saveroSeekAudio && window.__saveroSeekAudio({v:.2});"
+                        ));
+                    }
+                },
+            }
+            span { style: "min-width:34px;", "{format_mm_ss(music_dur)}" }
         }
     }
 }

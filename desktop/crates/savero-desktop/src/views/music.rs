@@ -36,9 +36,7 @@ pub fn MusicWorkspaceView() -> Element {
     let queue = (state.queue)();
     let queue_idx = (state.queue_index)();
     let is_playing = (state.is_playing)();
-    let music_time = (state.music_time)();
     let skin = (state.player_skin)();
-    let lyrics = (state.lyrics)();
     let mv_vid = (state.mv_video_id)();
     let right_open = (state.music_right_open)();
 
@@ -327,7 +325,7 @@ pub fn MusicWorkspaceView() -> Element {
                                             class: "sp-quick-card",
                                             onclick: move |_| play_from_list(tracks_all.clone(), idx),
                                             if let Some(art) = &row.artwork_url {
-                                                img { class: "sp-quick-art", src: "{art}" }
+                                                img { class: "sp-quick-art", src: "{art}", loading: "lazy", decoding: "async" }
                                             } else {
                                                 div { class: "sp-quick-art",
                                                     SvgIcon { path: ICON_MUSIC, size: 18 }
@@ -362,7 +360,7 @@ pub fn MusicWorkspaceView() -> Element {
                                                 onclick: move |_| play_from_list(list_clone.clone(), idx),
                                                 div { class: "sp-album-art-wrap",
                                                     if let Some(art) = &tr.artwork_url {
-                                                        img { src: "{art}" }
+                                                        img { src: "{art}", loading: "lazy", decoding: "async" }
                                                     } else {
                                                         div {
                                                             style: "width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:var(--muted-ink);",
@@ -403,7 +401,7 @@ pub fn MusicWorkspaceView() -> Element {
                                                 },
                                                 div { class: "sp-artist-avatar",
                                                     if let Some(art) = art_opt {
-                                                        img { src: "{art}" }
+                                                        img { src: "{art}", loading: "lazy", decoding: "async" }
                                                     } else {
                                                         SvgIcon { path: ICON_MUSIC, size: 24 }
                                                     }
@@ -467,7 +465,7 @@ pub fn MusicWorkspaceView() -> Element {
                                                     }
                                                 }
                                                 if let Some(art) = &tr.artwork_url {
-                                                    img { class: "sp-track-cover", src: "{art}" }
+                                                    img { class: "sp-track-cover", src: "{art}", loading: "lazy", decoding: "async" }
                                                 } else {
                                                     div {
                                                         class: "sp-track-cover",
@@ -549,7 +547,7 @@ pub fn MusicWorkspaceView() -> Element {
                         match skin {
                             MusicPlayerSkin::Poster => rsx! {
                                 if let Some(art) = &track.artwork_url {
-                                    img { class: "sp-np-art", src: "{art}" }
+                                    img { class: "sp-np-art", src: "{art}", decoding: "async" }
                                 } else {
                                     div {
                                         class: "sp-np-art",
@@ -564,7 +562,7 @@ pub fn MusicWorkspaceView() -> Element {
                                         class: if is_playing { "vinyl-disc is-playing" } else { "vinyl-disc" },
                                         div { class: "vinyl-sheen" }
                                         if let Some(art) = &track.artwork_url {
-                                            img { class: "vinyl-label", src: "{art}" }
+                                            img { class: "vinyl-label", src: "{art}", decoding: "async" }
                                         }
                                         div { class: "vinyl-spindle" }
                                     }
@@ -575,10 +573,11 @@ pub fn MusicWorkspaceView() -> Element {
                                 let mv_id = mv_vid
                                     .clone()
                                     .unwrap_or_else(|| track.video_id().to_owned());
+                                let initial_sec = (*state.music_time.peek()).max(0.0).round() as u64;
                                 let mv_url = build_clean_youtube_embed_url(
                                     &mv_id,
                                     true,
-                                    music_time.round() as u64,
+                                    initial_sec,
                                 );
                                 rsx! {
                                     div {
@@ -612,42 +611,8 @@ pub fn MusicWorkspaceView() -> Element {
                             }
                         }
 
-                        // Frameless Blurred Synced Lyrics Flow
-                        if let Some(lyr) = &lyrics {
-                            {
-                                let active_idx = lyr.active_line_index(music_time);
-                                let lyr_is_synced = lyr.is_synced;
-                                rsx! {
-                                    div { class: "mv-lyrics-flow",
-                                        for (i, line) in lyr.lines.iter().enumerate() {
-                                            {
-                                                let seek_sec = line.time_ms / 1000.0;
-                                                let is_act = active_idx == Some(i);
-                                                rsx! {
-                                                    div {
-                                                        key: "lyr-{line.id}",
-                                                        class: if is_act { "lyric-line active" } else { "lyric-line" },
-                                                        onclick: move |_| {
-                                                            if lyr_is_synced {
-                                                                state.music_time.set(seek_sec);
-                                                                let _ = document::eval(&format!(
-                                                                    "window.__saveroSeekAudio && window.__saveroSeekAudio({seek_sec:.2});"
-                                                                ));
-                                                            }
-                                                        },
-                                                        "{line.text}"
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            div { style: "font-size:12px;color:var(--muted-ink);padding:4px 0;",
-                                "Lirik sinkron tampil otomatis saat tersedia."
-                            }
-                        }
+                        // Isolated Synced Lyrics Flow (only this leaf updates as music_time advances!)
+                        MusicLyricsFlow {}
 
                         if let Some(next_tr) = next_in_queue {
                             div { style: "padding-top:12px;border-top:1px solid var(--separator);display:flex;flex-direction:column;gap:8px;",
@@ -681,6 +646,50 @@ pub fn MusicWorkspaceView() -> Element {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Isolated synced lyrics leaf so `music_time` ticks never re-render the music library or reload MV iframes.
+#[component]
+fn MusicLyricsFlow() -> Element {
+    let mut state = use_context::<AppState>();
+    let lyrics = (state.lyrics)();
+    let music_time = (state.music_time)();
+
+    if let Some(lyr) = &lyrics {
+        let active_idx = lyr.active_line_index(music_time);
+        let lyr_is_synced = lyr.is_synced;
+        rsx! {
+            div { class: "mv-lyrics-flow",
+                for (i, line) in lyr.lines.iter().enumerate() {
+                    {
+                        let seek_sec = line.time_ms / 1000.0;
+                        let is_act = active_idx == Some(i);
+                        rsx! {
+                            div {
+                                key: "lyr-{line.id}",
+                                class: if is_act { "lyric-line active" } else { "lyric-line" },
+                                onclick: move |_| {
+                                    if lyr_is_synced {
+                                        state.music_time.set(seek_sec);
+                                        let _ = document::eval(&format!(
+                                            "window.__saveroSeekAudio && window.__saveroSeekAudio({seek_sec:.2});"
+                                        ));
+                                    }
+                                },
+                                "{line.text}"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        rsx! {
+            div { style: "font-size:12px;color:var(--muted-ink);padding:4px 0;",
+                "Lirik sinkron tampil otomatis saat tersedia."
             }
         }
     }

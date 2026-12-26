@@ -72,16 +72,6 @@ pub fn UsWorkspaceView() -> Element {
     let mut lightbox = use_signal(|| Option::<MemoryLightboxData>::None);
     let mut memory_filter = use_signal(|| MemoryFilter::All);
     let mut heart_pulse = use_signal(|| 0u32);
-    let mut now_secs = use_signal(|| chrono::Utc::now().timestamp());
-
-    use_effect(move || {
-        spawn(async move {
-            loop {
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                now_secs.set(chrono::Utc::now().timestamp());
-            }
-        });
-    });
 
     let checkins = (state.daily_checkins)();
     let memories = (state.gallery_memories)();
@@ -109,8 +99,6 @@ pub fn UsWorkspaceView() -> Element {
         .find(|h| h.profile.eq_ignore_ascii_case(partner.as_str()))
         .map(|h| h.percentage)
         .unwrap_or(0.0);
-
-    let (days, hours, mins, secs) = compute_together_elapsed(&anniv_str, now_secs());
 
     let fill_my_heart = move |_| {
         heart_pulse.set(heart_pulse().wrapping_add(1));
@@ -189,27 +177,7 @@ pub fn UsWorkspaceView() -> Element {
                             }
                         }
 
-                        div { class: "kita-counter-row",
-                            div { class: "kita-counter-col",
-                                span { class: "kita-counter-val accent tnum", "{days}" }
-                                span { class: "kita-counter-lbl", "Hari" }
-                            }
-                            div { class: "kita-counter-div" }
-                            div { class: "kita-counter-col",
-                                span { class: "kita-counter-val tnum", "{hours:02}" }
-                                span { class: "kita-counter-lbl", "Jam" }
-                            }
-                            div { class: "kita-counter-div" }
-                            div { class: "kita-counter-col",
-                                span { class: "kita-counter-val tnum", "{mins:02}" }
-                                span { class: "kita-counter-lbl", "Menit" }
-                            }
-                            div { class: "kita-counter-div" }
-                            div { class: "kita-counter-col",
-                                span { class: "kita-counter-val tnum", "{secs:02}" }
-                                span { class: "kita-counter-lbl", "Detik" }
-                            }
-                        }
+                        TogetherElapsedClock { anniv_str: anniv_str.clone() }
                     }
 
                     div { class: "editorial-block",
@@ -218,6 +186,7 @@ pub fn UsWorkspaceView() -> Element {
                                 img {
                                     class: "kita-chibi-img partner",
                                     src: state.chibi_url(partner, partner_mood),
+                                    decoding: "async",
                                 }
                                 span { class: "truncate tnum", style: "font-size:12px;font-weight:500;text-align:center;",
                                     "{partner.as_str()} · {partner_heart_pct:.0}%"
@@ -239,6 +208,7 @@ pub fn UsWorkspaceView() -> Element {
                                 img {
                                     class: "kita-chibi-img mine",
                                     src: state.chibi_url(me, &my_mood),
+                                    decoding: "async",
                                 }
                                 span { class: "truncate tnum", style: "font-size:12px;font-weight:500;text-align:center;",
                                     "{me.as_str()} · {my_heart_pct:.0}%"
@@ -359,7 +329,7 @@ pub fn UsWorkspaceView() -> Element {
                                                     class: "kita-memory-tile",
                                                     onclick: move |_| lightbox.set(Some(lb_data.clone())),
                                                     div { class: "kita-memory-img-wrap",
-                                                        img { src: "{url}", loading: "lazy" }
+                                                        img { src: "{url}", loading: "lazy", decoding: "async" }
                                                         span { class: "kita-tile-badge", "Instant" }
                                                     }
                                                     div { class: "kita-tile-meta",
@@ -398,7 +368,7 @@ pub fn UsWorkspaceView() -> Element {
                                                     onclick: move |_| lightbox.set(Some(lb_data.clone())),
                                                     div { class: "kita-memory-img-wrap",
                                                         if !url.is_empty() {
-                                                            img { src: "{url}", loading: "lazy" }
+                                                            img { src: "{url}", loading: "lazy", decoding: "async" }
                                                         }
                                                     }
                                                     div { class: "kita-tile-meta",
@@ -450,6 +420,47 @@ pub fn UsWorkspaceView() -> Element {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Isolated 1-second anniversary elapsed clock leaf so Memories gallery & Chibi heart never re-render per second.
+#[component]
+fn TogetherElapsedClock(anniv_str: String) -> Element {
+    let mut now_secs = use_signal(|| chrono::Utc::now().timestamp());
+
+    use_effect(move || {
+        spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                now_secs.set(chrono::Utc::now().timestamp());
+            }
+        });
+    });
+
+    let (days, hours, mins, secs) = compute_together_elapsed(&anniv_str, now_secs());
+
+    rsx! {
+        div { class: "kita-counter-row",
+            div { class: "kita-counter-col",
+                span { class: "kita-counter-val accent tnum", "{days}" }
+                span { class: "kita-counter-lbl", "Hari" }
+            }
+            div { class: "kita-counter-div" }
+            div { class: "kita-counter-col",
+                span { class: "kita-counter-val tnum", "{hours:02}" }
+                span { class: "kita-counter-lbl", "Jam" }
+            }
+            div { class: "kita-counter-div" }
+            div { class: "kita-counter-col",
+                span { class: "kita-counter-val tnum", "{mins:02}" }
+                span { class: "kita-counter-lbl", "Menit" }
+            }
+            div { class: "kita-counter-div" }
+            div { class: "kita-counter-col",
+                span { class: "kita-counter-val tnum", "{secs:02}" }
+                span { class: "kita-counter-lbl", "Detik" }
             }
         }
     }

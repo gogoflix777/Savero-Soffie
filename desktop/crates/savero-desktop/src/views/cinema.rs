@@ -222,6 +222,7 @@ pub fn CinemaWorkspaceView() -> Element {
                                         key: "hero-bg-{h.tmdb_id}",
                                         class: "atv-hero-img",
                                         src: "{bg}",
+                                        decoding: "async",
                                     }
                                 }
                                 div { class: "atv-hero-scrim" }
@@ -233,6 +234,7 @@ pub fn CinemaWorkspaceView() -> Element {
                                             class: "atv-hero-logo",
                                             src: "{logo}",
                                             alt: "{h.title}",
+                                            decoding: "async",
                                         }
                                     } else {
                                         h1 { class: "atv-hero-title clamp-2", "{h.title}" }
@@ -279,7 +281,7 @@ pub fn CinemaWorkspaceView() -> Element {
                                         for (idx, sl) in hero_slides.iter().enumerate() {
                                             {
                                                 let thumb_u = sl
-                                                    .backdrop_url()
+                                                    .thumb_backdrop_url()
                                                     .or_else(|| sl.poster_url())
                                                     .unwrap_or_default();
                                                 let is_act = idx == cur_idx;
@@ -290,7 +292,7 @@ pub fn CinemaWorkspaceView() -> Element {
                                                         title: "{sl.title}",
                                                         onclick: move |_| hero_index.set(idx),
                                                         if !thumb_u.is_empty() {
-                                                            img { src: "{thumb_u}" }
+                                                            img { src: "{thumb_u}", loading: "lazy", decoding: "async" }
                                                         }
                                                         if is_act && !hero_paused() {
                                                             div {
@@ -504,7 +506,7 @@ pub fn CinemaWorkspaceView() -> Element {
                                         let cw_logo = cw_art.as_ref().and_then(|a| a.logo_url.clone());
                                         let has_titled = cw_titled.is_some();
                                         let thumb = cw_titled
-                                            .or_else(|| pb.backdrop_url())
+                                            .or_else(|| pb.card_backdrop_url())
                                             .or_else(|| pb.poster_url());
                                         rsx! {
                                             button {
@@ -513,12 +515,12 @@ pub fn CinemaWorkspaceView() -> Element {
                                                 onclick: move |_| state.open_cinema_player(pb.clone(), true),
                                                 div { class: "atv-cw-media",
                                                     if let Some(img_u) = thumb {
-                                                        img { class: "atv-cw-img", src: "{img_u}", loading: "lazy" }
+                                                        img { class: "atv-cw-img", src: "{img_u}", loading: "lazy", decoding: "async" }
                                                     }
                                                     div { class: "atv-cw-scrim" }
                                                     if !has_titled {
                                                         if let Some(logo) = &cw_logo {
-                                                            img { class: "atv-card-logo-overlay", src: "{logo}", alt: "{cw.title}" }
+                                                            img { class: "atv-card-logo-overlay", src: "{logo}", alt: "{cw.title}", loading: "lazy", decoding: "async" }
                                                         } else {
                                                             span { class: "atv-card-text-overlay clamp-2", "{cw.title}" }
                                                         }
@@ -529,6 +531,8 @@ pub fn CinemaWorkspaceView() -> Element {
                                                     img {
                                                         class: "atv-cw-chibi",
                                                         src: "{chibi_url}",
+                                                        loading: "lazy",
+                                                        decoding: "async",
                                                         title: "Ditonton oleh {cw.profile}",
                                                     }
                                                     div { class: "atv-cw-bar",
@@ -619,7 +623,7 @@ pub fn CinemaWorkspaceView() -> Element {
                                                 span { class: "atv-top10-num tnum", "{rank}" }
                                                 div { class: "atv-top10-poster",
                                                     if let Some(p) = item.poster_url() {
-                                                        img { src: "{p}", loading: "lazy" }
+                                                        img { src: "{p}", loading: "lazy", decoding: "async" }
                                                     }
                                                 }
                                             }
@@ -1072,7 +1076,7 @@ fn CinemaFullDetailView(det: CinemaTitleDetail) -> Element {
                                                 "{ep.episode_number}"
                                             }
                                             if let Some(st) = &ep.still_url {
-                                                img { class: "atv-episode-still", src: "{st}", loading: "lazy" }
+                                                img { class: "atv-episode-still", src: "{st}", loading: "lazy", decoding: "async" }
                                             } else {
                                                 div { class: "atv-episode-still" }
                                             }
@@ -1102,7 +1106,7 @@ fn CinemaFullDetailView(det: CinemaTitleDetail) -> Element {
                                 div { key: "cast-{person.name}", class: "atv-cast-card",
                                     div { class: "atv-cast-photo",
                                         if let Some(p) = &person.profile_url {
-                                            img { src: "{p}", loading: "lazy" }
+                                            img { src: "{p}", loading: "lazy", decoding: "async" }
                                         }
                                     }
                                     span { class: "truncate", style: "font-size:12px;font-weight:500;text-align:center;", "{person.name}" }
@@ -1171,7 +1175,7 @@ fn CinemaFullDetailView(det: CinemaTitleDetail) -> Element {
                                             onclick: move |_| state.open_cinema_detail(rel_pick.clone()),
                                             div { class: "atv-poster-wrap",
                                                 if let Some(p) = rel.poster_url() {
-                                                    img { src: "{p}", loading: "lazy" }
+                                                    img { src: "{p}", loading: "lazy", decoding: "async" }
                                                 }
                                             }
                                             span { class: "atv-card-title truncate", "{rel.title}" }
@@ -1226,20 +1230,13 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
     let external_subs = (state.external_subs)();
     let native_subs = (state.cinema_native_subs)();
     let audio_tracks = (state.cinema_audio_tracks)();
-    let cues = (state.active_sub_cues)();
     let selected_sub = (state.selected_sub_id)();
     let provider_has_sub = (state.cinema_provider_has_sub)();
     let sub_offset = (state.cinema_sub_offset_sec)();
-    let sub_scale = (state.cinema_sub_scale)();
     let auto_sync_status = (state.cinema_auto_sync_status)();
     let auto_sync_locked = (state.cinema_auto_sync_locked)();
     let ai_sync_busy = (state.cinema_ai_sync_busy)();
     let captured_vtt_ready = !(state.cinema_captured_vtt_cues)().is_empty();
-    let raw_cur = (state.cinema_current_sec)();
-    let raw_dur = (state.cinema_duration_sec)();
-    let raw_buf = (state.cinema_buffered_sec)();
-    let (cur_sec, dur_sec, _buf_sec, pct, buf_pct) =
-        safe_playback_bounds(raw_cur, raw_dur, raw_buf);
     let bridge_ready = (state.cinema_bridge_ready)();
     let native_chrome = (state.cinema_native_chrome)();
     let pro_hud_active = bridge_ready && !native_chrome;
@@ -1369,46 +1366,17 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
         spawn(async move {
             let mut ticks: u32 = 0;
             loop {
-                tokio::time::sleep(std::time::Duration::from_millis(220)).await;
-                if (state.active_playback)().is_none() {
+                let sleep_ms = if *state.cinema_is_paused.peek() {
+                    600
+                } else {
+                    240
+                };
+                tokio::time::sleep(std::time::Duration::from_millis(sleep_ms)).await;
+                if state.active_playback.peek().is_none() {
                     break;
                 }
                 let mut eval = document::eval(
-                    r#"
-                    var p = window.__saveroCinemaPos || {};
-                    var pSec = (p.paused && p.pausedSinceMs > 0) ? ((Date.now() - p.pausedSinceMs) / 1000.0) : 0;
-                    var osFs = p.osFullscreen;
-                    p.osFullscreen = null;
-                    var csub = p.capturedSub || null;
-                    p.capturedSub = null;
-                    var chls = p.capturedHls || null;
-                    p.capturedHls = null;
-                    var aclip = p.audioClip || null;
-                    p.audioClip = null;
-                    var aerr = p.audioClipError || null;
-                    p.audioClipError = null;
-                    dioxus.send(JSON.stringify({
-                      t: p.t || 0,
-                      d: p.d || 0,
-                      buffered: p.buffered || 0,
-                      pSec: pSec,
-                      buf: !!p.buffering,
-                      provSub: !!p.providerHasSub,
-                      paused: !!p.paused,
-                      bridge: !!p.bridgeReady,
-                      vol: typeof p.volume === 'number' ? p.volume : 1,
-                      muted: !!p.muted,
-                      rate: typeof p.rate === 'number' ? p.rate : 1,
-                      fit: p.fit === 'cover',
-                      osFs: osFs,
-                      subs: Array.isArray(p.nativeSubs) ? p.nativeSubs : [],
-                      audioTracks: Array.isArray(p.audioTracks) ? p.audioTracks : [],
-                      capturedSub: csub,
-                      capturedHls: chls,
-                      audioClip: aclip,
-                      audioClipError: aerr
-                    }));
-                    "#,
+                    "dioxus.send(window.__saveroReadCinemaPos ? window.__saveroReadCinemaPos() : '{}');",
                 );
                 if let Ok(raw) = eval.recv::<String>().await
                     && let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw)
@@ -1999,32 +1967,6 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
     };
     let embed_url = build_embed_url(provider, &item, &opts).unwrap_or_default();
 
-    let active_cue = if selected_sub.is_some() {
-        active_cue_at_linear(&cues, cur_sec, sub_offset, sub_scale)
-    } else {
-        None
-    };
-    let sub_inline_css = prefs.subtitle_appearance.inline_css();
-
-    let active_danmaku: Vec<(CinemaDanmakuRow, f64, usize)> = if danmaku_on {
-        danmaku_rows
-            .iter()
-            .filter_map(|dm| {
-                let age = cur_sec - dm.video_time_sec;
-                if (-0.35..=9.0).contains(&age) {
-                    let progress = ((age + 0.35) / 9.35).clamp(0.0, 1.0);
-                    let lane = (fnv1a64(&dm.id) % 5) as usize;
-                    Some((dm.clone(), progress, lane))
-                } else {
-                    None
-                }
-            })
-            .take(14)
-            .collect()
-    } else {
-        Vec::new()
-    };
-
     let eff_vol = if muted { 0.0 } else { vol };
     let vol_pct = if eff_vol.is_finite() {
         (eff_vol * 100.0).clamp(0.0, 100.0)
@@ -2073,10 +2015,6 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
         .unwrap_or("")
         .to_owned();
     let pause_logo = watch_detail.as_ref().and_then(|d| d.logo_url.clone());
-    let ambient_bg = watch_detail
-        .as_ref()
-        .and_then(|d| d.backdrop_url.clone())
-        .or_else(|| item.backdrop_url());
 
     let item_for_together = item.clone();
     let item_for_share = item.clone();
@@ -2160,14 +2098,9 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
             }
         },
 
-        // Ambient Cinema Backdrop Glow (subtle YouTube Ambient / Apple TV+ aura behind player!)
+        // Pure-CSS Radial Cinema Aura behind 16:9 stage (ZERO filter:blur shader -> preserves Hardware MPO!)
         if !is_fullscreen {
-            if let Some(amb) = &ambient_bg {
-                div {
-                    class: "cw-ambient-glow",
-                    style: "background-image:url('{amb}');",
-                }
-            }
+            div { class: "cw-ambient-glow" }
         }
 
         // 1. Minimal Single-Line Apple TV Breadcrumb Header (Windowed ONLY; zero duplicated player controls!)
@@ -2339,56 +2272,11 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                     }
                 }
 
-                // Live Right-to-Left Timestamped Chibi Danmaku Overlay
-                if danmaku_on && !show_pause_card && !active_danmaku.is_empty() {
-                    div { class: "danmaku-layer",
-                        for (dm, progress, lane) in active_danmaku.iter() {
-                            {
-                                let sender = CoupleProfile::from_db(&dm.profile).unwrap_or(CoupleProfile::Savero);
-                                let chibi = state.chibi_url(sender, &dm.mood);
-                                let left_pct = 102.0 - (*progress * 142.0);
-                                let top_pct = 12 + (*lane * 11);
-                                let is_savero = sender == CoupleProfile::Savero;
-                                rsx! {
-                                    div {
-                                        key: "dm-{dm.id}",
-                                        class: if is_savero { "danmaku-bubble savero" } else { "danmaku-bubble soffie" },
-                                        style: "top:{top_pct}%;left:{left_pct:.2}%;",
-                                        img { class: "danmaku-chibi", src: "{chibi}" }
-                                        span { class: "danmaku-text", "{dm.body}" }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                // Isolated Right-to-Left Timestamped Chibi Danmaku Overlay
+                CinemaDanmakuOverlay { show_pause_card }
 
-                // Authentic Netflix-Styled Subtitle Overlay (max 42ch pyramid wrapping, native <em> italics,
-                // crisp directional Drop Shadow + paint-order stroke fill, proportional 16:9 cqw scaling!)
-                if !show_pause_card
-                    && let Some(cue_text) = active_cue
-                {
-                    {
-                        let lines = format_netflix_lines(cue_text);
-                        rsx! {
-                            div {
-                                class: if hud_shown { "nf-subtitle-overlay hud-lifted" } else { "nf-subtitle-overlay" },
-                                style: "{sub_inline_css}",
-                                for (li, spans) in lines.into_iter().enumerate() {
-                                    div { key: "subl-{li}", class: "nf-sub-line",
-                                        for (si, sp) in spans.into_iter().enumerate() {
-                                            if sp.italic {
-                                                em { key: "subs-{li}-{si}", "{sp.text}" }
-                                            } else {
-                                                span { key: "subs-{li}-{si}", "{sp.text}" }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                // Isolated Authentic Netflix-Styled Subtitle Overlay
+                CinemaExternalSubtitleOverlay { show_pause_card, hud_shown }
 
                 // Cinematic Netflix Pause Screen Overlay (stays above bottom HUD bar so scrubber stays clickable!)
                 if show_pause_card {
@@ -2412,7 +2300,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                 if let Some(ep) = &active_ep_obj {
                                     span { "· {ep.name}" }
                                 }
-                                span { "· {format_mm_ss(cur_sec)}" }
+                                CinemaPauseTimeSpan {}
                             }
                             if !pause_synopsis.is_empty() {
                                 p { class: "nf-pause-synopsis clamp-3", "{pause_synopsis}" }
@@ -2484,7 +2372,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                             }
                             input {
                                 autofocus: true,
-                                placeholder: "Kirim live chat di {format_mm_ss(cur_sec)}...",
+                                placeholder: "Kirim live chat melayang...",
                                 value: "{danmaku_draft}",
                                 oninput: move |ev| danmaku_draft.set(ev.value()),
                                 onkeydown: move |ev| {
@@ -3272,33 +3160,13 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                             }
                         }
 
-                        // 1. YouTube-Inspired Dynamic Luminance Gradient Scrubber
-                        div {
-                            class: "pro-scrubber",
-                            "data-savero-scrubber": "1",
-                            "data-dur": "{dur_sec:.1}",
-                            div { class: "pro-scrub-tooltip tnum", "{format_mm_ss(cur_sec)}" }
-                            div { class: "pro-scrub-track",
-                                div { class: "pro-scrub-buffered", style: "width:{buf_pct:.2}%;" }
-                                div { class: "pro-scrub-hover" }
-                                div { class: "pro-scrub-fill", style: "width:{pct:.2}%;" }
-                            }
-                            div { class: "pro-scrub-thumb", style: "left:{pct:.2}%;" }
-                            input {
-                                class: "pro-scrub-input",
-                                r#type: "range",
-                                min: "0",
-                                max: "{dur_sec:.1}",
-                                step: "0.5",
-                                value: "{cur_sec:.1}",
-                                oninput: move |ev| {
-                                    if let Ok(sec) = ev.value().parse::<f64>() {
-                                        show_netflix_pause.set(false);
-                                        state.cinema_seek(sec);
-                                        wake_hud();
-                                    }
-                                },
-                            }
+                        // 1. Isolated YouTube-Inspired Dynamic Luminance Gradient Scrubber
+                        CinemaProScrubber {
+                            on_seek: move |sec| {
+                                show_netflix_pause.set(false);
+                                state.cinema_seek(sec);
+                                wake_hud();
+                            },
                         }
 
                         // 2. Sleek Proportional Windows-DPI Bottom Control Row
@@ -3359,11 +3227,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                     }
                                 }
 
-                                div { class: "pro-time-readout tnum",
-                                    span { class: "pro-time-cur", "{format_mm_ss(cur_sec)}" }
-                                    span { class: "pro-time-sep", "/" }
-                                    span { class: "pro-time-dur", "{format_mm_ss(dur_sec)}" }
-                                }
+                                CinemaProTimeReadout {}
                             }
 
                             div { class: "pro-controls-right",
@@ -3474,7 +3338,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                     }
                                 }
                                 input {
-                                    placeholder: "Kirim live chat melayang di {format_mm_ss(cur_sec)}...",
+                                    placeholder: "Kirim live chat melayang...",
                                     value: "{danmaku_draft}",
                                     oninput: move |ev| danmaku_draft.set(ev.value()),
                                     onkeydown: move |ev| {
@@ -3730,7 +3594,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                                             onclick: move |_| state.open_cinema_detail(picked.clone()),
                                                             div { class: "atv-poster-wrap",
                                                                 if let Some(p) = rel.poster_url() {
-                                                                    img { src: "{p}", loading: "lazy" }
+                                                                    img { src: "{p}", loading: "lazy", decoding: "async" }
                                                                 }
                                                             }
                                                             span { class: "atv-card-title truncate", "{rel.title}" }
@@ -3872,7 +3736,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                                 onclick: move |_| state.open_cinema_player(next_ep.clone(), true),
                                                 div { class: "cw-side-thumb",
                                                     if let Some(st) = &ep.still_url {
-                                                        img { src: "{st}", loading: "lazy" }
+                                                        img { src: "{st}", loading: "lazy", decoding: "async" }
                                                     }
                                                     if is_cur {
                                                         div { class: "cw-side-playing-badge",
@@ -3915,7 +3779,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                                 onclick: move |_| state.open_cinema_detail(picked.clone()),
                                                 div { class: "cw-side-thumb",
                                                     if let Some(u) = rel.card_backdrop_url().or_else(|| rel.poster_url()) {
-                                                        img { src: "{u}", loading: "lazy" }
+                                                        img { src: "{u}", loading: "lazy", decoding: "async" }
                                                     }
                                                 }
                                                 div { style: "min-width:0;display:flex;flex-direction:column;gap:3px;flex:1;",
@@ -4079,7 +3943,7 @@ fn TitledBackdropCard(
 
             div { class: "atv-16x9-media",
                 if let Some(img_u) = display_img {
-                    img { class: "atv-16x9-img", src: "{img_u}", loading: "lazy" }
+                    img { class: "atv-16x9-img", src: "{img_u}", loading: "lazy", decoding: "async" }
                 }
 
                 if show_trailer() {
@@ -4097,7 +3961,7 @@ fn TitledBackdropCard(
                 if !has_titled_art && !show_trailer() {
                     div { class: "atv-16x9-scrim" }
                     if let Some(logo) = &logo_url {
-                        img { class: "atv-card-logo-overlay", src: "{logo}", alt: "{item.title}" }
+                        img { class: "atv-card-logo-overlay", src: "{logo}", alt: "{item.title}", loading: "lazy", decoding: "async" }
                     } else {
                         span { class: "atv-card-text-overlay clamp-2", "{item.title}" }
                     }
@@ -4190,6 +4054,166 @@ fn apply_locked_ai_sync(mut state: AppState, raw_off: f64, clip_start: f64, cur_
             .cinema_auto_sync_status
             .set(format!("Sinkron Audio ({rounded:+.2}s)"));
         state.show_toast(format!("Subtitle disinkronkan ({rounded:+.2}s)"));
+    }
+}
+
+/// Isolated Danmaku overlay leaf — subscribes to `cinema_current_sec` without re-rendering player shell.
+#[component]
+fn CinemaDanmakuOverlay(show_pause_card: bool) -> Element {
+    let state = use_context::<AppState>();
+    if show_pause_card || !(state.cinema_danmaku_enabled)() {
+        return rsx! {};
+    }
+    let danmaku_rows = (state.cinema_danmaku_rows)();
+    if danmaku_rows.is_empty() {
+        return rsx! {};
+    }
+    let cur_sec = (state.cinema_current_sec)();
+    let active_danmaku: Vec<(CinemaDanmakuRow, f64, usize)> = danmaku_rows
+        .iter()
+        .filter_map(|dm| {
+            let age = cur_sec - dm.video_time_sec;
+            if (-0.35..=9.0).contains(&age) {
+                let progress = ((age + 0.35) / 9.35).clamp(0.0, 1.0);
+                let lane = (fnv1a64(&dm.id) % 5) as usize;
+                Some((dm.clone(), progress, lane))
+            } else {
+                None
+            }
+        })
+        .take(14)
+        .collect();
+
+    if active_danmaku.is_empty() {
+        return rsx! {};
+    }
+
+    rsx! {
+        div { class: "danmaku-layer",
+            for (dm, progress, lane) in active_danmaku.iter() {
+                {
+                    let sender = CoupleProfile::from_db(&dm.profile).unwrap_or(CoupleProfile::Savero);
+                    let chibi = state.chibi_url(sender, &dm.mood);
+                    let left_pct = 102.0 - (*progress * 142.0);
+                    let top_pct = 12 + (*lane * 11);
+                    let is_savero = sender == CoupleProfile::Savero;
+                    rsx! {
+                        div {
+                            key: "dm-{dm.id}",
+                            class: if is_savero { "danmaku-bubble savero" } else { "danmaku-bubble soffie" },
+                            style: "top:{top_pct}%;left:{left_pct:.2}%;",
+                            img { class: "danmaku-chibi", src: "{chibi}", decoding: "async" }
+                            span { class: "danmaku-text", "{dm.body}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Isolated authentic Netflix subtitle overlay leaf — only re-renders when active time/cue changes.
+#[component]
+fn CinemaExternalSubtitleOverlay(show_pause_card: bool, hud_shown: bool) -> Element {
+    let state = use_context::<AppState>();
+    if show_pause_card || (state.selected_sub_id)().is_none() {
+        return rsx! {};
+    }
+    let cues = (state.active_sub_cues)();
+    if cues.is_empty() {
+        return rsx! {};
+    }
+    let cur_sec = (state.cinema_current_sec)();
+    let sub_offset = (state.cinema_sub_offset_sec)();
+    let sub_scale = (state.cinema_sub_scale)();
+    let Some(cue_text) = active_cue_at_linear(&cues, cur_sec, sub_offset, sub_scale) else {
+        return rsx! {};
+    };
+    let sub_inline_css = (state.prefs)().subtitle_appearance.inline_css();
+    let lines = format_netflix_lines(cue_text);
+
+    rsx! {
+        div {
+            class: if hud_shown { "nf-subtitle-overlay hud-lifted" } else { "nf-subtitle-overlay" },
+            style: "{sub_inline_css}",
+            for (li, spans) in lines.into_iter().enumerate() {
+                div { key: "subl-{li}", class: "nf-sub-line",
+                    for (si, sp) in spans.into_iter().enumerate() {
+                        if sp.italic {
+                            em { key: "subs-{li}-{si}", "{sp.text}" }
+                        } else {
+                            span { key: "subs-{li}-{si}", "{sp.text}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Isolated pause-overlay timestamp leaf.
+#[component]
+fn CinemaPauseTimeSpan() -> Element {
+    let state = use_context::<AppState>();
+    let cur_sec = (state.cinema_current_sec)();
+    rsx! { span { "· {format_mm_ss(cur_sec)}" } }
+}
+
+/// Isolated YouTube-inspired luminance gradient scrubber leaf.
+#[component]
+fn CinemaProScrubber(on_seek: EventHandler<f64>) -> Element {
+    let state = use_context::<AppState>();
+    let (cur_sec, dur_sec, _buf_sec, pct, buf_pct) = safe_playback_bounds(
+        (state.cinema_current_sec)(),
+        (state.cinema_duration_sec)(),
+        (state.cinema_buffered_sec)(),
+    );
+
+    rsx! {
+        div {
+            class: "pro-scrubber",
+            "data-savero-scrubber": "1",
+            "data-dur": "{dur_sec:.1}",
+            div { class: "pro-scrub-tooltip tnum", "{format_mm_ss(cur_sec)}" }
+            div { class: "pro-scrub-track",
+                div { class: "pro-scrub-buffered", style: "width:{buf_pct:.2}%;" }
+                div { class: "pro-scrub-hover" }
+                div { class: "pro-scrub-fill", style: "width:{pct:.2}%;" }
+            }
+            div { class: "pro-scrub-thumb", style: "left:{pct:.2}%;" }
+            input {
+                class: "pro-scrub-input",
+                r#type: "range",
+                min: "0",
+                max: "{dur_sec:.1}",
+                step: "0.5",
+                value: "{cur_sec:.1}",
+                oninput: move |ev| {
+                    if let Ok(sec) = ev.value().parse::<f64>() {
+                        on_seek.call(sec);
+                    }
+                },
+            }
+        }
+    }
+}
+
+/// Isolated playback clock readout leaf (`04:31 / 56:24`).
+#[component]
+fn CinemaProTimeReadout() -> Element {
+    let state = use_context::<AppState>();
+    let (cur_sec, dur_sec, _, _, _) = safe_playback_bounds(
+        (state.cinema_current_sec)(),
+        (state.cinema_duration_sec)(),
+        0.0,
+    );
+
+    rsx! {
+        div { class: "pro-time-readout tnum",
+            span { class: "pro-time-cur", "{format_mm_ss(cur_sec)}" }
+            span { class: "pro-time-sep", "/" }
+            span { class: "pro-time-dur", "{format_mm_ss(dur_sec)}" }
+        }
     }
 }
 

@@ -329,7 +329,8 @@ pub fn MorphThemeSvg(is_light: bool, #[props(default = 16)] size: u32) -> Elemen
     }
 }
 
-/// Interactive Triple-Wave Glass Liquid Heart SVG (1:1 visual spirit of iOS `InteractiveLiquidHeartView.swift`).
+/// Interactive Triple-Wave Glass Liquid Heart (100% GPU-compositor HTML waves + static SVG glass rim,
+/// eliminating 60fps main-thread SVG clipPath layout thrash while keeping the 1:1 iOS liquid heart look).
 #[component]
 pub fn InteractiveLiquidHeartSvg(
     percentage: f64,
@@ -337,115 +338,126 @@ pub fn InteractiveLiquidHeartSvg(
     #[props(default = 0)] pulse_token: u32,
 ) -> Element {
     let pct = percentage.clamp(0.0, 100.0);
-    // Heart interior spans y = 14 (top) to y = 104 (tip) in 120x114 viewBox
+    // Heart interior spans y = 14 (top) to y = 104 (tip) in 120x114 coordinate space
     let liquid_y = 104.0 - (pct / 100.0) * 88.0;
     let stage_cls = if is_full_glow {
         "liquid-heart-wrap full-glow"
     } else {
         "liquid-heart-wrap"
     };
+    let pulse_cls = if pulse_token > 0 {
+        "liquid-heart-stage jelly-pop"
+    } else {
+        "liquid-heart-stage"
+    };
     let heart_path = "M60 103 C57 100 12 72 12 38 C12 20 25 10 41 10 C50 10 56 15 60 22 C64 15 70 10 79 10 C95 10 108 20 108 38 C108 72 63 100 60 103 Z";
 
     rsx! {
-        div {
-            class: "{stage_cls}",
-            svg {
+        div { class: "{stage_cls}",
+            div {
                 key: "lh-pulse-{pulse_token}",
-                class: if pulse_token > 0 { "liquid-heart-svg jelly-pop" } else { "liquid-heart-svg" },
-                view_box: "0 0 120 114",
-                width: "108",
-                height: "102",
-                defs {
-                    clipPath { id: "savero-heart-clip",
-                        path { d: "{heart_path}" }
-                    }
-                    linearGradient { id: "savero-heart-fill", x1: "0%", y1: "0%", x2: "0%", y2: "100%",
-                        stop { offset: "0%", stop_color: "var(--accent)", stop_opacity: "0.95" }
-                        stop { offset: "100%", stop_color: "color-mix(in srgb, var(--accent) 72%, #5A1224)", stop_opacity: "1" }
-                    }
-                    linearGradient { id: "savero-heart-glass", x1: "0%", y1: "0%", x2: "100%", y2: "100%",
-                        stop { offset: "0%", stop_color: "#FFFFFF", stop_opacity: "0.34" }
-                        stop { offset: "45%", stop_color: "#FFFFFF", stop_opacity: "0.05" }
-                        stop { offset: "100%", stop_color: "#FFFFFF", stop_opacity: "0.14" }
+                class: "{pulse_cls}",
+                // Layer 1: Static frosted glass vessel base
+                svg {
+                    class: "lh-layer-svg",
+                    view_box: "0 0 120 114",
+                    width: "120",
+                    height: "114",
+                    path {
+                        d: "{heart_path}",
+                        fill: "color-mix(in srgb, var(--ink) 7%, var(--canvas))",
                     }
                 }
-                // Frosted Glass Heart Vessel Base
-                path {
-                    d: "{heart_path}",
-                    fill: "color-mix(in srgb, var(--ink) 7%, var(--canvas))",
-                }
-                // Clipped Triple-Wave Animated Liquid
-                g { clip_path: "url(#savero-heart-clip)",
-                    g {
-                        style: "transform:translateY({liquid_y:.1}px);transition:transform 460ms var(--ease-apple);",
-                        // Back Wave
-                        path {
-                            class: "lh-wave lh-wave-back",
-                            d: "M-120 4 Q-90 -4 -60 4 T0 4 T60 4 T120 4 T180 4 T240 4 L240 130 L-120 130 Z",
-                            fill: "color-mix(in srgb, var(--accent) 44%, transparent)",
+                // Layer 2: GPU-composited clipped wave strips (0 main-thread SVG layouts!)
+                div { class: "lh-clip-box",
+                    div {
+                        class: "lh-level",
+                        style: "transform:translate3d(0, {liquid_y:.1}px, 0);",
+                        div { class: "lh-wave-strip lh-wave-back",
+                            svg { view_box: "0 0 240 120", width: "240", height: "120",
+                                path {
+                                    d: "M0 6 Q30 0 60 6 T120 6 T180 6 T240 6 L240 120 L0 120 Z",
+                                    fill: "color-mix(in srgb, var(--accent) 44%, transparent)",
+                                }
+                            }
                         }
-                        // Mid Wave
-                        path {
-                            class: "lh-wave lh-wave-mid",
-                            d: "M-120 6 Q-90 12 -60 6 T0 6 T60 6 T120 6 T180 6 T240 6 L240 130 L-120 130 Z",
-                            fill: "color-mix(in srgb, var(--accent) 68%, transparent)",
-                        }
-                        // Front Primary Wave
-                        path {
-                            class: "lh-wave lh-wave-front",
-                            d: "M-120 5 Q-90 -3 -60 5 T0 5 T60 5 T120 5 T180 5 T240 5 L240 130 L-120 130 Z",
-                            fill: "url(#savero-heart-fill)",
+                        div { class: "lh-wave-strip lh-wave-front",
+                            svg { view_box: "0 0 240 120", width: "240", height: "120",
+                                defs {
+                                    linearGradient { id: "savero-heart-fill", x1: "0%", y1: "0%", x2: "0%", y2: "100%",
+                                        stop { offset: "0%", stop_color: "var(--accent)", stop_opacity: "0.95" }
+                                        stop { offset: "100%", stop_color: "color-mix(in srgb, var(--accent) 72%, #5A1224)", stop_opacity: "1" }
+                                    }
+                                }
+                                path {
+                                    d: "M0 7 Q30 13 60 7 T120 7 T180 7 T240 7 L240 120 L0 120 Z",
+                                    fill: "url(#savero-heart-fill)",
+                                }
+                            }
                         }
                     }
-                    // Top Specular Gloss Arc
+                }
+                // Layer 3: Static glass rim, specular arc & crisp tabular percentage
+                svg {
+                    class: "lh-layer-svg",
+                    view_box: "0 0 120 114",
+                    width: "120",
+                    height: "114",
+                    defs {
+                        linearGradient { id: "savero-heart-glass", x1: "0%", y1: "0%", x2: "100%", y2: "100%",
+                            stop { offset: "0%", stop_color: "#FFFFFF", stop_opacity: "0.34" }
+                            stop { offset: "45%", stop_color: "#FFFFFF", stop_opacity: "0.05" }
+                            stop { offset: "100%", stop_color: "#FFFFFF", stop_opacity: "0.14" }
+                        }
+                    }
                     path {
                         d: "M24 35 C24 22 34 17 44 18 C36 22 30 29 29 39 Z",
                         fill: "#FFFFFF",
                         opacity: "0.38",
                     }
-                }
-                // Outer Glass Rim Specular Stroke
-                path {
-                    d: "{heart_path}",
-                    fill: "url(#savero-heart-glass)",
-                    stroke: if is_full_glow { "var(--secondary-accent)" } else { "var(--glass-border)" },
-                    stroke_width: "1.8",
-                }
-                // Centered Monospace Percentage Readout
-                text {
-                    x: "60",
-                    y: "62",
-                    text_anchor: "middle",
-                    fill: if pct >= 46.0 { "#FFFFFF" } else { "var(--ink)" },
-                    font_size: "17",
-                    font_weight: "700",
-                    font_family: "var(--font-sans)",
-                    style: "font-variant-numeric:tabular-nums;text-shadow:0 1px 6px rgba(0,0,0,0.45);",
-                    "{pct:.0}%"
+                    path {
+                        d: "{heart_path}",
+                        fill: "url(#savero-heart-glass)",
+                        stroke: if is_full_glow { "var(--secondary-accent)" } else { "var(--glass-border)" },
+                        stroke_width: "1.8",
+                    }
+                    text {
+                        x: "60",
+                        y: "62",
+                        text_anchor: "middle",
+                        fill: if pct >= 46.0 { "#FFFFFF" } else { "var(--ink)" },
+                        font_size: "17",
+                        font_weight: "700",
+                        font_family: "var(--font-sans)",
+                        style: "font-variant-numeric:tabular-nums;text-shadow:0 1px 6px rgba(0,0,0,0.45);",
+                        "{pct:.0}%"
+                    }
                 }
             }
         }
     }
 }
 
-/// Animated TikTok-style multi-layer vector Streak Flame SVG.
+/// Animated TikTok-style multi-layer vector Streak Flame SVG (HTML compositor wrapper -> 0 SVG layouts).
 #[component]
 pub fn StreakFlameSvg(#[props(default = 15)] size: u32) -> Element {
     rsx! {
-        svg {
-            class: "streak-flame-svg",
-            width: "{size}",
-            height: "{size}",
-            view_box: "0 0 24 24",
-            fill: "none",
-            style: "flex-shrink:0;",
-            path {
-                d: "M12 2C9.5 6 6.5 8.5 6.5 13.5C6.5 17.5 9 21 12 21C15 21 17.5 17.5 17.5 13.5C17.5 10.8 16.2 8.7 15 7.2C14.8 9.2 13.8 10.3 13 10.5C13.5 7.5 13.2 4.5 12 2Z",
-                fill: "#FF6B2B",
-            }
-            path {
-                d: "M12 9.5C10.5 12 9.2 13.7 9.2 16C9.2 18.2 10.5 19.8 12 19.8C13.5 19.8 14.8 18.2 14.8 16C14.8 14 13.6 12 12 9.5Z",
-                fill: "#FFD059",
+        span {
+            class: "streak-flame-wrap",
+            style: "width:{size}px;height:{size}px;",
+            svg {
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 24 24",
+                fill: "none",
+                path {
+                    d: "M12 2C9.5 6 6.5 8.5 6.5 13.5C6.5 17.5 9 21 12 21C15 21 17.5 17.5 17.5 13.5C17.5 10.8 16.2 8.7 15 7.2C14.8 9.2 13.8 10.3 13 10.5C13.5 7.5 13.2 4.5 12 2Z",
+                    fill: "#FF6B2B",
+                }
+                path {
+                    d: "M12 9.5C10.5 12 9.2 13.7 9.2 16C9.2 18.2 10.5 19.8 12 19.8C13.5 19.8 14.8 18.2 14.8 16C14.8 14 13.6 12 12 9.5Z",
+                    fill: "#FFD059",
+                }
             }
         }
     }

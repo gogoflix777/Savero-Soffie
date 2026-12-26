@@ -459,21 +459,65 @@ fn main() {
     }} catch (e) {{}}
   }});
 
-  // Smooth local clock interpolation between provider timeupdate messages (ensures 60fps Danmaku & exact subtitle sync!)
-  setInterval(function() {{
-    var st = window.__saveroCinemaPos;
+  // On-demand smooth clock interpolation (ZERO always-on setInterval when idle or outside Cinema!)
+  window.__saveroReadCinemaPos = function() {{
+    var p = window.__saveroCinemaPos || {{}};
     var now = Date.now();
-    if (st.playing && !st.paused && st.t > 0 && st.lastTickMs > 0) {{
-      var gap = (now - st.lastTickMs) / 1000.0;
+    var t = Number(p.t) || 0;
+    if (p.playing && !p.paused && t > 0 && p.lastTickMs > 0) {{
+      var gap = (now - p.lastTickMs) / 1000.0;
       if (gap > 0.08 && gap < 2.2) {{
-        st.t += gap;
-        st.lastTickMs = now;
+        t += gap;
+        p.t = t;
+        p.lastTickMs = now;
       }}
-      if (st.lastProgressMs > 0 && (now - st.lastProgressMs) > 6500) {{
-        st.buffering = true;
+      if (p.lastProgressMs > 0 && (now - p.lastProgressMs) > 6500) {{
+        p.buffering = true;
       }}
     }}
-  }}, 120);
+    var pSec = (p.paused && p.pausedSinceMs > 0) ? ((now - p.pausedSinceMs) / 1000.0) : 0;
+    var osFs = p.osFullscreen;
+    p.osFullscreen = null;
+    var csub = p.capturedSub || null;
+    p.capturedSub = null;
+    var chls = p.capturedHls || null;
+    p.capturedHls = null;
+    var aclip = p.audioClip || null;
+    p.audioClip = null;
+    var aerr = p.audioClipError || null;
+    p.audioClipError = null;
+    return JSON.stringify({{
+      t: t,
+      d: p.d || 0,
+      buffered: p.buffered || 0,
+      pSec: pSec,
+      buf: !!p.buffering,
+      provSub: !!p.providerHasSub,
+      paused: !!p.paused,
+      bridge: !!p.bridgeReady,
+      vol: typeof p.volume === 'number' ? p.volume : 1,
+      muted: !!p.muted,
+      rate: typeof p.rate === 'number' ? p.rate : 1,
+      fit: p.fit === 'cover',
+      osFs: osFs,
+      subs: Array.isArray(p.nativeSubs) ? p.nativeSubs : [],
+      audioTracks: Array.isArray(p.audioTracks) ? p.audioTracks : [],
+      capturedSub: csub,
+      capturedHls: chls,
+      audioClip: aclip,
+      audioClipError: aerr
+    }});
+  }};
+
+  // Pause non-essential CSS animations immediately when minimized or hidden
+  window.__saveroSetAppHidden = function(hidden) {{
+    try {{
+      if (document.body) document.body.classList.toggle('app-hidden', !!hidden);
+    }} catch (e) {{}}
+  }};
+  document.addEventListener('visibilitychange', function() {{
+    window.__saveroSetAppHidden(document.hidden);
+  }}, {{ passive: true }});
 
   // Horizontal wheel scroll helper for cinematic 16:9 shelves
   window.__saveroScrollRail = function(elId, dir) {{
@@ -555,15 +599,12 @@ fn main() {
         .with_menu(None)
         .with_background_color((10, 10, 12, 255))
         .with_data_directory(webview_data_dir)
-        // Anti-buffering & GPU hardware-accelerated decode flags for WebView2 Chromium
+        // Clean Chromium WebView2 flags: let Windows DirectComposition + Hardware MPO & native
+        // background throttling work cleanly on Optimus/hybrid GPUs without blocking audio playback.
         .with_windows_browser_args(
             "--autoplay-policy=no-user-gesture-required \
              --enable-quic \
-             --enable-gpu-rasterization \
-             --ignore-gpu-blocklist \
-             --enable-features=CanvasOopRasterization,HardwareMediaKeyHandling \
-             --disable-background-timer-throttling \
-             --disable-renderer-backgrounding",
+             --enable-features=HardwareMediaKeyHandling",
         )
         .with_custom_head(custom_head)
         // Layer 2 Navigation Shield: never allow main window to be hijacked by ad redirects
@@ -1645,23 +1686,36 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
     } catch (e) {}
   }
 
+  var lastTimePostMs = 0;
+  var lastScanPaused = null;
+  var lastMutScanMs = 0;
+
   function bindVideo(v) {
     if (!v || attachedVideo === v) return;
     attachedVideo = v;
+    v.addEventListener('timeupdate', function() {
+      if (document.hidden) return;
+      var now = Date.now();
+      if (now - lastTimePostMs >= 210) {
+        lastTimePostMs = now;
+        postTelemetry(v);
+      }
+    });
     v.addEventListener('waiting', function() { isBuffering = true; postTelemetry(v); });
     v.addEventListener('stalled', function() { isBuffering = true; postTelemetry(v); });
-    v.addEventListener('playing', function() { isBuffering = false; postTelemetry(v); });
+    v.addEventListener('playing', function() { isBuffering = false; lastScanPaused = false; postTelemetry(v); });
     v.addEventListener('canplay', function() { isBuffering = false; postTelemetry(v); });
     v.addEventListener('pause', function() {
       isBuffering = false;
+      lastScanPaused = true;
       document.documentElement.classList.add('savero-hud-up');
       postTelemetry(v);
     });
-    v.addEventListener('play', function() { postTelemetry(v); });
+    v.addEventListener('play', function() { lastScanPaused = false; postTelemetry(v); });
     v.addEventListener('loadedmetadata', function() { postTelemetry(v); });
     v.addEventListener('volumechange', function() { postTelemetry(v); });
     v.addEventListener('ratechange', function() { postTelemetry(v); });
-    v.addEventListener('seeked', function() { postTelemetry(v); });
+    v.addEventListener('seeked', function() { lastTimePostMs = Date.now(); postTelemetry(v); });
     postTelemetry(v);
   }
 
@@ -1801,10 +1855,20 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
   }
 
   function scan() {
+    if (document.hidden) {
+      setTimeout(scan, 1800);
+      return;
+    }
     var v = attachedVideo && document.contains(attachedVideo) ? attachedVideo : findVideo(document);
     if (v) {
       bindVideo(v);
-      postTelemetry(v);
+      var isReadyNow = (v.readyState >= 2 && isFinite(v.duration) && v.duration > 15)
+        || (!v.paused && v.currentTime > 0.15 && v.readyState >= 2);
+      if (!isReadyNow || !v.paused || lastScanPaused !== true) {
+        lastScanPaused = !!v.paused;
+        postTelemetry(v);
+      }
+      setTimeout(scan, isReadyNow ? (v.paused ? 1500 : 1000) : 340);
     } else {
       // Quietly hide EmbedWave's outer wrapper chrome ("SERVER Multi HD" / "EmbedWave" badge)
       // once its child player iframe is mounted so our Pro HUD has 100% clean cinema borders!
@@ -1817,12 +1881,17 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
         }
       }
       tryClickWrapperSplash();
+      setTimeout(scan, 340);
     }
   }
 
-  setInterval(scan, 260);
+  setTimeout(scan, 260);
   try {
     new MutationObserver(function() {
+      if (document.hidden) return;
+      var now = Date.now();
+      if (now - lastMutScanMs < 240) return;
+      lastMutScanMs = now;
       if (!attachedVideo || !document.contains(attachedVideo)) {
         var v = findVideo(document);
         if (v) bindVideo(v);
@@ -1887,19 +1956,64 @@ unsafe fn attach_subframe_video_bridge(
     }
 }
 
+/// Dynamically toggles WebView2 `ICoreWebView2_19::SetMemoryUsageTargetLevel` between
+/// `LOW` (when window is minimized) and `NORMAL` (when visible), shedding Blink/V8/GPU caches
+/// without suspending background HTML5 music playback or native Tokio Realtime streams.
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn set_webview2_memory_target_low(low: bool) {
+    use dioxus_desktop::wry::WebViewExtWindows;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        ICoreWebView2_19,
+    };
+    use windows_core::{HSTRING, Interface};
+
+    static IS_LOW: AtomicBool = AtomicBool::new(false);
+    if IS_LOW.swap(low, Ordering::AcqRel) == low {
+        return;
+    }
+
+    let win = dioxus_desktop::window();
+    let webview = win.webview.webview();
+    let level = if low {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    let hidden_js = HSTRING::from(if low {
+        "window.__saveroSetAppHidden && window.__saveroSetAppHidden(true);"
+    } else {
+        "window.__saveroSetAppHidden && window.__saveroSetAppHidden(false);"
+    });
+
+    // SAFETY: `webview` is a valid COM interface owned by the live Wry WebView2 controller on the UI thread.
+    unsafe {
+        if let Ok(wv19) = webview.cast::<ICoreWebView2_19>() {
+            let _ = wv19.SetMemoryUsageTargetLevel(level);
+        }
+        let _ = webview.ExecuteScript(&hidden_js, None);
+    }
+}
+
 /// Installs native Windows WebView2 engine hooks:
-/// 1. `ICoreWebView2_22` `SCRIPT`-only Ad-Shield neutralizing popunder/click-hijack ad scripts.
-/// 2. `ICoreWebView2::add_ContainsFullScreenElementChanged` syncing HTML5 fullscreen to True OS
+/// 1. Disables unneeded browser chrome/autofill overhead via `ICoreWebView2Settings*`.
+/// 2. `ICoreWebView2_22` `SCRIPT`-only Ad-Shield neutralizing popunder/click-hijack ad scripts.
+/// 3. `ICoreWebView2::add_ContainsFullScreenElementChanged` syncing HTML5 fullscreen to True OS
 ///    Borderless Fullscreen covering the Windows taskbar.
-/// 3. `ICoreWebView2_4::add_FrameCreated` injecting our Pro Subframe Video Bridge into provider iframes.
+/// 4. `ICoreWebView2_4::add_FrameCreated` injecting our Pro Subframe Video Bridge into provider iframes.
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
 fn install_webview2_native_hooks() {
     use dioxus_desktop::wry::WebViewExtWindows;
     use std::sync::atomic::{AtomicBool, Ordering};
+    #[cfg(not(debug_assertions))]
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT,
         COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2_4, ICoreWebView2_22,
+        ICoreWebView2Settings4, ICoreWebView2Settings6,
     };
     use webview2_com::{
         ContainsFullScreenElementChangedEventHandler, FrameCreatedEventHandler,
@@ -1919,6 +2033,23 @@ fn install_webview2_native_hooks() {
     // SAFETY: `webview` and `env` are valid COM interfaces owned by the live Wry WebView2
     // controller on the UI thread; callbacks execute synchronously on the UI thread.
     unsafe {
+        // 0. Trim unneeded WebView2 browser features (zero overhead desktop shell)
+        if let Ok(settings) = webview.Settings() {
+            let _ = settings.SetIsStatusBarEnabled(false);
+            let _ = settings.SetIsBuiltInErrorPageEnabled(false);
+            if let Ok(s4) = settings.cast::<ICoreWebView2Settings4>() {
+                let _ = s4.SetIsGeneralAutofillEnabled(false);
+                let _ = s4.SetIsPasswordAutosaveEnabled(false);
+            }
+            if let Ok(s6) = settings.cast::<ICoreWebView2Settings6>() {
+                let _ = s6.SetIsSwipeNavigationEnabled(false);
+            }
+            #[cfg(not(debug_assertions))]
+            if let Ok(s3) = settings.cast::<ICoreWebView2Settings3>() {
+                let _ = s3.SetAreBrowserAcceleratorKeysEnabled(false);
+            }
+        }
+
         // 1. Cross-origin SCRIPT-only Ad-Shield
         let all_uri = HSTRING::from("*");
         if let Ok(wv22) = webview.cast::<ICoreWebView2_22>() {
@@ -2006,6 +2137,25 @@ fn app() -> Element {
     let ytm = boot.map(|b| b.ytm.clone()).unwrap_or_default();
 
     let mut state = use_context_provider(|| AppState::init(cfg, port, ytm));
+
+    // Automatically shift WebView2 memory target to LOW when minimized, and back to NORMAL on restore
+    #[cfg(target_os = "windows")]
+    dioxus_desktop::use_wry_event_handler(move |event, _| {
+        use dioxus_desktop::tao::event::{Event, WindowEvent};
+        if let Event::WindowEvent { event, .. } = event {
+            match event {
+                WindowEvent::Resized(size) => {
+                    let minimized = (size.width == 0 && size.height == 0)
+                        || dioxus_desktop::window().is_minimized();
+                    set_webview2_memory_target_low(minimized);
+                }
+                WindowEvent::Focused(true) if !dioxus_desktop::window().is_minimized() => {
+                    set_webview2_memory_target_low(false);
+                }
+                _ => {}
+            }
+        }
+    });
 
     // Cold-launch restore DPAPI-encrypted session automatically (or debug preview fixture)
     use_effect(move || {
