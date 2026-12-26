@@ -57,7 +57,7 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
     if let Ok(preset) = std::env::var("SAVERO_UI_THEME")
         && !preset.trim().is_empty()
     {
-        let mut p = (state.prefs)();
+        let mut p = state.prefs.peek().clone();
         p.theme.preset_id = preset.trim().to_owned();
         p.theme.custom_primary_hex = None;
         p.theme.custom_accent_hex = None;
@@ -69,7 +69,7 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
     if let Ok(wp) = std::env::var("SAVERO_UI_WALLPAPER")
         && !wp.trim().is_empty()
     {
-        let mut p = (state.prefs)();
+        let mut p = state.prefs.peek().clone();
         p.theme.chat_wallpaper = wp.trim().to_owned();
         state.prefs.set(p);
     }
@@ -580,6 +580,12 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
         .set(Some("The Last of Us".to_owned()));
     state.cinema_because_items.set(movies.clone());
     state.cinema_mood_items.set(movies.clone());
+    {
+        let mut p = state.prefs.peek().clone();
+        p.seasonal_theme_enabled = true;
+        p.seasonal_theme_override = None;
+        state.prefs.set(p);
+    }
     state.active_season.set(SeasonalThemeKind::Christmas);
     state.seasonal_items.set(vec![
         CinemaCatalogItem {

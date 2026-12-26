@@ -702,9 +702,9 @@ fn main() {
   }};
 
   // -------------------------------------------------------------------------
-  // Real Physics Seasonal Canvas Engine (60/120fps, 0% CPU when hidden/off/in-player)
-  // Christmas: 3-layer falling snow + 1D heightfield snow piles on visible poster/row tops
-  // reacting live to scroll velocity (vy, vx), mouse wind & card hover expansion!
+  // Ultra-Fast GPU-Friendly Seasonal Canvas Engine (ZERO DOM queries / ZERO reflow in rAF!)
+  // Sculpted snowdrifts on cards/bars are pure GPU-composited CSS SVG overlays for 120fps scroll,
+  // while this lightweight Canvas renders silky 3-layer snowfall + rich multi-sprite snow splash bursts!
   // -------------------------------------------------------------------------
   (function initSeasonalEngine() {{
     var mode = 'off';
@@ -717,24 +717,65 @@ fn main() {
     var cw = 0;
     var ch = 0;
     var particles = [];
-    var puffs = [];
-    var surfaces = new Map();
-    var lastSurfScanMs = 0;
-    var snowSprite = null;
+    var splashes = [];
+    var sprites = null;
+    var lastTrailMs = 0;
 
-    function ensureSprite() {{
-      if (snowSprite) return snowSprite;
-      var c = document.createElement('canvas');
-      c.width = 24; c.height = 24;
-      var g = c.getContext('2d');
-      var grad = g.createRadialGradient(12, 12, 1, 12, 12, 11);
-      grad.addColorStop(0, 'rgba(255,255,255,0.96)');
-      grad.addColorStop(0.55, 'rgba(236,246,255,0.68)');
-      grad.addColorStop(1, 'rgba(220,238,255,0)');
-      g.fillStyle = grad;
-      g.fillRect(0, 0, 24, 24);
-      snowSprite = c;
-      return c;
+    function ensureSprites() {{
+      if (sprites) return sprites;
+      // 1. Velvety bokeh snow orb
+      var orb = document.createElement('canvas');
+      orb.width = 24; orb.height = 24;
+      var g1 = orb.getContext('2d');
+      var rg = g1.createRadialGradient(12, 12, 1, 12, 12, 11);
+      rg.addColorStop(0, 'rgba(255,255,255,0.98)');
+      rg.addColorStop(0.5, 'rgba(232,245,255,0.72)');
+      rg.addColorStop(1, 'rgba(210,235,255,0)');
+      g1.fillStyle = rg;
+      g1.fillRect(0, 0, 24, 24);
+
+      // 2. Delicate 6-point crystalline snowflake
+      var cry = document.createElement('canvas');
+      cry.width = 28; cry.height = 28;
+      var g2 = cry.getContext('2d');
+      g2.translate(14, 14);
+      g2.strokeStyle = 'rgba(255,255,255,0.95)';
+      g2.lineCap = 'round';
+      g2.lineWidth = 1.45;
+      for (var a = 0; a < 6; a++) {{
+        g2.save();
+        g2.rotate((a * Math.PI) / 3);
+        g2.beginPath();
+        g2.moveTo(0, 0);
+        g2.lineTo(0, -10.5);
+        g2.moveTo(0, -5.5);
+        g2.lineTo(-2.6, -7.8);
+        g2.moveTo(0, -5.5);
+        g2.lineTo(2.6, -7.8);
+        g2.stroke();
+        g2.restore();
+      }}
+
+      // 3. Crisp 4-point diamond ice glint for snow splashes
+      var spk = document.createElement('canvas');
+      spk.width = 24; spk.height = 24;
+      var g3 = spk.getContext('2d');
+      var sg = g3.createRadialGradient(12, 12, 0.5, 12, 12, 10);
+      sg.addColorStop(0, 'rgba(255,255,255,1)');
+      sg.addColorStop(0.45, 'rgba(215,240,255,0.65)');
+      sg.addColorStop(1, 'rgba(180,225,255,0)');
+      g3.fillStyle = sg;
+      g3.beginPath();
+      g3.moveTo(12, 1);
+      g3.quadraticCurveTo(13.4, 10.6, 23, 12);
+      g3.quadraticCurveTo(13.4, 13.4, 12, 23);
+      g3.quadraticCurveTo(10.6, 13.4, 1, 12);
+      g3.quadraticCurveTo(10.6, 10.6, 12, 1);
+      g3.closePath();
+      g3.fill();
+
+      sprites = {{ orb: orb, crystal: cry, sparkle: spk }};
+      return sprites;
     }}
 
     function ensureCanvas() {{
@@ -767,10 +808,10 @@ fn main() {
 
     function spawnParticle(randomY) {{
       var depth = Math.random();
-      var r = mode === 'snow' ? (1.1 + depth * 2.2) : (mode === 'lanterns' ? (6 + depth * 6) : (2.2 + depth * 4.2));
+      var r = mode === 'snow' ? (1.2 + depth * 2.4) : (mode === 'lanterns' ? (6 + depth * 6) : (2.2 + depth * 4.2));
       var x = Math.random() * (cw || 1280);
-      var y = randomY ? Math.random() * (ch || 720) : (mode === 'lanterns' || mode === 'embers' ? (ch + 16) : -14);
-      var baseVy = mode === 'snow' ? (22 + depth * 52) :
+      var y = randomY ? Math.random() * (ch || 720) : (mode === 'lanterns' || mode === 'embers' ? (ch + 16) : -16);
+      var baseVy = mode === 'snow' ? (20 + depth * 48) :
                    mode === 'lanterns' ? -(16 + depth * 28) :
                    mode === 'embers' ? -(22 + depth * 44) :
                    mode === 'stars' ? (8 + depth * 16) :
@@ -784,111 +825,139 @@ fn main() {
                     mode === 'fireworks' ? ['#FFD166', '#FFF3B0', '#7BDFF2', '#FF8FA3'] : ['#FFFFFF'];
       return {{
         x: x, y: y,
-        vx: (Math.random() - 0.5) * 18,
+        vx: (Math.random() - 0.5) * 16,
         vy: baseVy,
         r: r,
         depth: depth,
+        kind: (mode === 'snow' && depth > 0.72) ? 'crystal' : 'orb',
         phase: Math.random() * Math.PI * 2,
         rot: Math.random() * Math.PI * 2,
-        vrot: (Math.random() - 0.5) * 2.4,
-        alpha: 0.24 + depth * 0.52,
+        vrot: (Math.random() - 0.5) * 1.8,
+        alpha: 0.22 + depth * 0.50,
         color: palette[Math.floor(Math.random() * palette.length)]
       }};
     }}
 
     function seedParticles() {{
       particles = [];
-      puffs = [];
-      surfaces.clear();
-      var count = mode === 'snow' ? 115 : (mode === 'lanterns' ? 28 : 58);
+      splashes = [];
+      var count = mode === 'snow' ? 76 : (mode === 'lanterns' ? 24 : 52);
       for (var i = 0; i < count; i++) particles.push(spawnParticle(true));
     }}
 
-    function scanSnowSurfaces() {{
-      if (mode !== 'snow') return;
-      var root = document.querySelector('.atv-cinema-scroll');
-      if (!root) {{ surfaces.clear(); return; }}
-      var els = root.querySelectorAll('.atv-16x9-media, .atv-cw-media, .atv-studio-bar, .atv-hero-thumbs');
-      var alive = new Set();
-      for (var i = 0; i < els.length; i++) {{
-        var el = els[i];
-        var r = el.getBoundingClientRect();
-        if (r.width < 48 || r.bottom < 56 || r.top > ch - 12 || r.right < 0 || r.left > cw) continue;
-        alive.add(el);
-        var entry = surfaces.get(el);
-        if (!entry) {{
-          // Pre-seed gentle festive snow ridge (1.4–3.2px) so Christmas snow piles feel immediately alive!
-          var bins = new Float32Array(12);
-          for (var b = 0; b < 12; b++) {{
-            var edge = Math.sin((b + 0.5) / 12 * Math.PI);
-            bins[b] = (2.2 + Math.random() * 2.6) * edge;
-          }}
-          entry = {{ bins: bins, left: r.left, top: r.top, width: r.width, rail: el.closest('.atv-rail') }};
-          surfaces.set(el, entry);
-        }} else {{
-          entry.left = r.left;
-          entry.top = r.top;
-          entry.width = r.width;
-        }}
-      }}
-      surfaces.forEach(function(_, k) {{
-        if (!alive.has(k)) surfaces.delete(k);
+    function spawnSplashParticle(x, y, vx, vy, kind, size, maxLife) {{
+      if (splashes.length >= 160) splashes.shift();
+      splashes.push({{
+        x: x, y: y, vx: vx, vy: vy,
+        kind: kind,
+        size: size,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 5.2,
+        phase: Math.random() * Math.PI * 2,
+        life: maxLife,
+        maxLife: maxLife,
+        gravity: kind === 'sparkle' ? 58 : (kind === 'crystal' ? 92 : 138),
+        drag: kind === 'sparkle' ? 2.6 : 1.7
       }});
     }}
 
-    function dislodgeFromSurface(entry, strengthX, strengthY, focusX) {{
-      var bins = entry.bins;
-      var binW = entry.width / bins.length;
-      for (var b = 0; b < bins.length; b++) {{
-        if (bins[b] < 0.35) continue;
-        var bx = entry.left + (b + 0.5) * binW;
-        if (typeof focusX === 'number' && Math.abs(bx - focusX) > 130) continue;
-        var take = Math.min(bins[b], 0.55 + Math.random() * 1.35);
-        bins[b] = Math.max(0, bins[b] - take);
-        if (puffs.length < 180) {{
-          puffs.push({{
-            x: bx + (Math.random() - 0.5) * binW * 0.6,
-            y: entry.top - bins[b] - 1,
-            vx: strengthX + (Math.random() - 0.5) * 52,
-            vy: strengthY - 22 - Math.random() * 48,
-            r: 1.4 + Math.random() * 2.2,
-            life: 0.75 + Math.random() * 0.55,
-            maxLife: 1.3
-          }});
-        }}
-      }}
-    }}
-
-    function onScrollImpulse(dx, dy, railEl) {{
-      if (mode !== 'snow' || paused) return;
-      var speed = Math.hypot(dx, dy);
-      if (speed < 7) return;
-      var shearX = Math.max(-140, Math.min(140, -dx * 2.1));
-      var shearY = Math.max(-95, Math.min(40, -Math.abs(dy) * 1.45));
-      surfaces.forEach(function(entry) {{
-        if (railEl && entry.rail !== railEl) return;
-        if (speed > 14 || Math.random() < 0.38) {{
-          dislodgeFromSurface(entry, shearX, shearY, null);
-        }}
-      }});
-    }}
-
+    // Rich celebratory snow splash fan when hovering/opening a card's snowbank ridge!
     function burstAt(left, top, width) {{
       if (mode !== 'snow' || paused) return;
-      var count = 16;
-      for (var i = 0; i < count && puffs.length < 200; i++) {{
-        var frac = i / count;
-        puffs.push({{
-          x: left + frac * width,
-          y: top - 2,
-          vx: (frac - 0.5) * 130 + (Math.random() - 0.5) * 35,
-          vy: -42 - Math.random() * 68,
-          r: 1.5 + Math.random() * 2.3,
-          life: 0.85 + Math.random() * 0.45,
-          maxLife: 1.3
-        }});
+      var w = Math.max(40, width || 260);
+      // 1. Arcing powder mist + drifting soft flakes across the snowbank crest
+      for (var i = 0; i < 18; i++) {{
+        var frac = (i + Math.random() * 0.6) / 18;
+        var spread = (frac - 0.5) * 2.0;
+        spawnSplashParticle(
+          left + frac * w,
+          top - 1 - Math.random() * 4,
+          spread * (75 + Math.random() * 75) + (Math.random() - 0.5) * 28,
+          -45 - Math.random() * 95 - (1 - Math.abs(spread)) * 38,
+          'orb',
+          5.5 + Math.random() * 6.5,
+          0.65 + Math.random() * 0.55
+        );
+      }}
+      // 2. Spinning delicate 6-point ice crystals
+      for (var c = 0; c < 7; c++) {{
+        var cf = 0.12 + Math.random() * 0.76;
+        var cs = (cf - 0.5) * 2.0;
+        spawnSplashParticle(
+          left + cf * w,
+          top - 2,
+          cs * (65 + Math.random() * 65),
+          -65 - Math.random() * 80,
+          'crystal',
+          9.5 + Math.random() * 6.5,
+          0.85 + Math.random() * 0.55
+        );
+      }}
+      // 3. Crisp twinkling diamond ice sparkles
+      for (var s = 0; s < 7; s++) {{
+        var sf = 0.1 + Math.random() * 0.8;
+        spawnSplashParticle(
+          left + sf * w,
+          top - 3 - Math.random() * 6,
+          (sf - 0.5) * 110 + (Math.random() - 0.5) * 35,
+          -36 - Math.random() * 72,
+          'sparkle',
+          9 + Math.random() * 8,
+          0.48 + Math.random() * 0.36
+        );
       }}
     }}
+
+    // Radial snow-crystal splash on click or cursor gust (zero DOM queries!)
+    function burstPoint(x, y, intensity) {{
+      if (mode !== 'snow' || paused) return;
+      var n = Math.min(18, Math.max(6, Math.round(intensity || 12)));
+      for (var i = 0; i < n; i++) {{
+        var ang = (Math.PI * 2 * i) / n + (Math.random() - 0.5) * 0.45;
+        var spd = 38 + Math.random() * 86;
+        var kind = i % 4 === 0 ? 'sparkle' : (i % 3 === 0 ? 'crystal' : 'orb');
+        spawnSplashParticle(
+          x + (Math.random() - 0.5) * 6,
+          y + (Math.random() - 0.5) * 6,
+          Math.cos(ang) * spd,
+          Math.sin(ang) * spd - 36,
+          kind,
+          kind === 'crystal' ? (9 + Math.random() * 5) : (kind === 'sparkle' ? (8 + Math.random() * 7) : (5 + Math.random() * 5)),
+          kind === 'sparkle' ? (0.42 + Math.random() * 0.28) : (0.62 + Math.random() * 0.45)
+        );
+      }}
+    }}
+
+    function onScrollImpulse(dx, dy) {{
+      if (mode !== 'snow' || paused) return;
+      var speed = Math.hypot(dx, dy);
+      if (speed < 22) return;
+      var now = performance.now();
+      if (now - lastTrailMs < 65) return;
+      lastTrailMs = now;
+      var count = Math.min(5, Math.floor(speed / 18));
+      for (var i = 0; i < count; i++) {{
+        var rx = 40 + Math.random() * Math.max(120, cw - 80);
+        var ry = 80 + Math.random() * Math.max(120, ch - 140);
+        var kind = i === 0 ? 'sparkle' : (i === 1 ? 'crystal' : 'orb');
+        spawnSplashParticle(
+          rx, ry,
+          Math.max(-130, Math.min(130, -dx * 1.9)) + (Math.random() - 0.5) * 34,
+          Math.max(-110, Math.min(60, -dy * 1.35)) - 18,
+          kind,
+          kind === 'crystal' ? 10 : (kind === 'sparkle' ? 10 : 6),
+          0.55 + Math.random() * 0.35
+        );
+      }}
+    }}
+
+    document.addEventListener('pointerdown', function(e) {{
+      if (mode !== 'snow' || paused || document.hidden) return;
+      if (e.button !== 0) return;
+      if (e.target && e.target.closest && e.target.closest('.atv-cinema-scroll')) {{
+        burstPoint(e.clientX, e.clientY, 12);
+      }}
+    }}, {{ passive: true }});
 
     function step(ts) {{
       if (mode === 'off' || paused || document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {{
@@ -904,120 +973,96 @@ fn main() {
 
       var sv = window.__saveroScrollVel || {{}};
       var scrollAge = Date.now() - (sv.lastMs || 0);
-      var windX = scrollAge < 220 ? (-sv.vx * 1.8) : 0;
-      var windY = scrollAge < 220 ? (-sv.vy * 1.4) : 0;
-      var mouseActive = (Date.now() - (sv.lastMouseMs || 0)) < 200;
+      var windX = scrollAge < 220 ? (-sv.vx * 1.5) : 0;
+      var windY = scrollAge < 220 ? (-sv.vy * 1.1) : 0;
+      var mouseActive = (Date.now() - (sv.lastMouseMs || 0)) < 180;
       var mx = sv.mouseX || -999;
       var my = sv.mouseY || -999;
       var mvx = mouseActive ? (sv.mouseVx || 0) : 0;
       var mvy = mouseActive ? (sv.mouseVy || 0) : 0;
 
       if (mode === 'snow') {{
-        var now = performance.now();
-        if (now - lastSurfScanMs > (scrollAge < 260 ? 55 : 260)) {{
-          lastSurfScanMs = now;
-          scanSnowSurfaces();
-        }}
-        var sprite = ensureSprite();
+        var sp = ensureSprites();
 
-        // 1. Update & render falling snow with scroll + cursor wind physics & surface landing!
+        // Gentle sparkling powder trail when sweeping cursor swiftly across the screen
+        if (mouseActive && Math.hypot(mvx, mvy) > 22 && (ts - lastTrailMs) > 48) {{
+          lastTrailMs = ts;
+          spawnSplashParticle(
+            mx + (Math.random() - 0.5) * 10,
+            my + (Math.random() - 0.5) * 10,
+            mvx * 1.1 + (Math.random() - 0.5) * 24,
+            mvy * 0.8 - 18,
+            Math.random() < 0.45 ? 'sparkle' : 'orb',
+            6 + Math.random() * 5,
+            0.45 + Math.random() * 0.25
+          );
+        }}
+
+        // 1. Silky 3-layer falling snow (ZERO DOM reflow, pure GPU sprite blits!)
         for (var i = 0; i < particles.length; i++) {{
           var p = particles[i];
-          var sway = Math.sin(ts * 0.0012 + p.phase) * (12 + p.depth * 14);
+          var sway = Math.sin(ts * 0.0011 + p.phase) * (10 + p.depth * 14);
           var dxM = p.x - mx;
           var dyM = p.y - my;
           var distSq = dxM * dxM + dyM * dyM;
-          if (distSq < 11000 && distSq > 1) {{
-            var push = (1 - Math.sqrt(distSq) / 105) * (1.2 + Math.hypot(mvx, mvy) * 0.25);
-            p.vx += (dxM / Math.sqrt(distSq)) * push * 26 * dt + mvx * 1.4 * dt;
-            p.vy += mvy * 0.9 * dt;
+          if (distSq < 9600 && distSq > 1) {{
+            var dist = Math.sqrt(distSq);
+            var push = (1 - dist / 98) * (1.1 + Math.hypot(mvx, mvy) * 0.22);
+            p.vx += (dxM / dist) * push * 24 * dt + mvx * 1.2 * dt;
+            p.vy += mvy * 0.75 * dt;
           }}
-          p.vx += (sway + windX * (0.4 + p.depth * 0.7) - p.vx) * 2.2 * dt;
-          p.vy += ((24 + p.depth * 56) + windY * 0.35 - p.vy) * 2.0 * dt;
-          var prevY = p.y;
+          p.vx += (sway + windX * (0.35 + p.depth * 0.65) - p.vx) * 2.1 * dt;
+          p.vy += ((20 + p.depth * 48) + windY * 0.30 - p.vy) * 2.0 * dt;
           p.x += p.vx * dt;
           p.y += p.vy * dt;
+          p.rot += p.vrot * dt;
 
-          // Check landing on visible card/row snow ridges
-          var landed = false;
-          if (p.depth > 0.32 && p.vy > 10 && scrollAge > 160) {{
-            surfaces.forEach(function(entry) {{
-              if (landed) return;
-              if (p.x >= entry.left + 4 && p.x <= entry.left + entry.width - 4 && prevY <= entry.top + 3 && p.y >= entry.top - 2) {{
-                var idx = Math.floor(((p.x - entry.left) / entry.width) * entry.bins.length);
-                idx = Math.max(0, Math.min(entry.bins.length - 1, idx));
-                if (entry.bins[idx] < 6.4) {{
-                  entry.bins[idx] = Math.min(6.4, entry.bins[idx] + 0.34);
-                  if (idx > 0) entry.bins[idx - 1] = Math.min(6.4, entry.bins[idx - 1] + 0.14);
-                  if (idx < entry.bins.length - 1) entry.bins[idx + 1] = Math.min(6.4, entry.bins[idx + 1] + 0.14);
-                  landed = true;
-                }}
-              }}
-            }});
-          }}
-          if (landed || p.y > ch + 18 || p.x < -28 || p.x > cw + 28) {{
+          if (p.y > ch + 20 || p.x < -28 || p.x > cw + 28) {{
             particles[i] = spawnParticle(false);
             continue;
           }}
           ctx.globalAlpha = p.alpha;
-          var sz = p.r * 2.6;
-          ctx.drawImage(sprite, p.x - sz * 0.5, p.y - sz * 0.5, sz, sz);
+          if (p.kind === 'crystal') {{
+            var csz = p.r * 3.8;
+            ctx.save();
+            ctx.translate(p.x, p.y);
+            ctx.rotate(p.rot);
+            ctx.drawImage(sp.crystal, -csz * 0.5, -csz * 0.5, csz, csz);
+            ctx.restore();
+          }} else {{
+            var sz = p.r * 2.5;
+            ctx.drawImage(sp.orb, p.x - sz * 0.5, p.y - sz * 0.5, sz, sz);
+          }}
         }}
 
-        // 2. Render realistic soft 1D snow piles along top edges of visible Cinema cards & Studio bar!
-        ctx.globalAlpha = 1;
-        surfaces.forEach(function(entry) {{
-          if (mouseActive && Math.abs(my - entry.top) < 36 && mx >= entry.left - 18 && mx <= entry.left + entry.width + 18 && Math.hypot(mvx, mvy) > 6) {{
-            dislodgeFromSurface(entry, mvx * 2.4, -Math.abs(mvy) * 1.2 - 18, mx);
-          }}
-          var bins = entry.bins;
-          var n = bins.length;
-          var hasSnow = false;
-          for (var b = 0; b < n; b++) {{
-            if (bins[b] > 0.25) {{ hasSnow = true; break; }}
-          }}
-          if (!hasSnow) return;
-          var stepW = (entry.width - 14) / (n - 1);
-          var x0 = entry.left + 7;
-          var yBase = entry.top + 1.2;
-          ctx.beginPath();
-          ctx.moveTo(x0, yBase);
-          for (var k = 0; k < n; k++) {{
-            var xk = x0 + k * stepW;
-            var yk = yBase - bins[k];
-            if (k === 0) {{
-              ctx.lineTo(xk, yk);
-            }} else {{
-              var prevX = x0 + (k - 1) * stepW;
-              var prevY = yBase - bins[k - 1];
-              ctx.quadraticCurveTo(prevX, prevY, (prevX + xk) * 0.5, (prevY + yk) * 0.5);
-            }}
-          }}
-          ctx.lineTo(x0 + (n - 1) * stepW, yBase);
-          ctx.closePath();
-          var g = ctx.createLinearGradient(0, yBase - 8, 0, yBase + 1.5);
-          g.addColorStop(0, 'rgba(255,255,255,0.95)');
-          g.addColorStop(0.75, 'rgba(226,240,255,0.82)');
-          g.addColorStop(1, 'rgba(175,205,235,0.42)');
-          ctx.fillStyle = g;
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(160,192,226,0.34)';
-          ctx.lineWidth = 0.8;
-          ctx.stroke();
-        }});
+        // 2. Crisp Multi-Sprite Percikan Salju (powder orbs + rotating ice crystals + twinkling sparkles!)
+        for (var j = splashes.length - 1; j >= 0; j--) {{
+          var sf = splashes[j];
+          sf.life -= dt;
+          if (sf.life <= 0) {{ splashes.splice(j, 1); continue; }}
+          var dragFactor = Math.max(0.75, 1 - sf.drag * dt);
+          sf.vx *= dragFactor;
+          sf.vy = sf.vy * dragFactor + sf.gravity * dt;
+          sf.x += (sf.vx + Math.sin(ts * 0.006 + sf.phase) * 9) * dt;
+          sf.y += sf.vy * dt;
+          sf.rot += sf.vrot * dt;
 
-        // 3. Render dislodged snow puffs with gravity + air drag
-        for (var j = puffs.length - 1; j >= 0; j--) {{
-          var pf = puffs[j];
-          pf.life -= dt;
-          if (pf.life <= 0) {{ puffs.splice(j, 1); continue; }}
-          pf.vx *= (1 - 1.4 * dt);
-          pf.vy += 120 * dt;
-          pf.x += pf.vx * dt;
-          pf.y += pf.vy * dt;
-          ctx.globalAlpha = Math.max(0, (pf.life / pf.maxLife) * 0.85);
-          var psz = pf.r * 2.4;
-          ctx.drawImage(sprite, pf.x - psz * 0.5, pf.y - psz * 0.5, psz, psz);
+          var tNorm = sf.life / sf.maxLife;
+          var easeOut = tNorm < 0.2 ? (tNorm / 0.2) : (tNorm > 0.85 ? ((1 - tNorm) / 0.15) : 1);
+          var twinkle = sf.kind === 'sparkle' ? (0.55 + 0.45 * Math.sin(ts * 0.024 + sf.phase)) : 1;
+          var curSize = sf.size * (0.55 + 0.55 * Math.sin(Math.min(1, 1 - tNorm) * Math.PI * 0.65));
+
+          ctx.globalAlpha = Math.max(0, Math.min(1, easeOut * twinkle * 0.94));
+          if (sf.kind === 'orb') {{
+            ctx.drawImage(sp.orb, sf.x - curSize * 0.5, sf.y - curSize * 0.5, curSize, curSize);
+          }} else {{
+            ctx.save();
+            ctx.translate(sf.x, sf.y);
+            ctx.rotate(sf.rot);
+            var img = sf.kind === 'crystal' ? sp.crystal : sp.sparkle;
+            ctx.drawImage(img, -curSize * 0.5, -curSize * 0.5, curSize, curSize);
+            ctx.restore();
+          }}
         }}
         ctx.globalAlpha = 1;
       }} else {{
@@ -1081,12 +1126,10 @@ fn main() {
         if (mode !== 'off') {{
           ensureCanvas();
           seedParticles();
-          if (mode === 'snow') setTimeout(scanSnowSurfaces, 140);
         }} else if (ctx) {{
           ctx.clearRect(0, 0, cw, ch);
-          surfaces.clear();
           particles = [];
-          puffs = [];
+          splashes = [];
         }}
         syncLoop();
       }},
@@ -1096,7 +1139,8 @@ fn main() {
         syncLoop();
       }},
       onScrollImpulse: onScrollImpulse,
-      burstAt: burstAt
+      burstAt: burstAt,
+      burstPoint: burstPoint
     }};
   }})();
 
