@@ -43,10 +43,12 @@
   --font-display: "Segoe UI Variable Display", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
 
-  /* Gravi Spring Physics & Apple Smooth Curves (compositor-only: transform & opacity) */
+  /* Gravi Spring Physics & True Overshoot linear() Springs (compositor-only: transform & opacity) */
   --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
   --spring-gravi: cubic-bezier(0.22, 1.14, 0.36, 1);
   --spring-btn: cubic-bezier(0.34, 1.48, 0.64, 1);
+  --spring-overshoot: linear(0, 0.011 1.6%, 0.044 3.4%, 0.175 6.8%, 0.722 16.5%, 0.935 21.3%, 1.036 25.1%, 1.074 28.4%, 1.079 31.8%, 1.055 37.5%, 1.008 46.2%, 0.991 53.6%, 0.990 60.4%, 1.001 74.5%, 1);
+  --spring-snap: linear(0, 0.015 2%, 0.06 4.2%, 0.24 8.5%, 0.80 18.5%, 0.99 24.5%, 1.055 29.5%, 1.05 34%, 1.01 44%, 0.995 55%, 1);
   --dur-fast: 150ms;
   --dur-med: 260ms;
   --dur-slow: 380ms;
@@ -909,7 +911,7 @@ body.app-hidden *::after {
   display: flex;
   gap: 14px;
   overflow-x: auto;
-  overflow-y: visible;
+  overflow-y: hidden;
   padding: 12px 2px 16px 2px;
   margin: -12px 0 -8px 0;
   scroll-snap-type: x proximity;
@@ -1026,8 +1028,17 @@ body.app-hidden *::after {
   transition: transform 340ms var(--spring-gravi), box-shadow 280ms var(--ease-apple);
 }
 .atv-16x9-card:hover .atv-16x9-media {
-  transform: scale(1.09) translateY(-4px);
-  box-shadow: 0 22px 44px rgba(0, 0, 0, 0.68);
+  transform: scale(1.04) translateY(-3px);
+  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.56);
+}
+.atv-16x9-card.clean-rest {
+  gap: 0;
+}
+.atv-16x9-card.clean-rest .atv-16x9-media {
+  transition: transform 360ms var(--spring-overshoot), box-shadow 260ms var(--ease-apple);
+}
+.atv-16x9-card.clean-rest:active .atv-16x9-media {
+  transform: scale(0.975);
 }
 
 .atv-16x9-img { width: 100%; height: 100%; object-fit: cover; }
@@ -2894,18 +2905,21 @@ body.js-img-reveal .img-ready {
   transform: translateY(-3px) scale(1.015);
 }
 
-/* 5. Overscroll Containment so Custom Rubber-Band Spring Bounce Feels Native */
+/* 5. Overscroll Containment: horizontal poster rails NEVER trap vertical mouse-wheel scrolling! */
 .atv-cinema-scroll,
 .cw-page-scroll,
 .mac-page-scroll,
 .music-main,
 .cw-side-list,
-.wa-timeline,
+.wa-timeline {
+  overscroll-behavior: contain;
+}
 .atv-rail,
 .atv-poster-rail,
 .atv-cast-rail,
 .sp-shelf {
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
 }
 
 /* ============================================================================
@@ -3016,8 +3030,12 @@ body.js-img-reveal .img-ready {
   filter: none;
 }
 .atv-studio-bar .atv-plat-btn.wordmark img {
+  height: 18px;
+  max-width: 78px;
+}
+.atv-studio-bar .atv-plat-btn.wordmark.wide img {
   height: 17px;
-  max-width: 68px;
+  max-width: 108px;
 }
 .atv-studio-bar .atv-plat-btn img.nf-logo-tpl-dark {
   filter: brightness(0) invert(1);
@@ -3320,9 +3338,9 @@ body.js-img-reveal .img-ready {
   bottom: 102px;
 }
 
-/* Solid scrolled topbar when user scrolls past Hero on Cinema (Apple TV / Netflix behavior) */
+/* Solid scrolled topbar when user scrolls past Hero on Cinema (Apple TV / Netflix behavior — 0% text bleed) */
 .atv-topbar.overlay-mode.topbar-scrolled {
-  background: color-mix(in srgb, var(--canvas) 94%, transparent);
+  background: var(--canvas);
   border-bottom: 1px solid var(--separator);
   color: var(--ink);
 }
@@ -3496,6 +3514,834 @@ body.js-img-reveal .img-ready {
   justify-content: center;
   gap: 10px;
   margin-top: 8px;
+}
+
+/* ============================================================================
+   CINEMA V2: 2-STEP NETFLIX HOVER PORTAL, CONTINUOUS FLOATING PREVIEW MODAL,
+   SPOTLIGHT QUICK PICKER, STAGGERED PLAYER SNAP & SEASONAL SNOW PHYSICS
+   ============================================================================ */
+
+/* Filter Bar Right Actions + Seasonal Toggle Pill */
+.atv-filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.atv-season-toggle {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r-full);
+  background: transparent;
+  border: 1px solid var(--separator);
+  color: var(--secondary-ink);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast), transform 220ms var(--spring-btn);
+}
+.atv-season-toggle:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.atv-season-toggle.active {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--separator));
+}
+.atv-season-toggle:active { transform: scale(0.95); }
+
+/* Mood Shelf Integrated Header Controls (replaces cluttered strip below filter bar!) */
+.atv-mood-shelf-head {
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: flex-end;
+}
+.atv-mood-inline-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  min-width: 0;
+}
+.atv-mood-strip.inline {
+  margin-top: 0;
+  padding: 0;
+  gap: 6px;
+}
+
+/* Real Physics Seasonal Overlay Canvas + Subtle Festive Top Hairline */
+.savero-seasonal-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 42;
+}
+.atv-seasonal-hero-pill {
+  align-self: flex-start;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: var(--r-full);
+  background: rgba(18, 20, 26, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #F4F7FC;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.seasonal-festive-bar {
+  position: relative;
+  height: 10px;
+  margin: -14px 0 -14px;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0.78;
+}
+.seasonal-garland-lights {
+  width: 100%;
+  height: 100%;
+  background:
+    linear-gradient(180deg, transparent 3px, color-mix(in srgb, var(--ink) 12%, transparent) 4px, transparent 5px),
+    radial-gradient(circle at 24px 5px, rgba(255, 224, 150, 0.85) 0 2px, rgba(255, 210, 120, 0.16) 4.5px, transparent 6px),
+    radial-gradient(circle at 96px 5px, rgba(235, 92, 114, 0.80) 0 2px, rgba(235, 92, 114, 0.14) 4.5px, transparent 6px),
+    radial-gradient(circle at 168px 5px, rgba(164, 226, 255, 0.78) 0 2px, rgba(164, 226, 255, 0.14) 4.5px, transparent 6px);
+  background-size: 100% 10px, 216px 10px, 216px 10px, 216px 10px;
+  background-repeat: no-repeat, repeat-x, repeat-x, repeat-x;
+}
+
+/* ============================================================================
+   2-Step Netflix Floating Hover Portal & Continuous Preview Modal (Images 2 & 5)
+   ============================================================================ */
+@keyframes nf-hover-expand {
+  0% { opacity: 0.88; transform: translate3d(0, 12px, 0) scale(0.90); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes nf-drawer-unfold {
+  0% { opacity: 0; transform: translate3d(0, -10px, 0) scaleY(0.94); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scaleY(1); }
+}
+@keyframes cw-snap-spring {
+  0% { opacity: 0; transform: translate3d(0, 18px, 0) scale(0.975); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+.cw-snap-1 { animation: cw-snap-spring 460ms var(--spring-overshoot) 40ms both; }
+.cw-snap-2 { animation: cw-snap-spring 480ms var(--spring-overshoot) 90ms both; }
+.cw-snap-3 { animation: cw-snap-spring 500ms var(--spring-overshoot) 140ms both; }
+.cw-snap-4 { animation: cw-snap-spring 520ms var(--spring-overshoot) 190ms both; }
+
+.nf-portal-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 210;
+  pointer-events: none;
+}
+.nf-portal-layer.modal-open {
+  pointer-events: auto;
+  background: rgba(7, 8, 12, 0.78);
+  overflow-y: auto;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 36px 24px 56px;
+}
+
+.nf-portal-shell {
+  position: fixed;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+  pointer-events: auto;
+  will-change: transform, opacity;
+  transform-origin: center center;
+}
+.nf-portal-shell.is-step1 {
+  transform: scale(1.035) translateY(-3px);
+  transition: transform 360ms var(--spring-overshoot), box-shadow 260ms var(--ease-apple);
+}
+.nf-portal-shell.is-step2 {
+  border-radius: 14px;
+  animation: nf-hover-expand 440ms var(--spring-overshoot) both;
+}
+.nf-portal-shell.is-modal {
+  position: relative;
+  left: auto !important;
+  top: auto !important;
+  width: min(860px, 92vw) !important;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--canvas) 95%, var(--surface));
+  box-shadow: 0 32px 92px rgba(0, 0, 0, 0.84);
+}
+
+.nf-portal-media {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #0B0C10;
+  overflow: hidden;
+  cursor: pointer;
+}
+.nf-portal-shell.is-modal .nf-portal-media {
+  cursor: default;
+}
+.nf-portal-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: 1;
+}
+.nf-portal-yt-iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: none;
+  pointer-events: none;
+  z-index: 2;
+}
+.nf-portal-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  background: linear-gradient(0deg, rgba(16, 16, 20, 0.65) 0%, transparent 46%);
+}
+.nf-portal-scrim.modal {
+  background:
+    linear-gradient(180deg, rgba(8, 8, 12, 0.42) 0%, transparent 24%),
+    linear-gradient(0deg, color-mix(in srgb, var(--canvas) 95%, var(--surface)) 0%, rgba(12, 12, 16, 0.36) 44%, transparent 78%);
+}
+
+.nf-portal-mute-btn {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 6;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(16, 17, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background var(--dur-fast), transform 220ms var(--spring-btn);
+}
+.nf-portal-mute-btn:hover { background: rgba(255, 255, 255, 0.22); transform: scale(1.06); }
+.nf-portal-mute-btn:active { transform: scale(0.92); }
+.nf-portal-shell.is-modal .nf-portal-mute-btn {
+  right: 28px;
+  bottom: 24px;
+  width: 38px;
+  height: 38px;
+}
+
+.nf-modal-close-btn {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 8;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(18, 19, 24, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background var(--dur-fast), transform 220ms var(--spring-btn);
+}
+.nf-modal-close-btn:hover { background: rgba(255, 255, 255, 0.22); transform: scale(1.08); }
+.nf-modal-close-btn:active { transform: scale(0.92); }
+
+/* Hover Step 2 Compact Metadata Drawer */
+.nf-portal-drawer {
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--surface);
+  transform-origin: top center;
+  animation: nf-drawer-unfold 340ms var(--spring-snap) both;
+}
+.nf-drawer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.nf-drawer-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.nf-play-circle {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  color: #0B0B0E;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 220ms var(--spring-btn), opacity var(--dur-fast);
+}
+.nf-play-circle:hover { transform: scale(1.08); opacity: 0.94; }
+.nf-play-circle:active { transform: scale(0.92); }
+
+.nf-circle-action {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: rgba(24, 25, 30, 0.76);
+  border: 1.5px solid rgba(255, 255, 255, 0.36);
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background var(--dur-fast), border-color var(--dur-fast), transform 220ms var(--spring-btn);
+}
+.nf-circle-action.sm { width: 34px; height: 34px; }
+.nf-circle-action.xs { width: 28px; height: 28px; }
+.nf-circle-action:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: #FFFFFF;
+  transform: scale(1.08);
+}
+.nf-circle-action:active { transform: scale(0.92); }
+[data-theme="light"] .nf-portal-drawer .nf-circle-action,
+[data-theme="light"] .nf-more-card .nf-circle-action {
+  background: color-mix(in srgb, var(--ink) 7%, var(--surface));
+  border-color: color-mix(in srgb, var(--ink) 26%, transparent);
+  color: var(--ink);
+}
+[data-theme="light"] .nf-portal-drawer .nf-play-circle {
+  background: var(--ink);
+  color: var(--canvas);
+}
+
+.nf-drawer-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--secondary-ink);
+}
+.nf-cert-box {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--ink) 38%, transparent);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.3;
+}
+.nf-hd-box {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--ink) 32%, transparent);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--secondary-ink);
+  line-height: 1.4;
+}
+.nf-meta-dur {
+  color: var(--secondary-ink);
+  font-weight: 500;
+}
+.nf-drawer-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--ink);
+  opacity: 0.9;
+}
+.nf-tag-dot { color: var(--muted-ink); }
+
+/* Image 5: Netflix Floating Preview Modal Content */
+.nf-modal-hero-lockup {
+  position: absolute;
+  left: 32px;
+  right: 84px;
+  bottom: 24px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.nf-modal-logo {
+  max-height: 76px;
+  max-width: 340px;
+  width: auto;
+  object-fit: contain;
+  object-position: left bottom;
+  filter: drop-shadow(0 4px 16px rgba(0, 0, 0, 0.8));
+}
+.nf-modal-title {
+  font-family: var(--font-display);
+  font-size: clamp(24px, 3vw, 34px);
+  font-weight: 700;
+  color: #FFFFFF;
+  line-height: 1.1;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.78);
+}
+.nf-modal-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.nf-together-cta {
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  transition: opacity var(--dur-fast), transform 220ms var(--spring-btn);
+}
+.nf-together-cta:hover { opacity: 0.92; transform: translateY(-1px); }
+.nf-together-cta:active { transform: scale(0.96); }
+
+.nf-modal-body {
+  padding: 12px 32px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+.nf-modal-info-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: 20px 32px;
+}
+.nf-modal-info-left {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.nf-modal-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+  color: var(--secondary-ink);
+}
+.nf-modal-cert-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.nf-cert-note {
+  font-size: 12.5px;
+  color: var(--secondary-ink);
+}
+.nf-modal-overview {
+  font-size: 13.5px;
+  line-height: 1.58;
+  color: var(--ink);
+  opacity: 0.92;
+}
+.nf-modal-info-right {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.nf-meta-k { color: var(--muted-ink); }
+.nf-meta-v { color: var(--ink); }
+
+.nf-modal-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.nf-modal-sec-title {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+/* Image 5: Episodes Header + Season Dropdown + Rows */
+.nf-ep-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.nf-season-select {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 6px;
+  background: var(--surface2);
+  border: 1px solid var(--glass-border);
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.nf-season-select option {
+  background: var(--surface);
+  color: var(--ink);
+}
+.nf-season-static {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--secondary-ink);
+}
+.nf-ep-subline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--secondary-ink);
+  margin-top: -4px;
+}
+.nf-ep-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--separator);
+}
+.nf-ep-row {
+  display: grid;
+  grid-template-columns: 28px 136px minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  padding: 14px 10px;
+  border-bottom: 1px solid var(--separator);
+  border-radius: 8px;
+  text-align: left;
+  transition: background var(--dur-fast), transform 220ms var(--spring-btn);
+}
+.nf-ep-row:hover { background: var(--hover-bg); }
+.nf-ep-row:active { transform: scale(0.99); }
+.nf-ep-num {
+  font-size: 17px;
+  font-weight: 500;
+  color: var(--secondary-ink);
+  text-align: center;
+}
+.nf-ep-thumb {
+  position: relative;
+  width: 136px;
+  height: 76px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface2);
+}
+.nf-ep-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.nf-ep-play-badge {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) scale(0.84);
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(16, 17, 22, 0.82);
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity var(--dur-fast), transform 240ms var(--spring-overshoot);
+}
+.nf-ep-row:hover .nf-ep-play-badge {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+.nf-ep-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.nf-ep-copy-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.nf-ep-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.nf-ep-rt {
+  font-size: 12.5px;
+  color: var(--secondary-ink);
+  flex-shrink: 0;
+}
+.nf-ep-overview {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--secondary-ink);
+}
+
+/* Movies: Authentic Netflix 3-Col More Like This Grid */
+.nf-more-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.nf-more-card {
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface2);
+  border: 1px solid var(--separator);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  transition: transform 280ms var(--spring-overshoot), border-color var(--dur-fast);
+}
+.nf-more-card:hover {
+  transform: translateY(-3px);
+  border-color: color-mix(in srgb, var(--ink) 22%, var(--separator));
+}
+.nf-more-thumb {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: #0D0E12;
+  overflow: hidden;
+}
+.nf-more-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.nf-more-play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) scale(0.84);
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(16, 17, 22, 0.82);
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity var(--dur-fast), transform 240ms var(--spring-overshoot);
+}
+.nf-more-card:hover .nf-more-play { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+.nf-more-body {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.nf-more-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.nf-more-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--secondary-ink);
+}
+.nf-more-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.nf-more-desc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted-ink);
+}
+
+/* ============================================================================
+   Image 4 Redesign: Cinematic Spotlight Deck Quick Picker ("Pilihkan Cepat")
+   ============================================================================ */
+.qp-spotlight-modal {
+  width: min(880px, 94vw);
+  padding: 22px 24px 24px;
+  gap: 14px;
+}
+.qp-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.qp-spotlight-stage {
+  position: relative;
+  width: 100%;
+  height: clamp(250px, 38vh, 340px);
+  border-radius: 14px;
+  overflow: hidden;
+  background: #0C0D12;
+  border: 1px solid var(--separator);
+}
+.qp-stage-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.qp-stage-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgba(10, 11, 15, 0.92) 0%, rgba(10, 11, 15, 0.54) 55%, transparent 100%),
+    linear-gradient(0deg, rgba(10, 11, 15, 0.88) 0%, transparent 62%);
+}
+.qp-stage-content {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  bottom: 22px;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 2;
+}
+.qp-stage-kicker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.78);
+}
+.qp-stage-kicker .nf-cert-box {
+  color: #FFFFFF;
+  border-color: rgba(255, 255, 255, 0.38);
+}
+.qp-stage-logo {
+  max-height: 58px;
+  max-width: 280px;
+  width: auto;
+  object-fit: contain;
+  object-position: left bottom;
+}
+.qp-stage-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 700;
+  color: #FFFFFF;
+  line-height: 1.12;
+}
+.qp-stage-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.48;
+  color: rgba(255, 255, 255, 0.82);
+}
+.qp-stage-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+  flex-wrap: wrap;
+}
+
+.qp-selector-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.qp-sel-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--surface2);
+  border: 1.5px solid var(--separator);
+  text-align: left;
+  transition: transform 280ms var(--spring-overshoot), border-color var(--dur-fast), background var(--dur-fast);
+}
+.qp-sel-card:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--ink) 24%, var(--separator));
+}
+.qp-sel-card.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface2));
+}
+.qp-sel-thumb {
+  position: relative;
+  width: 84px;
+  height: 48px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: #0D0E12;
+  flex-shrink: 0;
+}
+.qp-sel-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.qp-sel-num {
+  position: absolute;
+  left: 5px;
+  top: 4px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(10, 11, 15, 0.82);
+  color: #FFFFFF;
+  font-size: 10px;
+  font-weight: 700;
+}
+.qp-sel-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.qp-sel-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.qp-sel-sub {
+  font-size: 11.5px;
+  color: var(--secondary-ink);
+}
+
+@media (max-width: 760px) {
+  .nf-modal-info-grid { grid-template-columns: 1fr; }
+  .nf-more-grid { grid-template-columns: 1fr 1fr; }
+  .qp-selector-row { grid-template-columns: 1fr; }
+  .nf-ep-row { grid-template-columns: 24px 104px minmax(0, 1fr); gap: 10px; }
+  .nf-ep-thumb { width: 104px; height: 58px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

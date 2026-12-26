@@ -697,12 +697,20 @@ pub struct CinemaDanmakuRow {
     pub created_at: String,
 }
 
-/// Enriched TMDB artwork for 16:9 Netflix/GogoFlix/7Movies titled cards & hero PNG logos.
+/// Enriched TMDB artwork & Hover Step 2 metadata (age rating, runtime/seasons, genres, logo, trailer).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CinemaCardArtwork {
     pub titled_backdrop_url: Option<String>,
     pub logo_url: Option<String>,
     pub trailer_youtube_key: Option<String>,
+    #[serde(default)]
+    pub certification: Option<String>,
+    #[serde(default)]
+    pub runtime_minutes: Option<i32>,
+    #[serde(default)]
+    pub seasons_count: Option<i32>,
+    #[serde(default)]
+    pub genres: Vec<String>,
 }
 
 /// Live streaming provider latency probe snapshot for smart auto-server selection.
@@ -793,6 +801,7 @@ impl CinemaCatalogItem {
             backdrop_url: self.backdrop_url(),
             logo_url: self.logo_url.clone(),
             original_language: None,
+            certification: None,
             release_year: self.release_year,
             vote_average: self.vote_average,
             runtime_minutes: None,
@@ -843,6 +852,8 @@ pub struct CinemaTitleDetail {
     pub logo_url: Option<String>,
     #[serde(default)]
     pub original_language: Option<String>,
+    #[serde(default)]
+    pub certification: Option<String>,
     pub release_year: Option<i32>,
     pub vote_average: f64,
     pub runtime_minutes: Option<i32>,
@@ -886,12 +897,12 @@ pub struct CinemaPlatformFilter {
     pub logo_file: &'static str,
 }
 
-pub const CINEMA_PLATFORMS: [CinemaPlatformFilter; 8] = [
+pub const CINEMA_PLATFORMS: [CinemaPlatformFilter; 7] = [
     CinemaPlatformFilter {
         id: "netflix",
         label: "Netflix",
         tmdb_provider_id: 8,
-        logo_file: "platform-netflix.png",
+        logo_file: "platform-netflix.svg",
     },
     CinemaPlatformFilter {
         id: "prime",
@@ -921,13 +932,7 @@ pub const CINEMA_PLATFORMS: [CinemaPlatformFilter; 8] = [
         id: "crunchyroll",
         label: "Crunchyroll",
         tmdb_provider_id: 283,
-        logo_file: "platform-crunchyroll.png",
-    },
-    CinemaPlatformFilter {
-        id: "vidio",
-        label: "Vidio",
-        tmdb_provider_id: 489,
-        logo_file: "platform-vidio.png",
+        logo_file: "platform-crunchyroll.svg",
     },
     CinemaPlatformFilter {
         id: "viu",

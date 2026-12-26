@@ -26,10 +26,32 @@ use savero_core::models::{
     WorkShiftRecord,
 };
 use savero_core::recommendation::CinemaMoodPreset;
+use savero_core::seasonal::{SeasonalThemeKind, detect_active_season};
 use savero_core::subtitles::{
     CinemaExternalSubtitleTrack, CinemaSubtitleCue, estimate_intro_offset_sec,
 };
 use std::collections::HashMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CinemaPortalMode {
+    HoverStep1,
+    HoverStep2,
+    PreviewModal,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CinemaPortalState {
+    pub item: CinemaCatalogItem,
+    pub mode: CinemaPortalMode,
+    pub card_left: f64,
+    pub card_top: f64,
+    pub card_width: f64,
+    pub card_height: f64,
+    pub viewport_w: f64,
+    pub viewport_h: f64,
+    pub trailer_muted: bool,
+    pub hover_generation: u64,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NativeSubtitleTrack {
@@ -123,8 +145,12 @@ pub struct AppState {
     pub cinema_because_items: Signal<Vec<CinemaCatalogItem>>,
     pub card_artworks: Signal<HashMap<(CinemaMediaType, i64), CinemaCardArtwork>>,
     pub provider_health: Signal<Vec<ProviderHealth>>,
+    pub active_season: Signal<SeasonalThemeKind>,
+    pub seasonal_items: Signal<Vec<CinemaCatalogItem>>,
+    pub cinema_portal: Signal<Option<CinemaPortalState>>,
+    pub cinema_portal_gen: Signal<u64>,
 
-    // Full-Canvas Detail Page
+    // Full-Canvas / Continuous Floating Preview Modal Detail Data
     pub detail_modal: Signal<Option<CinemaTitleDetail>>,
     pub detail_related: Signal<Vec<CinemaCatalogItem>>,
     pub detail_comments: Signal<Vec<CinemaCommentRow>>,
@@ -212,6 +238,8 @@ impl AppState {
             "netflix".to_owned()
         };
         let tmdb = TmdbCinemaClient::new(&config);
+        let initial_anniv = "2026-08-26".to_owned();
+        let initial_season = Self::compute_season(&prefs, &initial_anniv);
 
         Self {
             config: Signal::new(config),
@@ -283,6 +311,10 @@ impl AppState {
             cinema_because_items: Signal::new(Vec::new()),
             card_artworks: Signal::new(HashMap::new()),
             provider_health: Signal::new(Vec::new()),
+            active_season: Signal::new(initial_season),
+            seasonal_items: Signal::new(Vec::new()),
+            cinema_portal: Signal::new(None),
+            cinema_portal_gen: Signal::new(0),
 
             detail_modal: Signal::new(None),
             detail_related: Signal::new(Vec::new()),
@@ -336,7 +368,7 @@ impl AppState {
             selected_sub_id: Signal::new(None),
             watch_together_session_id: Signal::new(None),
 
-            anniversary_date: Signal::new("2026-08-26".to_owned()),
+            anniversary_date: Signal::new(initial_anniv),
             my_mood: Signal::new("bahagia".to_owned()),
             daily_checkins: Signal::new(Vec::new()),
             gallery_memories: Signal::new(Vec::new()),
@@ -712,12 +744,118 @@ impl AppState {
         }
     }
 
-    /// Opens the Full-Canvas Cinematic Detail Page optimistically (0ms instant render, ZERO API error blocking!).
+    #[must_use]
+    pub fn compute_season(prefs: &DesktopPreferences, anniversary_date: &str) -> SeasonalThemeKind {
+        use chrono::Datelike;
+        if !prefs.seasonal_theme_enabled {
+            return SeasonalThemeKind::None;
+        }
+        if let Some(raw) = prefs.seasonal_theme_override.as_deref()
+            && !raw.trim().is_empty()
+            && !raw.eq_ignore_ascii_case("auto")
+            && let Some(parsed) = SeasonalThemeKind::from_id(raw)
+        {
+            return parsed;
+        }
+        let today = chrono::Local::now().date_naive();
+        detect_active_season(today.year(), today.month(), today.day(), anniversary_date)
+    }
+
+    /// Recomputes the active seasonal theme, pushes particle mode to the Canvas physics engine,
+    /// and hydrates holiday movies/series when needed.
+    pub fn refresh_seasonal_theme(mut self) {
+        let prefs = self.prefs.peek().clone();
+        let anniv = self.anniversary_date.peek().clone();
+        let next = Self::compute_season(&prefs, &anniv);
+        let prev = *self.active_season.peek();
+        self.active_season.set(next);
+        let mode = next.particle_mode();
+        let _ = document::eval(&format!(
+            "window.__saveroSeasonalEngine && window.__saveroSeasonalEngine.setMode('{mode}');"
+        ));
+        if next != SeasonalThemeKind::None
+            && (prev != next || self.seasonal_items.peek().is_empty())
+        {
+            let tmdb = (self.tmdb)();
+            spawn(async move {
+                if let Ok(items) = tmdb.fetch_seasonal_catalog(next).await
+                    && !items.is_empty()
+                {
+                    let enriched = tmdb.enrich_catalog_artworks(&items, 12).await;
+                    if !enriched.is_empty() {
+                        self.card_artworks.write().extend(enriched);
+                    }
+                    if *self.active_season.peek() == next {
+                        self.seasonal_items.set(items);
+                    }
+                }
+            });
+        } else if next == SeasonalThemeKind::None {
+            self.seasonal_items.set(Vec::new());
+        }
+    }
+
+    pub fn toggle_seasonal_theme(self) {
+        let mut next = (self.prefs)();
+        next.seasonal_theme_enabled = !next.seasonal_theme_enabled;
+        let enabled = next.seasonal_theme_enabled;
+        self.save_prefs(next);
+        self.refresh_seasonal_theme();
+        self.show_toast(if enabled {
+            "Tema musiman & efek salju diaktifkan"
+        } else {
+            "Tema musiman dimatikan"
+        });
+    }
+
+    /// Opens the Netflix Floating Preview Modal seamlessly — if called from Hover Step 2 for the
+    /// same title, keeps the EXACT SAME portal & live YouTube trailer running with zero reload!
     pub fn open_cinema_detail(mut self, item: CinemaCatalogItem) {
         self.cinema_search_open.set(false);
         self.active_playback.set(None);
         self.cinema_fullscreen.set(false);
-        // Instant optimistic render with cached artwork/logo if available
+
+        let same_portal = self.cinema_portal.peek().as_ref().is_some_and(|p| {
+            p.item.tmdb_id == item.tmdb_id && p.item.media_type == item.media_type
+        });
+        if same_portal {
+            let src_rect = self
+                .cinema_portal
+                .peek()
+                .as_ref()
+                .map(|p| (p.card_left, p.card_top, p.card_width, p.card_height));
+            if let Some((l, t, w, h)) = src_rect {
+                let _ = document::eval(&format!(
+                    "window.__saveroFlipCaptureRect && window.__saveroFlipCaptureRect({l:.1},{t:.1},{w:.1},{h:.1});"
+                ));
+            }
+            if let Some(p) = self.cinema_portal.write().as_mut() {
+                p.mode = CinemaPortalMode::PreviewModal;
+            }
+            let _ = document::eval(
+                "window.__saveroFlipPlay && window.__saveroFlipPlay('.nf-portal-shell.is-modal', 540);",
+            );
+        } else {
+            let next_gen = self.cinema_portal_gen.peek().wrapping_add(1);
+            self.cinema_portal_gen.set(next_gen);
+            self.cinema_portal.set(Some(CinemaPortalState {
+                item: item.clone(),
+                mode: CinemaPortalMode::PreviewModal,
+                card_left: 0.0,
+                card_top: 0.0,
+                card_width: 300.0,
+                card_height: 169.0,
+                viewport_w: 1320.0,
+                viewport_h: 820.0,
+                trailer_muted: true,
+                hover_generation: next_gen,
+            }));
+            let _ = document::eval(
+                "window.__saveroFlipPlay && window.__saveroFlipPlay('.nf-portal-shell.is-modal', 540);",
+            );
+        }
+
+        // Instant optimistic render with cached artwork/logo/certification if available
         let mut fallback = item.to_fallback_detail();
         if let Some(art) = (self.card_artworks)()
             .get(&(item.media_type, item.tmdb_id))
@@ -728,6 +866,18 @@ impl AppState {
             }
             if fallback.trailer_youtube_key.is_none() {
                 fallback.trailer_youtube_key = art.trailer_youtube_key;
+            }
+            if fallback.certification.is_none() {
+                fallback.certification = art.certification;
+            }
+            if fallback.runtime_minutes.is_none() {
+                fallback.runtime_minutes = art.runtime_minutes;
+            }
+            if fallback.total_seasons.is_none() {
+                fallback.total_seasons = art.seasons_count;
+            }
+            if fallback.genres.is_empty() {
+                fallback.genres = art.genres;
             }
         }
         self.detail_modal.set(Some(fallback));
@@ -754,6 +904,13 @@ impl AppState {
                 self.detail_comments.set(cm);
             }
         });
+    }
+
+    pub fn close_cinema_portal(mut self) {
+        let next_gen = self.cinema_portal_gen.peek().wrapping_add(1);
+        self.cinema_portal_gen.set(next_gen);
+        self.cinema_portal.set(None);
+        self.detail_modal.set(None);
     }
 
     pub fn play_couple_chime(&self) {
@@ -1212,6 +1369,9 @@ impl AppState {
             let initial_mood = (self.cinema_selected_mood)()
                 .unwrap_or_else(|| CinemaMoodPreset::from_couple_mood_slug(&self.my_mood.peek()));
             self.load_mood_catalog(initial_mood, None);
+
+            // Seasonal Theme: hydrate holiday catalog & activate Canvas physics (e.g. Christmas!)
+            self.refresh_seasonal_theme();
         });
 
         // Concurrent Streaming Provider CDN Latency Prober (shows real ms ping & recommends fastest server!)
@@ -1529,11 +1689,13 @@ impl AppState {
         self.active_sub_cues.set(Vec::new());
         self.selected_sub_id.set(None);
         self.active_playback.set(Some(item.clone()));
+        self.cinema_portal.set(None);
         self.detail_modal.set(None);
         self.cinema_search_open.set(false);
 
         let _ = document::eval(&format!(
-            "window.__saveroResetCinemaPos && window.__saveroResetCinemaPos({:.2});",
+            "window.__saveroResetCinemaPos && window.__saveroResetCinemaPos({:.2});\
+             window.__saveroFlipPlay && window.__saveroFlipPlay('.cw-player-box', 540);",
             item.start_at_seconds
         ));
 

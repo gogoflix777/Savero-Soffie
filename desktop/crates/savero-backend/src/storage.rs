@@ -38,6 +38,10 @@ pub struct DesktopPreferences {
     pub auto_skip_intro: bool,
     #[serde(default = "default_platform_id")]
     pub preferred_platform_id: String,
+    #[serde(default = "default_true")]
+    pub seasonal_theme_enabled: bool,
+    #[serde(default)]
+    pub seasonal_theme_override: Option<String>,
     #[serde(default)]
     pub subtitle_offsets: HashMap<String, f64>,
 }
@@ -56,6 +60,8 @@ impl Default for DesktopPreferences {
             auto_next_episode: true,
             auto_skip_intro: false,
             preferred_platform_id: default_platform_id(),
+            seasonal_theme_enabled: true,
+            seasonal_theme_override: None,
             subtitle_offsets: HashMap::new(),
         }
     }

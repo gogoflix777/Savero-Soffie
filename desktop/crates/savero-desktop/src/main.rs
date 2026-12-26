@@ -583,15 +583,522 @@ fn main() {
     el.scrollBy({{ left: dir * Math.max(320, el.clientWidth * 0.78), behavior: 'smooth' }});
   }};
 
-  // Toggle solid topbar surface cleanly when Cinema/Detail scrolls past top hero
+  // Global Scroll & Pointer Velocity Tracker (feeds Hover Scroll-Guard + Real Physics Snow Engine)
+  window.__saveroScrollVel = {{ vx: 0, vy: 0, lastMs: 0, railEl: null, mouseX: -999, mouseY: -999, mouseVx: 0, mouseVy: 0, lastMouseMs: 0 }};
+  var lastMainScrollTop = 0;
+  var lastMainScrollMs = 0;
+  var railScrollMap = new WeakMap();
+
   document.addEventListener('scroll', function(ev) {{
     var t = ev.target;
     if (!t || !t.classList) return;
+    var now = performance.now();
     if (t.classList.contains('atv-cinema-scroll') || t.classList.contains('atv-detail-page')) {{
+      var curTop = t.scrollTop || 0;
+      var dt = Math.max(8, now - (lastMainScrollMs || now - 16));
+      var dy = curTop - lastMainScrollTop;
+      lastMainScrollTop = curTop;
+      lastMainScrollMs = now;
+      window.__saveroScrollVel.vy = Math.max(-90, Math.min(90, (dy / dt) * 16));
+      window.__saveroScrollVel.lastMs = Date.now();
       var bar = document.querySelector('.atv-topbar.overlay-mode');
-      if (bar) bar.classList.toggle('topbar-scrolled', (t.scrollTop || 0) > 36);
+      if (bar) bar.classList.toggle('topbar-scrolled', curTop > 36);
+      if (window.__saveroSeasonalEngine && window.__saveroSeasonalEngine.onScrollImpulse) {{
+        window.__saveroSeasonalEngine.onScrollImpulse(0, dy);
+      }}
+    }} else if (t.classList.contains('atv-rail')) {{
+      var prev = railScrollMap.get(t) || {{ left: t.scrollLeft || 0, ms: now - 16 }};
+      var rdt = Math.max(8, now - prev.ms);
+      var dx = (t.scrollLeft || 0) - prev.left;
+      railScrollMap.set(t, {{ left: t.scrollLeft || 0, ms: now }});
+      window.__saveroScrollVel.vx = Math.max(-90, Math.min(90, (dx / rdt) * 16));
+      window.__saveroScrollVel.railEl = t;
+      window.__saveroScrollVel.lastMs = Date.now();
+      if (window.__saveroSeasonalEngine && window.__saveroSeasonalEngine.onScrollImpulse) {{
+        window.__saveroSeasonalEngine.onScrollImpulse(dx, 0, t);
+      }}
     }}
   }}, true);
+
+  document.addEventListener('pointermove', function(e) {{
+    var sv = window.__saveroScrollVel;
+    var now = performance.now();
+    if (sv.lastMouseMs > 0) {{
+      var dt = Math.max(8, now - sv.lastMouseMs);
+      sv.mouseVx = Math.max(-60, Math.min(60, ((e.clientX - sv.mouseX) / dt) * 16));
+      sv.mouseVy = Math.max(-60, Math.min(60, ((e.clientY - sv.mouseY) / dt) * 16));
+    }}
+    sv.mouseX = e.clientX;
+    sv.mouseY = e.clientY;
+    sv.lastMouseMs = now;
+  }}, {{ passive: true }});
+
+  // Card Rect Reader + Scroll-Guard check for 2-Step Netflix Hover Portal
+  window.__saveroCanHoverExpand = function(elId) {{
+    var sv = window.__saveroScrollVel;
+    var scrolling = sv && (Date.now() - (sv.lastMs || 0)) < 175;
+    var el = elId ? document.getElementById(elId) : null;
+    if (!el) return JSON.stringify({{ ok: false, scrolling: scrolling }});
+    var r = el.getBoundingClientRect();
+    return JSON.stringify({{
+      ok: !scrolling && r.width > 40 && r.height > 24 && r.bottom > 40 && r.top < window.innerHeight - 20,
+      scrolling: scrolling,
+      left: r.left,
+      top: r.top,
+      width: r.width,
+      height: r.height,
+      vw: window.innerWidth,
+      vh: window.innerHeight
+    }});
+  }};
+
+  // Spring Overshoot FLIP Shared-Element Morph Engine (Hover -> Modal & Card/Modal -> Player)
+  var SPRING_OVERSHOOT_EASING = 'linear(0, 0.011 1.6%, 0.044 3.4%, 0.175 6.8%, 0.722 16.5%, 0.935 21.3%, 1.036 25.1%, 1.074 28.4%, 1.079 31.8%, 1.055 37.5%, 1.008 46.2%, 0.991 53.6%, 0.990 60.4%, 1.001 74.5%, 1)';
+  window.__saveroFlipSrc = null;
+
+  window.__saveroFlipCaptureRect = function(left, top, width, height) {{
+    window.__saveroFlipSrc = {{ left: left, top: top, width: width, height: height, ts: Date.now() }};
+  }};
+
+  window.__saveroFlipCaptureEl = function(selectorOrId) {{
+    var el = document.getElementById(selectorOrId) || document.querySelector(selectorOrId);
+    if (!el) return;
+    var r = el.getBoundingClientRect();
+    if (r.width > 10 && r.height > 10) {{
+      window.__saveroFlipSrc = {{ left: r.left, top: r.top, width: r.width, height: r.height, ts: Date.now() }};
+    }}
+  }};
+
+  window.__saveroFlipPlay = function(targetSelector, durationMs) {{
+    var src = window.__saveroFlipSrc;
+    window.__saveroFlipSrc = null;
+    if (!src || (Date.now() - src.ts) > 1800) return;
+    requestAnimationFrame(function() {{
+      requestAnimationFrame(function() {{
+        var target = document.querySelector(targetSelector);
+        if (!target || !target.animate) return;
+        var dst = target.getBoundingClientRect();
+        if (dst.width < 20 || dst.height < 20) return;
+        var dx = (src.left + src.width * 0.5) - (dst.left + dst.width * 0.5);
+        var dy = (src.top + src.height * 0.5) - (dst.top + dst.height * 0.5);
+        var sx = Math.max(0.22, Math.min(2.2, src.width / dst.width));
+        var sy = Math.max(0.22, Math.min(2.2, src.height / dst.height));
+        target.animate([
+          {{ transform: 'translate3d(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px,0) scale(' + sx.toFixed(3) + ',' + sy.toFixed(3) + ')', opacity: 0.72 }},
+          {{ transform: 'translate3d(0,0,0) scale(1,1)', opacity: 1 }}
+        ], {{
+          duration: durationMs || 520,
+          easing: SPRING_OVERSHOOT_EASING,
+          fill: 'none'
+        }});
+      }});
+    }});
+  }};
+
+  window.__saveroBurstSnowAtRect = function(left, top, width) {{
+    if (window.__saveroSeasonalEngine && window.__saveroSeasonalEngine.burstAt) {{
+      window.__saveroSeasonalEngine.burstAt(left, top, width);
+    }}
+  }};
+
+  // -------------------------------------------------------------------------
+  // Real Physics Seasonal Canvas Engine (60/120fps, 0% CPU when hidden/off/in-player)
+  // Christmas: 3-layer falling snow + 1D heightfield snow piles on visible poster/row tops
+  // reacting live to scroll velocity (vy, vx), mouse wind & card hover expansion!
+  // -------------------------------------------------------------------------
+  (function initSeasonalEngine() {{
+    var mode = 'off';
+    var paused = false;
+    var raf = 0;
+    var lastTs = 0;
+    var canvas = null;
+    var ctx = null;
+    var dpr = 1;
+    var cw = 0;
+    var ch = 0;
+    var particles = [];
+    var puffs = [];
+    var surfaces = new Map();
+    var lastSurfScanMs = 0;
+    var snowSprite = null;
+
+    function ensureSprite() {{
+      if (snowSprite) return snowSprite;
+      var c = document.createElement('canvas');
+      c.width = 24; c.height = 24;
+      var g = c.getContext('2d');
+      var grad = g.createRadialGradient(12, 12, 1, 12, 12, 11);
+      grad.addColorStop(0, 'rgba(255,255,255,0.96)');
+      grad.addColorStop(0.55, 'rgba(236,246,255,0.68)');
+      grad.addColorStop(1, 'rgba(220,238,255,0)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 24, 24);
+      snowSprite = c;
+      return c;
+    }}
+
+    function ensureCanvas() {{
+      if (canvas && document.contains(canvas)) return true;
+      if (!document.body) return false;
+      canvas = document.getElementById('savero-seasonal-canvas');
+      if (!canvas) {{
+        canvas = document.createElement('canvas');
+        canvas.id = 'savero-seasonal-canvas';
+        canvas.className = 'savero-seasonal-canvas';
+        document.body.appendChild(canvas);
+      }}
+      ctx = canvas.getContext('2d');
+      resizeCanvas();
+      return !!ctx;
+    }}
+
+    function resizeCanvas() {{
+      if (!canvas) return;
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      cw = window.innerWidth || 1280;
+      ch = window.innerHeight || 720;
+      canvas.width = Math.floor(cw * dpr);
+      canvas.height = Math.floor(ch * dpr);
+      canvas.style.width = cw + 'px';
+      canvas.style.height = ch + 'px';
+      if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }}
+    window.addEventListener('resize', resizeCanvas, {{ passive: true }});
+
+    function spawnParticle(randomY) {{
+      var depth = Math.random();
+      var r = mode === 'snow' ? (1.1 + depth * 2.2) : (mode === 'lanterns' ? (6 + depth * 6) : (2.2 + depth * 4.2));
+      var x = Math.random() * (cw || 1280);
+      var y = randomY ? Math.random() * (ch || 720) : (mode === 'lanterns' || mode === 'embers' ? (ch + 16) : -14);
+      var baseVy = mode === 'snow' ? (22 + depth * 52) :
+                   mode === 'lanterns' ? -(16 + depth * 28) :
+                   mode === 'embers' ? -(22 + depth * 44) :
+                   mode === 'stars' ? (8 + depth * 16) :
+                   mode === 'fireworks' ? (18 + depth * 40) : (26 + depth * 46);
+      var palette = mode === 'petals' ? ['#FFB7C5', '#FF8DA6', '#FFD6E0'] :
+                    mode === 'ribbons' ? ['#E53935', '#FFFFFF', '#FF6F60'] :
+                    mode === 'confetti' ? ['#EB5C72', '#FFD166', '#FFFFFF', '#7BDFF2'] :
+                    mode === 'lanterns' ? ['#FF6B35', '#FFB627', '#E63946'] :
+                    mode === 'stars' ? ['#FFE599', '#FFF8DC', '#DAA256'] :
+                    mode === 'embers' ? ['#FF7B00', '#FFB703', '#E85D04'] :
+                    mode === 'fireworks' ? ['#FFD166', '#FFF3B0', '#7BDFF2', '#FF8FA3'] : ['#FFFFFF'];
+      return {{
+        x: x, y: y,
+        vx: (Math.random() - 0.5) * 18,
+        vy: baseVy,
+        r: r,
+        depth: depth,
+        phase: Math.random() * Math.PI * 2,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 2.4,
+        alpha: 0.24 + depth * 0.52,
+        color: palette[Math.floor(Math.random() * palette.length)]
+      }};
+    }}
+
+    function seedParticles() {{
+      particles = [];
+      puffs = [];
+      surfaces.clear();
+      var count = mode === 'snow' ? 115 : (mode === 'lanterns' ? 28 : 58);
+      for (var i = 0; i < count; i++) particles.push(spawnParticle(true));
+    }}
+
+    function scanSnowSurfaces() {{
+      if (mode !== 'snow') return;
+      var root = document.querySelector('.atv-cinema-scroll');
+      if (!root) {{ surfaces.clear(); return; }}
+      var els = root.querySelectorAll('.atv-16x9-media, .atv-cw-media, .atv-studio-bar, .atv-hero-thumbs');
+      var alive = new Set();
+      for (var i = 0; i < els.length; i++) {{
+        var el = els[i];
+        var r = el.getBoundingClientRect();
+        if (r.width < 48 || r.bottom < 56 || r.top > ch - 12 || r.right < 0 || r.left > cw) continue;
+        alive.add(el);
+        var entry = surfaces.get(el);
+        if (!entry) {{
+          // Pre-seed gentle festive snow ridge (1.4–3.2px) so Christmas snow piles feel immediately alive!
+          var bins = new Float32Array(12);
+          for (var b = 0; b < 12; b++) {{
+            var edge = Math.sin((b + 0.5) / 12 * Math.PI);
+            bins[b] = (2.2 + Math.random() * 2.6) * edge;
+          }}
+          entry = {{ bins: bins, left: r.left, top: r.top, width: r.width, rail: el.closest('.atv-rail') }};
+          surfaces.set(el, entry);
+        }} else {{
+          entry.left = r.left;
+          entry.top = r.top;
+          entry.width = r.width;
+        }}
+      }}
+      surfaces.forEach(function(_, k) {{
+        if (!alive.has(k)) surfaces.delete(k);
+      }});
+    }}
+
+    function dislodgeFromSurface(entry, strengthX, strengthY, focusX) {{
+      var bins = entry.bins;
+      var binW = entry.width / bins.length;
+      for (var b = 0; b < bins.length; b++) {{
+        if (bins[b] < 0.35) continue;
+        var bx = entry.left + (b + 0.5) * binW;
+        if (typeof focusX === 'number' && Math.abs(bx - focusX) > 130) continue;
+        var take = Math.min(bins[b], 0.55 + Math.random() * 1.35);
+        bins[b] = Math.max(0, bins[b] - take);
+        if (puffs.length < 180) {{
+          puffs.push({{
+            x: bx + (Math.random() - 0.5) * binW * 0.6,
+            y: entry.top - bins[b] - 1,
+            vx: strengthX + (Math.random() - 0.5) * 52,
+            vy: strengthY - 22 - Math.random() * 48,
+            r: 1.4 + Math.random() * 2.2,
+            life: 0.75 + Math.random() * 0.55,
+            maxLife: 1.3
+          }});
+        }}
+      }}
+    }}
+
+    function onScrollImpulse(dx, dy, railEl) {{
+      if (mode !== 'snow' || paused) return;
+      var speed = Math.hypot(dx, dy);
+      if (speed < 7) return;
+      var shearX = Math.max(-140, Math.min(140, -dx * 2.1));
+      var shearY = Math.max(-95, Math.min(40, -Math.abs(dy) * 1.45));
+      surfaces.forEach(function(entry) {{
+        if (railEl && entry.rail !== railEl) return;
+        if (speed > 14 || Math.random() < 0.38) {{
+          dislodgeFromSurface(entry, shearX, shearY, null);
+        }}
+      }});
+    }}
+
+    function burstAt(left, top, width) {{
+      if (mode !== 'snow' || paused) return;
+      var count = 16;
+      for (var i = 0; i < count && puffs.length < 200; i++) {{
+        var frac = i / count;
+        puffs.push({{
+          x: left + frac * width,
+          y: top - 2,
+          vx: (frac - 0.5) * 130 + (Math.random() - 0.5) * 35,
+          vy: -42 - Math.random() * 68,
+          r: 1.5 + Math.random() * 2.3,
+          life: 0.85 + Math.random() * 0.45,
+          maxLife: 1.3
+        }});
+      }}
+    }}
+
+    function step(ts) {{
+      if (mode === 'off' || paused || document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {{
+        raf = 0;
+        if (ctx) ctx.clearRect(0, 0, cw, ch);
+        return;
+      }}
+      var dt = lastTs ? Math.min(0.036, (ts - lastTs) / 1000.0) : 0.016;
+      lastTs = ts;
+      if (!ensureCanvas()) {{ raf = requestAnimationFrame(step); return; }}
+
+      ctx.clearRect(0, 0, cw, ch);
+
+      var sv = window.__saveroScrollVel || {{}};
+      var scrollAge = Date.now() - (sv.lastMs || 0);
+      var windX = scrollAge < 220 ? (-sv.vx * 1.8) : 0;
+      var windY = scrollAge < 220 ? (-sv.vy * 1.4) : 0;
+      var mouseActive = (Date.now() - (sv.lastMouseMs || 0)) < 200;
+      var mx = sv.mouseX || -999;
+      var my = sv.mouseY || -999;
+      var mvx = mouseActive ? (sv.mouseVx || 0) : 0;
+      var mvy = mouseActive ? (sv.mouseVy || 0) : 0;
+
+      if (mode === 'snow') {{
+        var now = performance.now();
+        if (now - lastSurfScanMs > (scrollAge < 260 ? 55 : 260)) {{
+          lastSurfScanMs = now;
+          scanSnowSurfaces();
+        }}
+        var sprite = ensureSprite();
+
+        // 1. Update & render falling snow with scroll + cursor wind physics & surface landing!
+        for (var i = 0; i < particles.length; i++) {{
+          var p = particles[i];
+          var sway = Math.sin(ts * 0.0012 + p.phase) * (12 + p.depth * 14);
+          var dxM = p.x - mx;
+          var dyM = p.y - my;
+          var distSq = dxM * dxM + dyM * dyM;
+          if (distSq < 11000 && distSq > 1) {{
+            var push = (1 - Math.sqrt(distSq) / 105) * (1.2 + Math.hypot(mvx, mvy) * 0.25);
+            p.vx += (dxM / Math.sqrt(distSq)) * push * 26 * dt + mvx * 1.4 * dt;
+            p.vy += mvy * 0.9 * dt;
+          }}
+          p.vx += (sway + windX * (0.4 + p.depth * 0.7) - p.vx) * 2.2 * dt;
+          p.vy += ((24 + p.depth * 56) + windY * 0.35 - p.vy) * 2.0 * dt;
+          var prevY = p.y;
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+
+          // Check landing on visible card/row snow ridges
+          var landed = false;
+          if (p.depth > 0.32 && p.vy > 10 && scrollAge > 160) {{
+            surfaces.forEach(function(entry) {{
+              if (landed) return;
+              if (p.x >= entry.left + 4 && p.x <= entry.left + entry.width - 4 && prevY <= entry.top + 3 && p.y >= entry.top - 2) {{
+                var idx = Math.floor(((p.x - entry.left) / entry.width) * entry.bins.length);
+                idx = Math.max(0, Math.min(entry.bins.length - 1, idx));
+                if (entry.bins[idx] < 6.4) {{
+                  entry.bins[idx] = Math.min(6.4, entry.bins[idx] + 0.34);
+                  if (idx > 0) entry.bins[idx - 1] = Math.min(6.4, entry.bins[idx - 1] + 0.14);
+                  if (idx < entry.bins.length - 1) entry.bins[idx + 1] = Math.min(6.4, entry.bins[idx + 1] + 0.14);
+                  landed = true;
+                }}
+              }}
+            }});
+          }}
+          if (landed || p.y > ch + 18 || p.x < -28 || p.x > cw + 28) {{
+            particles[i] = spawnParticle(false);
+            continue;
+          }}
+          ctx.globalAlpha = p.alpha;
+          var sz = p.r * 2.6;
+          ctx.drawImage(sprite, p.x - sz * 0.5, p.y - sz * 0.5, sz, sz);
+        }}
+
+        // 2. Render realistic soft 1D snow piles along top edges of visible Cinema cards & Studio bar!
+        ctx.globalAlpha = 1;
+        surfaces.forEach(function(entry) {{
+          if (mouseActive && Math.abs(my - entry.top) < 36 && mx >= entry.left - 18 && mx <= entry.left + entry.width + 18 && Math.hypot(mvx, mvy) > 6) {{
+            dislodgeFromSurface(entry, mvx * 2.4, -Math.abs(mvy) * 1.2 - 18, mx);
+          }}
+          var bins = entry.bins;
+          var n = bins.length;
+          var hasSnow = false;
+          for (var b = 0; b < n; b++) {{
+            if (bins[b] > 0.25) {{ hasSnow = true; break; }}
+          }}
+          if (!hasSnow) return;
+          var stepW = (entry.width - 14) / (n - 1);
+          var x0 = entry.left + 7;
+          var yBase = entry.top + 1.2;
+          ctx.beginPath();
+          ctx.moveTo(x0, yBase);
+          for (var k = 0; k < n; k++) {{
+            var xk = x0 + k * stepW;
+            var yk = yBase - bins[k];
+            if (k === 0) {{
+              ctx.lineTo(xk, yk);
+            }} else {{
+              var prevX = x0 + (k - 1) * stepW;
+              var prevY = yBase - bins[k - 1];
+              ctx.quadraticCurveTo(prevX, prevY, (prevX + xk) * 0.5, (prevY + yk) * 0.5);
+            }}
+          }}
+          ctx.lineTo(x0 + (n - 1) * stepW, yBase);
+          ctx.closePath();
+          var g = ctx.createLinearGradient(0, yBase - 8, 0, yBase + 1.5);
+          g.addColorStop(0, 'rgba(255,255,255,0.95)');
+          g.addColorStop(0.75, 'rgba(226,240,255,0.82)');
+          g.addColorStop(1, 'rgba(175,205,235,0.42)');
+          ctx.fillStyle = g;
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(160,192,226,0.34)';
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+        }});
+
+        // 3. Render dislodged snow puffs with gravity + air drag
+        for (var j = puffs.length - 1; j >= 0; j--) {{
+          var pf = puffs[j];
+          pf.life -= dt;
+          if (pf.life <= 0) {{ puffs.splice(j, 1); continue; }}
+          pf.vx *= (1 - 1.4 * dt);
+          pf.vy += 120 * dt;
+          pf.x += pf.vx * dt;
+          pf.y += pf.vy * dt;
+          ctx.globalAlpha = Math.max(0, (pf.life / pf.maxLife) * 0.85);
+          var psz = pf.r * 2.4;
+          ctx.drawImage(sprite, pf.x - psz * 0.5, pf.y - psz * 0.5, psz, psz);
+        }}
+        ctx.globalAlpha = 1;
+      }} else {{
+        // Other 7 Celebrations (fireworks, lanterns, petals, stars, ribbons, confetti, embers)
+        for (var q = 0; q < particles.length; q++) {{
+          var pt = particles[q];
+          var sway2 = Math.sin(ts * 0.0016 + pt.phase) * 18;
+          pt.x += (pt.vx + sway2 + windX * 0.5) * dt;
+          pt.y += (pt.vy + windY * 0.25) * dt;
+          pt.rot += pt.vrot * dt;
+          var out = (pt.vy > 0 && pt.y > ch + 22) || (pt.vy < 0 && pt.y < -26) || pt.x < -30 || pt.x > cw + 30;
+          if (out) {{
+            particles[q] = spawnParticle(false);
+            continue;
+          }}
+          ctx.save();
+          ctx.translate(pt.x, pt.y);
+          ctx.rotate(pt.rot);
+          ctx.globalAlpha = mode === 'stars' ? (pt.alpha * (0.55 + 0.45 * Math.sin(ts * 0.004 + pt.phase))) : pt.alpha;
+          ctx.fillStyle = pt.color;
+          if (mode === 'lanterns') {{
+            ctx.beginPath();
+            ctx.roundRect(-pt.r * 0.55, -pt.r * 0.72, pt.r * 1.1, pt.r * 1.44, pt.r * 0.35);
+            ctx.fill();
+          }} else if (mode === 'petals' || mode === 'ribbons' || mode === 'confetti') {{
+            ctx.beginPath();
+            ctx.ellipse(0, 0, pt.r * 1.25, pt.r * 0.58, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }} else {{
+            ctx.beginPath();
+            ctx.arc(0, 0, pt.r * 0.72, 0, Math.PI * 2);
+            ctx.fill();
+          }}
+          ctx.restore();
+        }}
+      }}
+      raf = requestAnimationFrame(step);
+    }}
+
+    function syncLoop() {{
+      var active = mode !== 'off' && !paused && !document.hidden;
+      if (active) {{
+        if (!raf) {{
+          lastTs = 0;
+          raf = requestAnimationFrame(step);
+        }}
+      }} else if (raf) {{
+        cancelAnimationFrame(raf);
+        raf = 0;
+        if (ctx) ctx.clearRect(0, 0, cw, ch);
+      }}
+    }}
+
+    document.addEventListener('visibilitychange', syncLoop, {{ passive: true }});
+
+    window.__saveroSeasonalEngine = {{
+      setMode: function(nextMode) {{
+        var m = String(nextMode || 'off');
+        if (m === mode) {{ syncLoop(); return; }}
+        mode = m;
+        if (mode !== 'off') {{
+          ensureCanvas();
+          seedParticles();
+          if (mode === 'snow') setTimeout(scanSnowSurfaces, 140);
+        }} else if (ctx) {{
+          ctx.clearRect(0, 0, cw, ch);
+          surfaces.clear();
+          particles = [];
+          puffs = [];
+        }}
+        syncLoop();
+      }},
+      setPaused: function(p) {{
+        paused = !!p;
+        if (paused && ctx) ctx.clearRect(0, 0, cw, ch);
+        syncLoop();
+      }},
+      onScrollImpulse: onScrollImpulse,
+      burstAt: burstAt
+    }};
+  }})();
 
   // Subtle Netflix-inspired warm couple chime (Web Audio API, zero external assets)
   window.__saveroPlayCoupleChime = function() {{
@@ -2192,7 +2699,88 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
 })();
 "#;
 
-/// Recursively attaches our subframe video bridge to a WebView2 iframe and any nested child iframes.
+/// Clean YouTube Trailer Subframe Cleaner injected via WebView2 `ICoreWebView2Frame2::ExecuteScript`.
+/// Strips 100% of YouTube overlays (title, channel, pause overlay, watermark, watch-on-YT, endscreen,
+/// spinner) and notifies parent ONLY when `<video>` is genuinely playing (`readyState >= 3 && currentTime >= 0.18`),
+/// eliminating black-screen loading flashes and leaked YouTube UI on Hover Step 2 & Preview Modal!
+#[cfg(target_os = "windows")]
+const SAVERO_YT_TRAILER_CLEANER_JS: &str = r#"
+(function() {
+  if (window.__saveroYtCleanerInstalled) return;
+  try {
+    var h = (location.hostname || '').toLowerCase();
+    var p = (location.pathname || '').toLowerCase();
+    if ((h.indexOf('youtube.com') === -1 && h.indexOf('youtube-nocookie.com') === -1) || p.indexOf('/embed/') !== 0) {
+      return;
+    }
+  } catch (e) { return; }
+  window.__saveroYtCleanerInstalled = true;
+
+  function injectCleanCss() {
+    if (document.getElementById('savero-yt-clean-css')) return;
+    var st = document.createElement('style');
+    st.id = 'savero-yt-clean-css';
+    st.textContent = [
+      'html, body, #player, .html5-video-player, .html5-video-container { background: transparent !important; overflow: hidden !important; }',
+      'video.html5-main-video { object-fit: cover !important; width: 100% !important; height: 100% !important; left: 0 !important; top: 0 !important; }',
+      '.ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom,',
+      '.ytp-watermark, .ytp-youtube-button, .ytp-pause-overlay, .ytp-pause-overlay-container,',
+      '.ytp-ce-element, .ytp-endscreen-content, .ytp-spinner, .ytp-bezel, .ytp-bezel-text-wrapper,',
+      '.ytp-title, .ytp-title-channel, .ytp-show-cards-title, .ytp-cued-thumbnail-overlay,',
+      '.ytp-large-play-button, .iv-branding, .annotation, .ytp-impression-link,',
+      '.ytp-cards-teaser, .ytp-paid-content-overlay, .ytp-suggested-action, .ytp-watch-later-button,',
+      '.ytp-share-button, .ytp-overflow-button, .ytp-copylink-button, .ytp-contextmenu {',
+      '  display: none !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important;',
+      '}'
+    ].join('\n');
+    (document.head || document.documentElement).appendChild(st);
+  }
+  injectCleanCss();
+
+  var reported = false;
+  var tries = 0;
+
+  function checkPlaying() {
+    injectCleanCss();
+    var v = document.querySelector('video');
+    if (v) {
+      if (v.paused && tries < 18) {
+        try { v.play().catch(function(){}); } catch (e) {}
+      }
+      if (!reported && v.readyState >= 3 && !v.paused && v.currentTime >= 0.16) {
+        reported = true;
+        try { window.parent.postMessage({ __saveroYtPlaying: true, t: v.currentTime }, '*'); } catch (e) {}
+        return;
+      }
+    }
+    tries++;
+    if (!reported && tries < 60) {
+      setTimeout(checkPlaying, 120);
+    }
+  }
+  setTimeout(checkPlaying, 120);
+
+  window.addEventListener('message', function(ev) {
+    var d = ev.data;
+    if (!d || typeof d !== 'object' || !d.__saveroYtCmd) return;
+    var v = document.querySelector('video');
+    if (!v) return;
+    if (d.__saveroYtCmd === 'mute') {
+      v.muted = true;
+    } else if (d.__saveroYtCmd === 'unMute') {
+      v.muted = false;
+      if (v.volume < 0.2) v.volume = 0.85;
+    } else if (d.__saveroYtCmd === 'pauseVideo') {
+      v.pause();
+    } else if (d.__saveroYtCmd === 'playVideo') {
+      v.play().catch(function(){});
+    }
+  });
+})();
+"#;
+
+/// Recursively attaches our subframe video bridge & YouTube trailer cleaner to a WebView2 iframe
+/// and any nested child iframes.
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
 unsafe fn attach_subframe_video_bridge(
@@ -2209,9 +2797,11 @@ unsafe fn attach_subframe_video_bridge(
                 && let Ok(f2) = f.cast::<ICoreWebView2Frame2>()
             {
                 let js = HSTRING::from(SAVERO_SUBFRAME_VIDEO_BRIDGE_JS);
+                let yt_js = HSTRING::from(SAVERO_YT_TRAILER_CLEANER_JS);
                 // SAFETY: `f2` is a live WebView2 subframe on the UI thread.
                 unsafe {
                     let _ = f2.ExecuteScript(&js, None);
+                    let _ = f2.ExecuteScript(&yt_js, None);
                 }
             }
             Ok(())
@@ -2220,7 +2810,9 @@ unsafe fn attach_subframe_video_bridge(
         unsafe {
             let _ = frame2.add_DOMContentLoaded(&dom_handler, &mut dom_tok);
             let js = HSTRING::from(SAVERO_SUBFRAME_VIDEO_BRIDGE_JS);
+            let yt_js = HSTRING::from(SAVERO_YT_TRAILER_CLEANER_JS);
             let _ = frame2.ExecuteScript(&js, None);
+            let _ = frame2.ExecuteScript(&yt_js, None);
         }
     }
 

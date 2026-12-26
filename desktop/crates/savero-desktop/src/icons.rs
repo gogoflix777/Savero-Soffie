@@ -97,6 +97,8 @@ pub const ICON_ROTATE_CCW: &str =
     r#"<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>"#;
 pub const ICON_CHEVRON_LEFT: &str = r#"<polyline points="15 18 9 12 15 6"/>"#;
 pub const ICON_CHEVRON_RIGHT: &str = r#"<polyline points="9 18 15 12 9 6"/>"#;
+pub const ICON_CHEVRON_DOWN: &str = r#"<polyline points="6 9 12 15 18 9"/>"#;
+pub const ICON_SNOWFLAKE: &str = r#"<line x1="12" y1="2" x2="12" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/><line x1="19.07" y1="4.93" x2="4.93" y2="19.07"/><polyline points="9 4 12 7 15 4"/><polyline points="9 20 12 17 15 20"/><polyline points="4 9 7 12 4 15"/><polyline points="20 9 17 12 20 15"/>"#;
 pub const ICON_DANMAKU: &str = r#"<rect x="2" y="4" width="20" height="16" rx="3"/><line x1="6" y1="9" x2="13" y2="9"/><line x1="11" y1="14" x2="18" y2="14"/>"#;
 pub const ICON_QUALITY: &str = r#"<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 9v6M11 9v6M7 12h4M15 9h2a2 2 0 0 1 0 6h-2V9z"/>"#;
 pub const ICON_EXPAND: &str = r#"<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>"#;

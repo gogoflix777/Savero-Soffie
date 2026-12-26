@@ -8,5 +8,6 @@ pub mod hls_audio;
 pub mod media_segments;
 pub mod models;
 pub mod recommendation;
+pub mod seasonal;
 pub mod subtitles;
 pub mod theme;

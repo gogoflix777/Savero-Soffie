@@ -55,6 +55,20 @@ pub fn DesktopShell() -> Element {
         && !settings_open
         && !chat_drawer_open;
 
+    // Keep Real Physics Seasonal Canvas synced & paused at 0% CPU outside Cinema Browse or in Player!
+    use_effect(move || {
+        let season = (state.active_season)();
+        let tab = (state.active_tab)();
+        let in_player = (state.active_playback)().is_some() && !(state.cinema_pip_mode)();
+        let busy_overlay = (state.cinema_search_open)() || (state.settings_open)();
+        let mode = season.particle_mode();
+        let should_pause = tab != DesktopTab::Cinema || in_player || busy_overlay;
+        let _ = document::eval(&format!(
+            "if (window.__saveroSeasonalEngine) {{ window.__saveroSeasonalEngine.setMode('{mode}'); window.__saveroSeasonalEngine.setPaused({}); }}",
+            if should_pause { "true" } else { "false" }
+        ));
+    });
+
     // Keep global HTML5 <audio> synced with reactive Music state
     use_effect(move || {
         let track = (state.current_track)();
@@ -216,7 +230,7 @@ pub fn DesktopShell() -> Element {
                         title: "Savero & Soffie · Beranda Cinema",
                         onmousedown: move |ev| ev.stop_propagation(),
                         onclick: move |_| {
-                            state.detail_modal.set(None);
+                            state.close_cinema_portal();
                             state.active_playback.set(None);
                             state.cinema_search_open.set(false);
                             switch_tab(DesktopTab::Cinema);

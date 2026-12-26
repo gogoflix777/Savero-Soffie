@@ -13,6 +13,7 @@ use savero_core::models::{
     CinemaPlaybackItem, CinemaTitleDetail, EmbedProviderId, ProviderHealth, resolve_tmdb_image,
 };
 use savero_core::recommendation::CinemaMoodPreset;
+use savero_core::seasonal::SeasonalThemeKind;
 use savero_core::subtitles::{CinemaExternalSubtitleTrack, CinemaSubtitleCue, parse_subtitles};
 use serde::Deserialize;
 use serde_json::Value;
@@ -259,6 +260,77 @@ impl TmdbCinemaClient {
         }
     }
 
+    /// Discovers curated holiday Movies & TV Series matching an active `SeasonalThemeKind`
+    /// (e.g. Christmas keyword `207317` for festive Hero & `"Spesial Natal Berdua"` shelf).
+    pub async fn fetch_seasonal_catalog(
+        &self,
+        season: SeasonalThemeKind,
+    ) -> BackendResult<Vec<CinemaCatalogItem>> {
+        if season == SeasonalThemeKind::None {
+            return Ok(Vec::new());
+        }
+        let mut mv_params: Vec<(&str, &str)> = vec![
+            ("sort_by", "popularity.desc"),
+            ("vote_count.gte", "50"),
+            ("vote_average.gte", "6.2"),
+        ];
+        let mut tv_params: Vec<(&str, &str)> = vec![
+            ("sort_by", "popularity.desc"),
+            ("vote_count.gte", "35"),
+            ("vote_average.gte", "6.4"),
+        ];
+        if let Some(kw) = season.tmdb_keyword_id() {
+            mv_params.push(("with_keywords", kw));
+            tv_params.push(("with_keywords", kw));
+        } else {
+            mv_params.push(("with_genres", season.tmdb_genre_fallback()));
+            tv_params.push(("with_genres", season.tmdb_genre_fallback()));
+        }
+        if let Some(lang) = season.tmdb_original_language() {
+            mv_params.push(("with_original_language", lang));
+            tv_params.push(("with_original_language", lang));
+        }
+
+        let (mv_res, tv_res) = tokio::join!(
+            self.get_tmdb("discover/movie", &mv_params),
+            self.get_tmdb("discover/tv", &tv_params),
+        );
+        let mv = mv_res
+            .map(|j| parse_tmdb_list(&j, Some(CinemaMediaType::Movie)))
+            .unwrap_or_default();
+        let tv = tv_res
+            .map(|j| parse_tmdb_list(&j, Some(CinemaMediaType::Tv)))
+            .unwrap_or_default();
+
+        let mut mixed = Vec::with_capacity(18);
+        for idx in 0..10 {
+            if let Some(m) = mv.get(idx) {
+                mixed.push(m.clone());
+            }
+            if let Some(t) = tv.get(idx) {
+                mixed.push(t.clone());
+            }
+        }
+        // Fallback to broad holiday genres if keyword query returned too few results
+        if mixed.len() < 4 && season.tmdb_keyword_id().is_some() {
+            let fallback_params = [
+                ("with_genres", season.tmdb_genre_fallback()),
+                ("sort_by", "popularity.desc"),
+                ("vote_count.gte", "100"),
+                ("vote_average.gte", "6.8"),
+            ];
+            if let Ok(j) = self.get_tmdb("discover/movie", &fallback_params).await {
+                for item in parse_tmdb_list(&j, Some(CinemaMediaType::Movie)) {
+                    if !mixed.iter().any(|x| x.tmdb_id == item.tmdb_id) {
+                        mixed.push(item);
+                    }
+                }
+            }
+        }
+        mixed.truncate(16);
+        Ok(mixed)
+    }
+
     pub async fn search_multi(&self, query: &str) -> BackendResult<Vec<CinemaCatalogItem>> {
         let q = query.trim();
         if q.is_empty() {
@@ -288,21 +360,56 @@ impl TmdbCinemaClient {
         } else {
             "tv"
         };
+        let append = if media_type == CinemaMediaType::Movie {
+            "images,videos,release_dates"
+        } else {
+            "images,videos,content_ratings"
+        };
         let json = self
             .get_tmdb(
                 &format!("{kind}/{tmdb_id}"),
                 &[
-                    ("append_to_response", "images,videos"),
+                    ("append_to_response", append),
                     ("include_image_language", "en,id,null"),
                 ],
             )
             .await
             .ok()?;
 
+        let runtime_minutes = json
+            .get("runtime")
+            .and_then(|v| v.as_i64())
+            .map(|r| r as i32)
+            .or_else(|| {
+                json.get("episode_run_time")
+                    .and_then(|a| a.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|v| v.as_i64())
+                    .map(|r| r as i32)
+            });
+        let seasons_count = json
+            .get("number_of_seasons")
+            .and_then(|v| v.as_i64())
+            .map(|n| n as i32);
+        let genres = json
+            .get("genres")
+            .and_then(|a| a.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|g| g.get("name").and_then(|n| n.as_str()).map(str::to_owned))
+                    .take(4)
+                    .collect()
+            })
+            .unwrap_or_default();
+
         let art = CinemaCardArtwork {
             titled_backdrop_url: extract_titled_backdrop(&json),
             logo_url: extract_best_logo(&json),
             trailer_youtube_key: extract_youtube_trailer_key(&json),
+            certification: extract_certification(&json, media_type),
+            runtime_minutes,
+            seasons_count,
+            genres,
         };
         self.artwork_cache
             .write()
@@ -386,11 +493,18 @@ impl TmdbCinemaClient {
             "movie"
         };
 
+        let primary_append = if primary_kind == "movie" {
+            "credits,videos,external_ids,recommendations,similar,images,release_dates"
+        } else {
+            "credits,videos,external_ids,recommendations,similar,images,content_ratings"
+        };
+        let fallback_append = if fallback_kind == "movie" {
+            "credits,videos,external_ids,recommendations,similar,images,release_dates"
+        } else {
+            "credits,videos,external_ids,recommendations,similar,images,content_ratings"
+        };
         let params = [
-            (
-                "append_to_response",
-                "credits,videos,external_ids,recommendations,similar,images",
-            ),
+            ("append_to_response", primary_append),
             ("include_image_language", "en,id,null"),
         ];
 
@@ -405,8 +519,12 @@ impl TmdbCinemaClient {
                 } else {
                     CinemaMediaType::Tv
                 };
+                let alt_params = [
+                    ("append_to_response", fallback_append),
+                    ("include_image_language", "en,id,null"),
+                ];
                 let alt_json = self
-                    .get_tmdb(&format!("{fallback_kind}/{tmdb_id}"), &params)
+                    .get_tmdb(&format!("{fallback_kind}/{tmdb_id}"), &alt_params)
                     .await?;
                 (alt_type, alt_json)
             }
@@ -461,7 +579,7 @@ impl TmdbCinemaClient {
                     .and_then(|v| v.as_i64())
                     .map(|r| r as i32)
             });
-        let genres = json
+        let genres: Vec<String> = json
             .get("genres")
             .and_then(|a| a.as_array())
             .map(|arr| {
@@ -506,21 +624,26 @@ impl TmdbCinemaClient {
             .unwrap_or_default();
 
         let trailer_youtube_key = extract_youtube_trailer_key(&json);
+        let certification = extract_certification(&json, resolved_type);
+        let total_seasons = json
+            .get("number_of_seasons")
+            .and_then(|v| v.as_i64())
+            .map(|n| n as i32);
 
-        // Cache artwork immediately for reuse across rows & Pause Screen
+        // Cache artwork & Hover Step 2 metadata immediately for reuse across rows & Pause Screen
         self.artwork_cache.write().await.insert(
             (resolved_type, tmdb_id),
             CinemaCardArtwork {
                 titled_backdrop_url,
                 logo_url: logo_url.clone(),
                 trailer_youtube_key: trailer_youtube_key.clone(),
+                certification: certification.clone(),
+                runtime_minutes,
+                seasons_count: total_seasons,
+                genres: genres.clone(),
             },
         );
 
-        let total_seasons = json
-            .get("number_of_seasons")
-            .and_then(|v| v.as_i64())
-            .map(|n| n as i32);
         let total_episodes = json
             .get("number_of_episodes")
             .and_then(|v| v.as_i64())
@@ -574,6 +697,7 @@ impl TmdbCinemaClient {
                 backdrop_url,
                 logo_url,
                 original_language,
+                certification,
                 release_year,
                 vote_average,
                 runtime_minutes,
@@ -836,6 +960,69 @@ impl TmdbCinemaClient {
             .find_map(|entry| entry.get("myanimelist").and_then(Value::as_i64))?;
         self.mal_id_cache.write().await.insert(tmdb_id, mal_id);
         Some(mal_id)
+    }
+}
+
+/// Extracts age certification (`13+`, `16+`, `18+`, `PG-13`, `TV-MA`, etc.),
+/// prioritizing Indonesia (`ID`) -> US -> first non-empty region.
+fn extract_certification(json: &Value, media_type: CinemaMediaType) -> Option<String> {
+    if media_type == CinemaMediaType::Movie {
+        let countries = json
+            .get("release_dates")
+            .and_then(|rd| rd.get("results"))
+            .and_then(|r| r.as_array())?;
+        let pick_country = |code: &str| {
+            countries.iter().find_map(|c| {
+                if c.get("iso_3166_1").and_then(|v| v.as_str()) != Some(code) {
+                    return None;
+                }
+                c.get("release_dates")?.as_array()?.iter().find_map(|d| {
+                    let raw = d.get("certification")?.as_str()?.trim();
+                    (!raw.is_empty()).then(|| normalize_age_rating(raw))
+                })
+            })
+        };
+        pick_country("ID")
+            .or_else(|| pick_country("US"))
+            .or_else(|| {
+                countries.iter().find_map(|c| {
+                    c.get("release_dates")?.as_array()?.iter().find_map(|d| {
+                        let raw = d.get("certification")?.as_str()?.trim();
+                        (!raw.is_empty()).then(|| normalize_age_rating(raw))
+                    })
+                })
+            })
+    } else {
+        let ratings = json
+            .get("content_ratings")
+            .and_then(|cr| cr.get("results"))
+            .and_then(|r| r.as_array())?;
+        let pick_region = |code: &str| {
+            ratings.iter().find_map(|r| {
+                if r.get("iso_3166_1").and_then(|v| v.as_str()) != Some(code) {
+                    return None;
+                }
+                let raw = r.get("rating")?.as_str()?.trim();
+                (!raw.is_empty()).then(|| normalize_age_rating(raw))
+            })
+        };
+        pick_region("ID").or_else(|| pick_region("US")).or_else(|| {
+            ratings.iter().find_map(|r| {
+                let raw = r.get("rating")?.as_str()?.trim();
+                (!raw.is_empty()).then(|| normalize_age_rating(raw))
+            })
+        })
+    }
+}
+
+fn normalize_age_rating(raw: &str) -> String {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "G" | "SU" | "TV-G" | "TV-Y" => "SU".to_owned(),
+        "PG" | "TV-PG" | "TV-Y7" => "7+".to_owned(),
+        "PG-13" | "TV-14" | "13" | "R13+" | "13+" => "13+".to_owned(),
+        "16" | "16+" | "15" => "16+".to_owned(),
+        "R" | "NC-17" | "TV-MA" | "D17+" | "17+" | "18" | "18+" | "D21+" => "18+".to_owned(),
+        other => other.to_owned(),
     }
 }
 

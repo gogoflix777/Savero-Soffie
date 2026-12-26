@@ -5,14 +5,15 @@ use crate::state::AppState;
 use dioxus::prelude::*;
 use savero_backend::supabase::MorningBriefingResponse;
 use savero_core::models::{
-    AuthSession, ChatMessageRecord, ChatRichCard, CinemaCastMember, CinemaCatalogItem,
-    CinemaCommentRow, CinemaDanmakuRow, CinemaEpisodeItem, CinemaMediaType, CinemaPlaybackItem,
-    CinemaTitleDetail, CinemaWatchProgressRow, CoupleMusicTrackRow, CoupleProfile,
-    CoupleReminderItem, CycleRecord, DailyCheckin, DailyHeartProgressRow, DesktopTab,
-    EmbedProviderId, GalleryMemoryItem, LyricLine, MusicListeningStateRow, MusicPlayHistoryRow,
-    MusicPlayerSkin, MusicPlaylistRow, MusicTrack, ProviderHealth, SyncedLyricsResult,
-    WishlistPlace, WorkShiftRecord,
+    AuthSession, ChatMessageRecord, ChatRichCard, CinemaCardArtwork, CinemaCastMember,
+    CinemaCatalogItem, CinemaCommentRow, CinemaDanmakuRow, CinemaEpisodeItem, CinemaMediaType,
+    CinemaPlaybackItem, CinemaTitleDetail, CinemaWatchProgressRow, CoupleMusicTrackRow,
+    CoupleProfile, CoupleReminderItem, CycleRecord, DailyCheckin, DailyHeartProgressRow,
+    DesktopTab, EmbedProviderId, GalleryMemoryItem, LyricLine, MusicListeningStateRow,
+    MusicPlayHistoryRow, MusicPlayerSkin, MusicPlaylistRow, MusicTrack, ProviderHealth,
+    SyncedLyricsResult, WishlistPlace, WorkShiftRecord,
 };
+use savero_core::seasonal::SeasonalThemeKind;
 use std::collections::HashMap;
 
 fn svg_art(bg1: &str, bg2: &str, accent: &str, label: &str, w: u32, h: u32) -> String {
@@ -579,6 +580,84 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
         .set(Some("The Last of Us".to_owned()));
     state.cinema_because_items.set(movies.clone());
     state.cinema_mood_items.set(movies.clone());
+    state.active_season.set(SeasonalThemeKind::Christmas);
+    state.seasonal_items.set(vec![
+        CinemaCatalogItem {
+            tmdb_id: 508965,
+            media_type: CinemaMediaType::Movie,
+            title: "Klaus".to_owned(),
+            overview: "Seorang tukang pos egois dan pembuat mainan penyendiri menjalin persahabatan hangat yang melahirkan legenda Natal.".to_owned(),
+            poster_path: Some(svg_art("#1D2E44", "#0C1422", "#E5484D", "KLAUS", 320, 480)),
+            backdrop_path: Some(svg_art("#1D2E44", "#0B1220", "#F5C966", "KLAUS", 1280, 720)),
+            release_year: Some(2019),
+            vote_average: 8.3,
+            genre_ids: vec![16, 10751, 35, 12],
+            reason_tag: Some("Spesial Natal".to_owned()),
+            titled_backdrop_url: None,
+            logo_url: None,
+            trailer_youtube_key: None,
+        },
+        CinemaCatalogItem {
+            tmdb_id: 771,
+            media_type: CinemaMediaType::Movie,
+            title: "Home Alone".to_owned(),
+            overview: "Kevin yang berusia delapan tahun tak sengaja tertinggal sendirian di rumah saat keluarganya berlibur Natal ke Paris.".to_owned(),
+            poster_path: Some(svg_art("#3B1C22", "#170B0E", "#46D369", "HOME ALONE", 320, 480)),
+            backdrop_path: Some(svg_art("#3B1C22", "#170B0E", "#F5C966", "HOME ALONE", 640, 360)),
+            release_year: Some(1990),
+            vote_average: 7.4,
+            genre_ids: vec![35, 10751],
+            reason_tag: None,
+            titled_backdrop_url: None,
+            logo_url: None,
+            trailer_youtube_key: None,
+        },
+        CinemaCatalogItem {
+            tmdb_id: 1581,
+            media_type: CinemaMediaType::Movie,
+            title: "The Holiday".to_owned(),
+            overview: "Dua perempuan dari Inggris dan California bertukar rumah saat libur Natal dan menemukan cinta tak terduga.".to_owned(),
+            poster_path: Some(svg_art("#2C2233", "#140F18", "#EB5C72", "THE HOLIDAY", 320, 480)),
+            backdrop_path: Some(svg_art("#2C2233", "#140F18", "#EB5C72", "THE HOLIDAY", 640, 360)),
+            release_year: Some(2006),
+            vote_average: 7.1,
+            genre_ids: vec![35, 10749],
+            reason_tag: None,
+            titled_backdrop_url: None,
+            logo_url: None,
+            trailer_youtube_key: None,
+        },
+    ]);
+    let mut art_map = HashMap::new();
+    art_map.insert(
+        (CinemaMediaType::Tv, 100088),
+        CinemaCardArtwork {
+            titled_backdrop_url: None,
+            logo_url: None,
+            trailer_youtube_key: None,
+            certification: Some("18+".to_owned()),
+            runtime_minutes: Some(56),
+            seasons_count: Some(2),
+            genres: vec!["Drama".to_owned(), "Sci-Fi".to_owned()],
+        },
+    );
+    art_map.insert(
+        (CinemaMediaType::Movie, 508965),
+        CinemaCardArtwork {
+            titled_backdrop_url: None,
+            logo_url: None,
+            trailer_youtube_key: None,
+            certification: Some("7+".to_owned()),
+            runtime_minutes: Some(96),
+            seasons_count: None,
+            genres: vec![
+                "Animasi".to_owned(),
+                "Keluarga".to_owned(),
+                "Komedi".to_owned(),
+            ],
+        },
+    );
+    state.card_artworks.set(art_map);
 
     // Us & Agenda fixtures
     state.heart_progress.set(vec![
@@ -811,6 +890,7 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                 backdrop_url: Some(hero_bg.clone()),
                 logo_url: None,
                 original_language: Some("en".to_owned()),
+                certification: Some("18+".to_owned()),
                 release_year: Some(2023),
                 vote_average: 8.6,
                 runtime_minutes: Some(53),
@@ -963,8 +1043,43 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                 state.cinema_is_paused.set(true);
             }
         }
+        "cinema-hover2" => {
+            state.active_tab.set(DesktopTab::Cinema);
+            if let Some(first_tv) = series.first().cloned() {
+                state
+                    .cinema_portal
+                    .set(Some(crate::state::CinemaPortalState {
+                        item: first_tv,
+                        mode: crate::state::CinemaPortalMode::HoverStep2,
+                        card_left: 340.0,
+                        card_top: 280.0,
+                        card_width: 296.0,
+                        card_height: 166.0,
+                        viewport_w: 1320.0,
+                        viewport_h: 820.0,
+                        trailer_muted: true,
+                        hover_generation: 1,
+                    }));
+            }
+        }
         "cinema-detail" => {
             state.active_tab.set(DesktopTab::Cinema);
+            if let Some(first_tv) = series.first().cloned() {
+                state
+                    .cinema_portal
+                    .set(Some(crate::state::CinemaPortalState {
+                        item: first_tv,
+                        mode: crate::state::CinemaPortalMode::PreviewModal,
+                        card_left: 340.0,
+                        card_top: 280.0,
+                        card_width: 296.0,
+                        card_height: 166.0,
+                        viewport_w: 1320.0,
+                        viewport_h: 820.0,
+                        trailer_muted: true,
+                        hover_generation: 1,
+                    }));
+            }
             state.detail_modal.set(Some(CinemaTitleDetail {
                 tmdb_id: 100088,
                 imdb_id: Some("tt3581920".to_owned()),
@@ -976,6 +1091,7 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                 backdrop_url: Some(hero_bg),
                 logo_url: None,
                 original_language: Some("en".to_owned()),
+                certification: Some("18+".to_owned()),
                 release_year: Some(2023),
                 vote_average: 8.6,
                 runtime_minutes: Some(56),

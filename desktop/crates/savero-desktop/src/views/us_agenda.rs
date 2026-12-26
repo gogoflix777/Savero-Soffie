@@ -13,6 +13,7 @@ use dioxus::prelude::*;
 use savero_backend::auth::AuthClient;
 use savero_backend::updater::{self, UpdateCheckOutcome};
 use savero_core::models::{CoupleProfile, WishlistPlace};
+use savero_core::seasonal::SeasonalThemeKind;
 use savero_core::theme::{ACCENT_SWATCHES, CHAT_WALLPAPERS, CURATED_PRESETS, PRIMARY_SWATCHES};
 
 const MOOD_OPTIONS: [(&str, &str); 6] = [
@@ -1009,6 +1010,59 @@ pub fn SettingsWorkspaceView() -> Element {
                                         state.save_prefs(next);
                                     },
                                     if prefs.danmaku_enabled { "Nyala" } else { "Mati" }
+                                }
+                            }
+
+                            div { class: "mac-list-row",
+                                div { style: "min-width:0;",
+                                    div { style: "font-size:13px;font-weight:500;", "Tema Musiman & Efek Perayaan" }
+                                    div { style: "font-size:11px;color:var(--muted-ink);",
+                                        "Otomatis menyesuaikan tanggal (Natal + fisika salju, Imlek, Ramadan, Anniversary, dll.)"
+                                    }
+                                }
+                                button {
+                                    class: if prefs.seasonal_theme_enabled { "sp-pill active" } else { "sp-pill" },
+                                    onclick: move |_| state.toggle_seasonal_theme(),
+                                    if prefs.seasonal_theme_enabled { "Aktif" } else { "Mati" }
+                                }
+                            }
+                        }
+
+                        if prefs.seasonal_theme_enabled {
+                            div { style: "display:flex;flex-direction:column;gap:8px;",
+                                span { style: "font-size:12px;color:var(--secondary-ink);",
+                                    "Mode Perayaan (Otomatis atau Pratinjau)"
+                                }
+                                div { style: "display:flex;gap:6px;flex-wrap:wrap;",
+                                    button {
+                                        class: if prefs.seasonal_theme_override.is_none() { "sp-pill active" } else { "sp-pill" },
+                                        onclick: move |_| {
+                                            let mut next = (state.prefs)();
+                                            next.seasonal_theme_override = None;
+                                            state.save_prefs(next);
+                                            state.refresh_seasonal_theme();
+                                        },
+                                        "Otomatis"
+                                    }
+                                    for kind in SeasonalThemeKind::ALL_FESTIVE {
+                                        {
+                                            let kid = kind.id();
+                                            let is_ov = prefs.seasonal_theme_override.as_deref() == Some(kid);
+                                            rsx! {
+                                                button {
+                                                    key: "seas-{kid}",
+                                                    class: if is_ov { "sp-pill active" } else { "sp-pill" },
+                                                    onclick: move |_| {
+                                                        let mut next = (state.prefs)();
+                                                        next.seasonal_theme_override = Some(kid.to_owned());
+                                                        state.save_prefs(next);
+                                                        state.refresh_seasonal_theme();
+                                                    },
+                                                    "{kind.label()}"
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
