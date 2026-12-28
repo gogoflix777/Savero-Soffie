@@ -16,7 +16,7 @@ use savero_core::models::{
 use std::collections::HashMap;
 
 #[component]
-pub fn ChatCompanionDrawer() -> Element {
+pub fn ChatCompanionDrawer(#[props(default = true)] is_open: bool) -> Element {
     let mut state = use_context::<AppState>();
     let mut confirm_clear = use_signal(|| false);
 
@@ -72,10 +72,11 @@ pub fn ChatCompanionDrawer() -> Element {
         });
     };
 
-    let drawer_cls = if expanded {
-        "chat-drawer expanded anim-drawer"
-    } else {
-        "chat-drawer anim-drawer"
+    let drawer_cls = match (is_open, expanded) {
+        (true, true) => "chat-drawer is-open expanded",
+        (true, false) => "chat-drawer is-open",
+        (false, true) => "chat-drawer expanded",
+        (false, false) => "chat-drawer",
     };
 
     rsx! {

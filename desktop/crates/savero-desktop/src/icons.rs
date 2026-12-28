@@ -111,6 +111,15 @@ pub const ICON_FIT_COVER: &str = r#"<rect x="2.5" y="4.5" width="19" height="15"
 pub const ICON_SLIDERS: &str = r#"<line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2" fill="currentColor"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2" fill="currentColor"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="11" cy="18" r="2" fill="currentColor"/>"#;
 pub const ICON_SMILE: &str = r#"<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/>"#;
 pub const ICON_AUDIO_SYNC: &str = r#"<line x1="4" y1="10" x2="4" y2="14"/><line x1="8" y1="6" x2="8" y2="18"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="16" y1="7" x2="16" y2="17"/><line x1="20" y1="10" x2="20" y2="14"/>"#;
+pub const ICON_THEATER_WIDE: &str = r#"<rect x="2" y="6" width="20" height="12" rx="2"/><line x1="6" y1="10" x2="6" y2="14"/><line x1="18" y1="10" x2="18" y2="14"/>"#;
+pub const ICON_THEATER_DEFAULT: &str =
+    r#"<rect x="4" y="5" width="16" height="14" rx="2"/><line x1="14" y1="5" x2="14" y2="19"/>"#;
+pub const ICON_TRANSLATE: &str = r#"<path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/>"#;
+pub const ICON_STUDIO: &str = r#"<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v3"/><line x1="2" y1="13" x2="22" y2="13"/>"#;
+pub const ICON_NETWORK: &str =
+    r#"<rect x="2" y="7" width="20" height="14" rx="2"/><polyline points="17 2 12 7 7 2"/>"#;
+pub const ICON_PERSON: &str =
+    r#"<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>"#;
 
 /// Morphing Fit (contain) ↔ Fill (cover) icon with crisp Gravi spring transition.
 #[component]
@@ -513,6 +522,201 @@ pub fn VinylTonearmSvg(engaged: bool) -> Element {
                 fill: "#34343B",
                 stroke: "rgba(255,255,255,0.28)",
                 stroke_width: "1.2",
+            }
+        }
+    }
+}
+
+/// Morphing Theater / Bioskop Mode icon (`t` shortcut).
+#[component]
+pub fn MorphTheaterSvg(is_theater: bool, #[props(default = 17)] size: u32) -> Element {
+    let cls = if is_theater {
+        "morph-pp is-playing"
+    } else {
+        "morph-pp"
+    };
+    rsx! {
+        span { class: "{cls}", style: "width:{size}px;height:{size}px;",
+            svg {
+                class: "morph-pp-play",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.75",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                dangerous_inner_html: "{ICON_THEATER_WIDE}",
+            }
+            svg {
+                class: "morph-pp-pause",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                stroke_width: "1.75",
+                stroke_linecap: "round",
+                stroke_linejoin: "round",
+                dangerous_inner_html: "{ICON_THEATER_DEFAULT}",
+            }
+        }
+    }
+}
+
+/// Compact Animated In-HUD AI Sync Ring (live % arc -> morphing animated SVG Checkmark ✓!).
+#[component]
+pub fn AiSyncRingIcon(
+    busy: bool,
+    locked: bool,
+    mismatch: bool,
+    pct: u8,
+    #[props(default = 16)] size: u32,
+) -> Element {
+    let clamped = pct.min(100);
+    let circ = 50.265_f64; // 2 * pi * 8
+    let offset = circ * (1.0 - f64::from(clamped) / 100.0);
+    if locked && !busy && !mismatch {
+        return rsx! {
+            svg {
+                class: "ai-sync-check-svg",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 22 22",
+                fill: "none",
+                circle {
+                    cx: "11",
+                    cy: "11",
+                    r: "8.5",
+                    stroke: "#34C770",
+                    stroke_width: "1.8",
+                    opacity: "0.9",
+                }
+                path {
+                    class: "ai-sync-check-path",
+                    d: "M7.2 11.4 L9.9 14.1 L15.2 8.4",
+                    stroke: "#34C770",
+                    stroke_width: "2.1",
+                    stroke_linecap: "round",
+                    stroke_linejoin: "round",
+                }
+            }
+        };
+    }
+    if mismatch && !busy {
+        return rsx! {
+            svg {
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 22 22",
+                fill: "none",
+                circle {
+                    cx: "11",
+                    cy: "11",
+                    r: "8.5",
+                    stroke: "#FFB340",
+                    stroke_width: "1.8",
+                }
+                line { x1: "11", y1: "6.8", x2: "11", y2: "12.2", stroke: "#FFB340", stroke_width: "2.0", stroke_linecap: "round" }
+                circle { cx: "11", cy: "15.2", r: "1.1", fill: "#FFB340" }
+            }
+        };
+    }
+    rsx! {
+        svg {
+            class: if busy { "ai-sync-ring-svg spinning" } else { "ai-sync-ring-svg" },
+            width: "{size}",
+            height: "{size}",
+            view_box: "0 0 22 22",
+            fill: "none",
+            circle {
+                cx: "11",
+                cy: "11",
+                r: "8",
+                stroke: "rgba(255,255,255,0.22)",
+                stroke_width: "2",
+            }
+            circle {
+                class: "ai-sync-ring-arc",
+                cx: "11",
+                cy: "11",
+                r: "8",
+                stroke: "var(--accent)",
+                stroke_width: "2.2",
+                stroke_linecap: "round",
+                stroke_dasharray: "{circ:.2}",
+                stroke_dashoffset: "{offset:.2}",
+                transform: "rotate(-90 11 11)",
+            }
+        }
+    }
+}
+
+/// Draped Catenary Christmas Neon Hanging Fairy Lights (100% GPU-only opacity pulse, zero layout thrash).
+#[component]
+pub fn ChristmasNeonGarlandSvg() -> Element {
+    // 4 graceful catenary swags across 1440px logical width with 20 alternating warm neon glass bulbs
+    // Exact Quadratic Bezier y(t) = 4 + 76*t*(1-t) along `M 0 4 Q 180 42 360 4` so caps hug the cord!
+    const BULBS: [(f32, f32, &str, &str, u8); 20] = [
+        (36.0, 10.8, "#FFD166", "rgba(255,209,102,0.85)", 0),
+        (108.0, 20.0, "#FF4D6D", "rgba(255,77,109,0.85)", 1),
+        (180.0, 23.0, "#38E4AE", "rgba(56,228,174,0.82)", 2),
+        (252.0, 20.0, "#64D2FF", "rgba(100,210,255,0.84)", 3),
+        (324.0, 10.8, "#FFD166", "rgba(255,209,102,0.85)", 0),
+        (396.0, 10.8, "#FF4D6D", "rgba(255,77,109,0.85)", 1),
+        (468.0, 20.0, "#64D2FF", "rgba(100,210,255,0.84)", 2),
+        (540.0, 23.0, "#FFD166", "rgba(255,209,102,0.85)", 3),
+        (612.0, 20.0, "#38E4AE", "rgba(56,228,174,0.82)", 0),
+        (684.0, 10.8, "#FF4D6D", "rgba(255,77,109,0.85)", 1),
+        (756.0, 10.8, "#38E4AE", "rgba(56,228,174,0.82)", 2),
+        (828.0, 20.0, "#FFD166", "rgba(255,209,102,0.85)", 3),
+        (900.0, 23.0, "#FF4D6D", "rgba(255,77,109,0.85)", 0),
+        (972.0, 20.0, "#64D2FF", "rgba(100,210,255,0.84)", 1),
+        (1044.0, 10.8, "#FFD166", "rgba(255,209,102,0.85)", 2),
+        (1116.0, 10.8, "#64D2FF", "rgba(100,210,255,0.84)", 3),
+        (1188.0, 20.0, "#38E4AE", "rgba(56,228,174,0.82)", 0),
+        (1260.0, 23.0, "#FFD166", "rgba(255,209,102,0.85)", 1),
+        (1332.0, 20.0, "#FF4D6D", "rgba(255,77,109,0.85)", 2),
+        (1404.0, 10.8, "#38E4AE", "rgba(56,228,174,0.82)", 3),
+    ];
+
+    rsx! {
+        div { class: "xmas-neon-garland",
+            svg {
+                class: "xmas-garland-svg",
+                view_box: "0 0 1440 54",
+                preserve_aspect_ratio: "none",
+                // Curved catenary cord across 4 festive swags
+                path {
+                    d: "M 0 4 Q 180 42 360 4 Q 540 42 720 4 Q 900 42 1080 4 Q 1260 42 1440 4",
+                    fill: "none",
+                    stroke: "rgba(255, 255, 255, 0.22)",
+                    stroke_width: "1.6",
+                }
+                path {
+                    d: "M 0 5.2 Q 180 43.2 360 5.2 Q 540 43.2 720 5.2 Q 900 43.2 1080 5.2 Q 1260 43.2 1440 5.2",
+                    fill: "none",
+                    stroke: "rgba(0, 0, 0, 0.45)",
+                    stroke_width: "1.2",
+                }
+            }
+            // Neon glass bulbs positioned precisely along the catenary curve (HTML GPU layers for crisp bloom!)
+            for (idx, (bx, by, color, glow, phase)) in BULBS.iter().enumerate() {
+                {
+                    let left_pct = (*bx / 1440.0) * 100.0;
+                    let top_px = *by;
+                    rsx! {
+                        span {
+                            key: "xbulb-{idx}",
+                            class: "xmas-bulb phase-{phase}",
+                            style: "left:{left_pct:.3}%;top:{top_px:.1}px;--bulb-color:{color};--bulb-glow:{glow};",
+                            span { class: "xmas-bulb-cap" }
+                            span { class: "xmas-bulb-glass" }
+                            span { class: "xmas-bulb-halo" }
+                        }
+                    }
+                }
             }
         }
     }

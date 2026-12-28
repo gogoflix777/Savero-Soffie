@@ -16,6 +16,230 @@ pub struct CinemaExternalSubtitleTrack {
     pub language_code: String,
     pub label: String,
     pub url: String,
+    #[serde(default)]
+    pub file_name: Option<String>,
+    /// Populated when this subtitle was borrowed/auto-matched from a different episode slot
+    /// (e.g. paired 22m cartoon ordering mismatch between TMDB airdate and OpenSubtitles DVD PAL).
+    #[serde(default)]
+    pub source_episode: Option<i32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TranscriptCueMatch {
+    pub score: f64,
+    pub matched_words: usize,
+    pub matched_cue_sec: f64,
+    pub estimated_offset_sec: f64,
+    pub cue_span_end_sec: f64,
+}
+
+fn extract_distinctive_words(text: &str) -> std::collections::HashSet<String> {
+    text.to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| {
+            w.len() >= 4
+                && !matches!(
+                    *w,
+                    // English stopwords
+                    "that" | "this" | "with" | "have" | "from" | "they" | "what" | "your"
+                        | "just" | "will" | "been" | "were" | "about" | "there" | "their"
+                        | "would" | "could" | "should" | "when" | "where" | "here" | "then"
+                        | "than" | "them" | "into" | "only" | "some" | "very" | "dont"
+                        | "cant" | "wont" | "didnt" | "doesnt" | "isnt" | "arent" | "okay"
+                        | "yeah" | "well" | "like" | "know" | "think" | "come" | "going"
+                        // Indonesian stopwords
+                        | "yang" | "tidak" | "bisa" | "kamu" | "kita" | "kami" | "mereka"
+                        | "untuk" | "dengan" | "dari" | "akan" | "sudah" | "kalau" | "atau"
+                        | "tapi" | "juga" | "saja" | "lagi" | "sangat" | "harus" | "jadi"
+                        | "buat" | "sama" | "tentang" | "karena" | "semua" | "hanya" | "lebih"
+                        | "masih" | "bukan" | "jangan" | "pada" | "dalam" | "oleh" | "sini"
+                        | "situ" | "sana" | "begitu" | "seperti" | "ingin" | "tahu" | "baik"
+                )
+        })
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+/// Scores how well an OpenSubtitles filename matches a known TMDB episode title (e.g.
+/// `"The Responsible"` vs misnumbered `"S1_ E1-The Third_The Debt_.srt"`).
+#[must_use]
+pub fn score_subtitle_episode_match(file_name: &str, episode_title: &str) -> i32 {
+    let ep_norm: Vec<String> = episode_title
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.len() >= 3 && !matches!(*w, "the" | "and" | "for" | "part" | "episode"))
+        .map(ToOwned::to_owned)
+        .collect();
+    if ep_norm.is_empty() {
+        return 0;
+    }
+    let fn_lower = file_name.to_ascii_lowercase();
+    let mut hits = 0i32;
+    for kw in &ep_norm {
+        if fn_lower.contains(kw) {
+            hits += 1;
+        }
+    }
+    if hits == ep_norm.len() as i32 {
+        100
+    } else if hits > 0 {
+        hits * 35
+    } else {
+        0
+    }
+}
+
+/// Fast normalized word-overlap check between a Whisper speech transcript and a subtitle
+/// cue window (used to detect wrong-episode subtitles & pick the true matching English/ID track).
+#[must_use]
+pub fn transcript_cue_overlap_score(
+    transcript: &str,
+    cues: &[CinemaSubtitleCue],
+    center_sec: f64,
+    radius_sec: f64,
+) -> f64 {
+    let t_words = extract_distinctive_words(transcript);
+    if t_words.len() < 3 || cues.is_empty() {
+        return 0.0;
+    }
+    let lo = (center_sec - radius_sec.abs()).max(0.0);
+    let hi = center_sec + radius_sec.abs();
+    let mut cue_words = std::collections::HashSet::new();
+    for c in cues {
+        if c.end >= lo && c.start <= hi {
+            let plain = strip_all_tags(&c.text);
+            cue_words.extend(extract_distinctive_words(&plain));
+        }
+    }
+    if cue_words.is_empty() {
+        return 0.0;
+    }
+    let matches = t_words.iter().filter(|w| cue_words.contains(*w)).count();
+    (matches as f64) / (t_words.len() as f64)
+}
+
+/// Sliding-window transcript-to-subtitle matcher for Cross-Episode Auto-Discovery.
+/// Finds the exact 22-second cue window that best matches the spoken Whisper transcript
+/// (both near `center_sec ± radius_sec`, and across the whole file when `allow_full_scan` is set
+/// for 11m single-segment subtitles playing against the 2nd half of a 22m paired cartoon!).
+#[must_use]
+pub fn match_transcript_to_cues_with_offset(
+    transcript: &str,
+    cues: &[CinemaSubtitleCue],
+    center_sec: f64,
+    radius_sec: f64,
+    allow_full_scan: bool,
+) -> Option<TranscriptCueMatch> {
+    let t_words = extract_distinctive_words(transcript);
+    if t_words.len() < 3 || cues.is_empty() {
+        return None;
+    }
+    let cue_span_end_sec = cues.last().map(|c| c.end).unwrap_or(0.0);
+    let local_lo = (center_sec - radius_sec.abs()).max(0.0);
+    let local_hi = center_sec + radius_sec.abs();
+
+    // Pre-tokenize cues once for O(N) sliding window evaluation
+    let cue_tokens: Vec<(f64, Vec<String>)> = cues
+        .iter()
+        .filter(|c| allow_full_scan || (c.end >= local_lo && c.start <= local_hi))
+        .map(|c| {
+            let plain = strip_all_tags(&c.text);
+            let words: Vec<String> = extract_distinctive_words(&plain).into_iter().collect();
+            (c.start, words)
+        })
+        .collect();
+
+    if cue_tokens.is_empty() {
+        return None;
+    }
+
+    let mut best: Option<TranscriptCueMatch> = None;
+    let window_span = 22.0_f64;
+
+    for i in 0..cue_tokens.len() {
+        let win_start = cue_tokens[i].0;
+        let win_end = win_start + window_span;
+        let mut seen = std::collections::HashSet::new();
+        let mut j = i;
+        while j < cue_tokens.len() && cue_tokens[j].0 <= win_end {
+            for w in &cue_tokens[j].1 {
+                if t_words.contains(w) {
+                    seen.insert(w.as_str());
+                }
+            }
+            j += 1;
+        }
+        let matched_words = seen.len();
+        if matched_words < 2 {
+            continue;
+        }
+        let raw_score = (matched_words as f64) / (t_words.len() as f64);
+        let in_local = win_start >= local_lo && win_start <= local_hi;
+        // Require a slightly stronger match for far-away (full-scan) segment hits to prevent false positives
+        if !in_local && (matched_words < 3 || raw_score < 0.34) {
+            continue;
+        }
+        if in_local && raw_score < 0.24 {
+            continue;
+        }
+        // Small tie-breaker preference for closer timestamps when scores are equal
+        let dist_penalty = ((win_start - center_sec).abs() / 600.0).min(0.08);
+        let eff_score = raw_score - if in_local { dist_penalty * 0.35 } else { 0.04 };
+        let replace = match best {
+            None => true,
+            Some(prev) => {
+                let prev_dist = ((prev.matched_cue_sec - center_sec).abs() / 600.0).min(0.08);
+                let prev_in = prev.matched_cue_sec >= local_lo && prev.matched_cue_sec <= local_hi;
+                let prev_eff = prev.score - if prev_in { prev_dist * 0.35 } else { 0.04 };
+                eff_score > prev_eff
+            }
+        };
+        if replace {
+            let est_off = ((win_start - center_sec) * 10.0).round() / 10.0;
+            best = Some(TranscriptCueMatch {
+                score: raw_score,
+                matched_words,
+                matched_cue_sec: win_start,
+                estimated_offset_sec: est_off,
+                cue_span_end_sec,
+            });
+        }
+    }
+
+    best
+}
+
+/// Builds a prioritized, deduplicated list of sibling episode numbers to scan when a TV/Cartoon
+/// subtitle doesn't match the video audio (covers ±4 adjacent slots, `1..=8` early season shuffles,
+/// AND `ep/2 ± 2` + `ep*2 ± 2` for 11m single ↔ 22m paired cartoon numbering!).
+#[must_use]
+pub fn build_cross_episode_scan_order(current_ep: i32, total_eps_hint: i32) -> Vec<i32> {
+    let cur = current_ep.max(1);
+    let max_ep = total_eps_hint.max(cur + 6).clamp(8, 60);
+    let mut order = Vec::with_capacity(14);
+    let mut push_ep = |ep: i32| {
+        if ep >= 1 && ep <= max_ep && ep != cur && !order.contains(&ep) {
+            order.push(ep);
+        }
+    };
+
+    // 1. Immediate neighbors (±1..±4) — catches DVD PAL / Max / Airdate shuffles like Gumball E1 <-> E3
+    for delta in [1, -1, 2, -2, 3, -3, 4, -4] {
+        push_ep(cur + delta);
+    }
+    // 2. Paired-22m <-> Single-11m ratio slots (e.g. TMDB E10 <-> Paired E5, or Paired E5 <-> Single E9/E10)
+    let half = (cur + 1) / 2;
+    for ep in [half, half - 1, half + 1, cur * 2 - 1, cur * 2, cur * 2 + 1] {
+        push_ep(ep);
+    }
+    // 3. First 8 episodes if near season start
+    if cur <= 8 {
+        for ep in 1..=8 {
+            push_ep(ep);
+        }
+    }
+    order.truncate(12);
+    order
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1127,6 +1351,103 @@ mod tests {
         assert!(
             bot_len >= top_len - 4,
             "expected pyramid shape: top={top_len} bot={bot_len}"
+        );
+    }
+
+    #[test]
+    fn episode_title_matching_and_transcript_mismatch_detection() {
+        let good = "The Amazing World of Gumball (2011) S01E02 - The Responsible.1080p.eng.srt";
+        let wrong = "S1_ E1-The Third_The Debt_.almondciblak.srt";
+        assert!(score_subtitle_episode_match(good, "The Responsible") >= 100);
+        assert_eq!(score_subtitle_episode_match(wrong, "The Responsible"), 0);
+
+        let wrong_cues = vec![
+            CinemaSubtitleCue {
+                start: 80.0,
+                end: 84.0,
+                text: "Masih ada 24 jam sampai kembali ke sekolah!".into(),
+            },
+            CinemaSubtitleCue {
+                start: 92.0,
+                end: 96.0,
+                text: "Mungkin kita bosan satu sama lain, ayo main Hindari atau Hadapi.".into(),
+            },
+        ];
+        let right_cues = vec![CinemaSubtitleCue {
+            start: 120.0,
+            end: 124.0,
+            text: "I promise to be the most responsible kid and handle my responsibilities.".into(),
+        }];
+        let transcript = "I promise to be the most responsible kid and handle my responsibilities";
+        assert!(transcript_cue_overlap_score(transcript, &wrong_cues, 120.0, 180.0) < 0.08);
+        assert!(transcript_cue_overlap_score(transcript, &right_cues, 120.0, 180.0) >= 0.8);
+    }
+
+    #[test]
+    fn cross_episode_matcher_solves_gumball_paired_indonesian_and_second_half_shift() {
+        // Real Gumball S1:E1 video plays "The Responsible" at 0:32 ("parent's evening")
+        // while OpenSubtitles S1:E3 IND has the exact Indonesian cues at 0:30.3!
+        let translated_whisper_id = "Tidak! Sepertinya aku tidak bisa memakainya. Aku khawatir kita tidak bisa pergi ke acara malam orang tua. Siap berangkat.";
+
+        let os_s1e1_wrong = vec![CinemaSubtitleCue {
+            start: 29.68,
+            end: 32.32,
+            text: "Masih ada 24 jam sampai kembali ke sekolah!".into(),
+        }];
+        let os_s1e3_right = vec![
+            CinemaSubtitleCue {
+                start: 30.32,
+                end: 33.52,
+                text: "Tidak! Ini tidak cukup.".into(),
+            },
+            CinemaSubtitleCue {
+                start: 33.60,
+                end: 36.56,
+                text: "Aku khawatir kita tak bisa ke acara malam orang tua.".into(),
+            },
+            CinemaSubtitleCue {
+                start: 38.44,
+                end: 39.44,
+                text: "Siap berangkat.".into(),
+            },
+        ];
+
+        assert!(
+            match_transcript_to_cues_with_offset(
+                translated_whisper_id,
+                &os_s1e1_wrong,
+                32.0,
+                120.0,
+                false
+            )
+            .is_none()
+        );
+        let hit = match_transcript_to_cues_with_offset(
+            translated_whisper_id,
+            &os_s1e3_right,
+            32.0,
+            120.0,
+            false,
+        );
+        assert!(hit.is_some());
+        if let Some(m) = hit {
+            assert!(m.score >= 0.55, "score={}", m.score);
+            assert!(m.matched_words >= 5, "words={}", m.matched_words);
+            assert!(
+                (m.estimated_offset_sec - (-1.7)).abs() <= 4.0,
+                "offset={}",
+                m.estimated_offset_sec
+            );
+        }
+
+        // Verify paired-episode scan order includes both adjacent slots AND ep/2 + ep*2 slots
+        let scan_ep1 = build_cross_episode_scan_order(1, 36);
+        assert!(scan_ep1.contains(&2) && scan_ep1.contains(&3) && !scan_ep1.contains(&1));
+        let scan_ep10 = build_cross_episode_scan_order(10, 36);
+        assert!(scan_ep10.contains(&5), "ep10 should probe paired slot ep5");
+        assert!(
+            scan_ep10.contains(&20),
+            "ep10 should probe single slot ep20"
         );
     }
 }

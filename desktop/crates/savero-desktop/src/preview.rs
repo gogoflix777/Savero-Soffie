@@ -817,6 +817,7 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
         "cinema" => state.active_tab.set(DesktopTab::Cinema),
         "cinema-watch"
         | "cinema-watch-paused"
+        | "cinema-watch-theater"
         | "cinema-watch-fullscreen"
         | "cinema-watch-skip"
         | "cinema-watch-postplay" => {
@@ -824,11 +825,16 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             state
                 .cinema_fullscreen
                 .set(screen == "cinema-watch-fullscreen");
+            state
+                .cinema_theater_mode
+                .set(screen == "cinema-watch-theater");
             state.cinema_pip_mode.set(false);
             state.cinema_current_sec.set(1620.0);
             state.cinema_duration_sec.set(3180.0);
             state.cinema_buffered_sec.set(2280.0);
             state.cinema_bridge_ready.set(true);
+            state.cinema_frame_ready.set(true);
+            state.cinema_ai_sync_pct.set(100);
             state.cinema_volume.set(0.82);
             state.cinema_muted.set(false);
             state.cinema_playback_rate.set(1.0);
@@ -894,7 +900,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                 overview: "Dua puluh tahun setelah peradaban modern runtuh, Joel disewa untuk menyelundupkan Ellie keluar dari zona karantina yang ketat.".to_owned(),
                 poster_url: None,
                 backdrop_url: Some(hero_bg.clone()),
-                logo_url: None,
+                logo_url: Some(
+                    "data:image/svg+xml;utf8,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='460'%20height='92'%20viewBox='0%200%20460%2092'%3E%3Ctext%20x='0'%20y='68'%20fill='%23FFFFFF'%20font-family='Georgia,serif'%20font-size='56'%20font-weight='700'%20letter-spacing='4'%3ETHE%20LAST%20OF%20US%3C/text%3E%3C/svg%3E".to_owned(),
+                ),
                 original_language: Some("en".to_owned()),
                 certification: Some("18+".to_owned()),
                 release_year: Some(2023),
@@ -902,9 +910,82 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                 runtime_minutes: Some(53),
                 genres: vec!["Drama".to_owned(), "Sci-Fi".to_owned()],
                 cast: vec![
-                    CinemaCastMember { name: "Pedro Pascal".to_owned(), character: "Joel".to_owned(), profile_url: None },
-                    CinemaCastMember { name: "Bella Ramsey".to_owned(), character: "Ellie".to_owned(), profile_url: None },
+                    CinemaCastMember {
+                        id: 1253360,
+                        name: "Pedro Pascal".to_owned(),
+                        character: "Joel".to_owned(),
+                        profile_url: Some(svg_art("#3B2D24", "#1B1511", "#E6B88A", "PP", 96, 96)),
+                    },
+                    CinemaCastMember {
+                        id: 1625558,
+                        name: "Bella Ramsey".to_owned(),
+                        character: "Ellie".to_owned(),
+                        profile_url: Some(svg_art("#2C2434", "#15121B", "#D9A4E8", "BR", 96, 96)),
+                    },
+                    CinemaCastMember {
+                        id: 572043,
+                        name: "Gabriel Luna".to_owned(),
+                        character: "Tommy".to_owned(),
+                        profile_url: Some(svg_art("#1F2F34", "#11171A", "#8AD6E8", "GL", 96, 96)),
+                    },
                 ],
+                directors: vec![
+                    savero_core::models::CinemaPersonRef {
+                        id: 35796,
+                        name: "Craig Mazin".to_owned(),
+                        role: "Kreator".to_owned(),
+                        profile_url: Some(svg_art("#262D24", "#121511", "#9BD68A", "CM", 96, 96)),
+                    },
+                ],
+                studios: vec![
+                    savero_core::models::CinemaOrgRef {
+                        id: 125281,
+                        name: "PlayStation Productions".to_owned(),
+                        logo_url: Some(
+                            "data:image/svg+xml;utf8,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='140'%20height='32'%20viewBox='0%200%20140%2032'%3E%3Ctext%20x='6'%20y='22'%20fill='%23111111'%20font-family='sans-serif'%20font-size='14'%20font-weight='800'%20letter-spacing='0.5'%3EPLAYSTATION%3C/text%3E%3C/svg%3E".to_owned(),
+                        ),
+                        origin_country: Some("US".to_owned()),
+                        is_network: false,
+                    },
+                    savero_core::models::CinemaOrgRef {
+                        id: 7493,
+                        name: "Sony Pictures TV".to_owned(),
+                        logo_url: Some(
+                            "data:image/svg+xml;utf8,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='110'%20height='32'%20viewBox='0%200%20110%2032'%3E%3Ctext%20x='6'%20y='22'%20fill='%23111111'%20font-family='Georgia,serif'%20font-size='16'%20font-weight='800'%20letter-spacing='1.5'%3ESONY%20TV%3C/text%3E%3C/svg%3E".to_owned(),
+                        ),
+                        origin_country: Some("US".to_owned()),
+                        is_network: false,
+                    },
+                ],
+                networks: vec![
+                    savero_core::models::CinemaOrgRef {
+                        id: 49,
+                        name: "HBO".to_owned(),
+                        logo_url: Some(
+                            "data:image/svg+xml;utf8,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='76'%20height='32'%20viewBox='0%200%2076%2032'%3E%3Ctext%20x='6'%20y='24'%20fill='%23111111'%20font-family='sans-serif'%20font-size='22'%20font-weight='900'%20letter-spacing='1'%3EHBO%3C/text%3E%3C/svg%3E".to_owned(),
+                        ),
+                        origin_country: Some("US".to_owned()),
+                        is_network: true,
+                    },
+                ],
+                episode_groups: vec![
+                    savero_core::models::CinemaEpisodeGroupSummary {
+                        id: "preview-max".to_owned(),
+                        name: "Max (US)".to_owned(),
+                        group_type: 4,
+                        group_count: 2,
+                        episode_count: 16,
+                    },
+                    savero_core::models::CinemaEpisodeGroupSummary {
+                        id: "preview-dvd".to_owned(),
+                        name: "DVD Order (PAL)".to_owned(),
+                        group_type: 3,
+                        group_count: 2,
+                        episode_count: 16,
+                    },
+                ],
+                collection_id: None,
+                collection_name: None,
                 trailer_youtube_key: None,
                 total_seasons: Some(2),
                 total_episodes: Some(16),
@@ -1026,7 +1107,7 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                     created_at: "2026-12-25T10:00:05Z".to_owned(),
                 },
             ]);
-            state.active_playback.set(Some(CinemaPlaybackItem {
+            let watch_item = CinemaPlaybackItem {
                 media_type: CinemaMediaType::Tv,
                 tmdb_id: Some(100088),
                 imdb_id: Some("tt3581920".to_owned()),
@@ -1044,7 +1125,13 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                 total_episodes: Some(16),
                 anime_audio: None,
                 start_at_seconds: 1620.0,
-            }));
+            };
+            state.active_playback.set(Some(watch_item.clone()));
+            state.nav_history.set(vec![
+                crate::state::AppNavEntry::Tab(DesktopTab::Cinema),
+                crate::state::AppNavEntry::CinemaWatch(watch_item),
+            ]);
+            state.nav_index.set(1);
             if screen == "cinema-watch-paused" {
                 state.cinema_is_paused.set(true);
             }
@@ -1103,9 +1190,82 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                 runtime_minutes: Some(56),
                 genres: vec!["Drama".to_owned(), "Sci-Fi".to_owned()],
                 cast: vec![
-                    CinemaCastMember { name: "Pedro Pascal".to_owned(), character: "Joel".to_owned(), profile_url: None },
-                    CinemaCastMember { name: "Bella Ramsey".to_owned(), character: "Ellie".to_owned(), profile_url: None },
+                    CinemaCastMember {
+                        id: 1253360,
+                        name: "Pedro Pascal".to_owned(),
+                        character: "Joel".to_owned(),
+                        profile_url: Some(svg_art("#3B2D24", "#1B1511", "#E6B88A", "PP", 96, 96)),
+                    },
+                    CinemaCastMember {
+                        id: 1625558,
+                        name: "Bella Ramsey".to_owned(),
+                        character: "Ellie".to_owned(),
+                        profile_url: Some(svg_art("#2C2434", "#15121B", "#D9A4E8", "BR", 96, 96)),
+                    },
+                    CinemaCastMember {
+                        id: 572043,
+                        name: "Gabriel Luna".to_owned(),
+                        character: "Tommy".to_owned(),
+                        profile_url: Some(svg_art("#1F2F34", "#11171A", "#8AD6E8", "GL", 96, 96)),
+                    },
                 ],
+                directors: vec![
+                    savero_core::models::CinemaPersonRef {
+                        id: 35796,
+                        name: "Craig Mazin".to_owned(),
+                        role: "Kreator".to_owned(),
+                        profile_url: Some(svg_art("#262D24", "#121511", "#9BD68A", "CM", 96, 96)),
+                    },
+                ],
+                studios: vec![
+                    savero_core::models::CinemaOrgRef {
+                        id: 125281,
+                        name: "PlayStation Productions".to_owned(),
+                        logo_url: Some(
+                            "data:image/svg+xml;utf8,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='140'%20height='32'%20viewBox='0%200%20140%2032'%3E%3Ctext%20x='6'%20y='22'%20fill='%23111111'%20font-family='sans-serif'%20font-size='14'%20font-weight='800'%20letter-spacing='0.5'%3EPLAYSTATION%3C/text%3E%3C/svg%3E".to_owned(),
+                        ),
+                        origin_country: Some("US".to_owned()),
+                        is_network: false,
+                    },
+                    savero_core::models::CinemaOrgRef {
+                        id: 7493,
+                        name: "Sony Pictures TV".to_owned(),
+                        logo_url: Some(
+                            "data:image/svg+xml;utf8,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='110'%20height='32'%20viewBox='0%200%20110%2032'%3E%3Ctext%20x='6'%20y='22'%20fill='%23111111'%20font-family='Georgia,serif'%20font-size='16'%20font-weight='800'%20letter-spacing='1.5'%3ESONY%20TV%3C/text%3E%3C/svg%3E".to_owned(),
+                        ),
+                        origin_country: Some("US".to_owned()),
+                        is_network: false,
+                    },
+                ],
+                networks: vec![
+                    savero_core::models::CinemaOrgRef {
+                        id: 49,
+                        name: "HBO".to_owned(),
+                        logo_url: Some(
+                            "data:image/svg+xml;utf8,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='76'%20height='32'%20viewBox='0%200%2076%2032'%3E%3Ctext%20x='6'%20y='24'%20fill='%23111111'%20font-family='sans-serif'%20font-size='22'%20font-weight='900'%20letter-spacing='1'%3EHBO%3C/text%3E%3C/svg%3E".to_owned(),
+                        ),
+                        origin_country: Some("US".to_owned()),
+                        is_network: true,
+                    },
+                ],
+                episode_groups: vec![
+                    savero_core::models::CinemaEpisodeGroupSummary {
+                        id: "preview-max".to_owned(),
+                        name: "Max (US)".to_owned(),
+                        group_type: 4,
+                        group_count: 2,
+                        episode_count: 16,
+                    },
+                    savero_core::models::CinemaEpisodeGroupSummary {
+                        id: "preview-dvd".to_owned(),
+                        name: "DVD Order (PAL)".to_owned(),
+                        group_type: 3,
+                        group_count: 2,
+                        episode_count: 16,
+                    },
+                ],
+                collection_id: None,
+                collection_name: None,
                 trailer_youtube_key: None,
                 total_seasons: Some(2),
                 total_episodes: Some(16),
@@ -1165,11 +1325,11 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                 }
                 const all = document.querySelectorAll('button, input, h1, h2, h3, .sp-track-row, .sp-quick-card, .sp-artist-card, .atv-16x9-card, .atv-cw-card, .cw-player-box, .cw-utility-bar, .kita-chibi-stage, .studio-chat-preview, .wa-msg-row, .editorial-block');
                 for (const el of all) {
-                  if (el.closest('#dx-toast, .dx-toast, [id^="dx-"], .danmaku-layer')) continue;
+                  if (el.closest('#dx-toast, .dx-toast, [id^="dx-"], .danmaku-layer, .chat-drawer:not(.is-open)')) continue;
                   const r = el.getBoundingClientRect();
                   if (r.width === 0 || r.height === 0) continue;
                   if (r.right > window.innerWidth + 2) {
-                    const sc = el.closest('.atv-rail, .atv-cast-rail, .atv-poster-rail, .atv-platform-strip, .sp-shelf');
+                    const sc = el.closest('.atv-rail, .atv-cast-rail, .atv-poster-rail, .atv-platform-strip, .sp-shelf, .cw-people-strip, .gf-people-rail');
                     if (!sc) {
                       issues.push({
                         kind: 'right_viewport_bleed',

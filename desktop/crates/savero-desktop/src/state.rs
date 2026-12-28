@@ -27,9 +27,7 @@ use savero_core::models::{
 };
 use savero_core::recommendation::CinemaMoodPreset;
 use savero_core::seasonal::{SeasonalThemeKind, detect_active_season};
-use savero_core::subtitles::{
-    CinemaExternalSubtitleTrack, CinemaSubtitleCue, estimate_intro_offset_sec,
-};
+use savero_core::subtitles::{CinemaExternalSubtitleTrack, CinemaSubtitleCue};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +49,33 @@ pub struct CinemaPortalState {
     pub viewport_h: f64,
     pub trailer_muted: bool,
     pub hover_generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CinemaEntityRoute {
+    Person {
+        id: i64,
+        name: String,
+        prefer_directing: bool,
+    },
+    Studio {
+        id: i64,
+        name: String,
+    },
+    Network {
+        id: i64,
+        name: String,
+    },
+}
+
+/// Unified browser-grade navigation history entry (drives real Back `<` & Forward `>` arrows
+/// right beside `Savero & Soffie` in the app titlebar across Tabs, Search, Player, and Entity Pages!).
+#[derive(Clone, Debug, PartialEq)]
+pub enum AppNavEntry {
+    Tab(DesktopTab),
+    CinemaSearch { query: String },
+    CinemaWatch(CinemaPlaybackItem),
+    CinemaEntity(CinemaEntityRoute),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,6 +112,10 @@ pub struct AppState {
     pub chat_drawer_expanded: Signal<bool>,
     pub settings_open: Signal<bool>,
     pub cinema_search_open: Signal<bool>,
+    pub cinema_search_query: Signal<String>,
+    pub cinema_recent_searches: Signal<Vec<String>>,
+    pub nav_history: Signal<Vec<AppNavEntry>>,
+    pub nav_index: Signal<usize>,
     pub realtime_connected: Signal<bool>,
     pub realtime_handle: Signal<Option<RealtimeHandle>>,
     pub supabase: Signal<Option<SupabaseClient>>,
@@ -149,20 +178,26 @@ pub struct AppState {
     pub seasonal_items: Signal<Vec<CinemaCatalogItem>>,
     pub cinema_portal: Signal<Option<CinemaPortalState>>,
     pub cinema_portal_gen: Signal<u64>,
+    pub cinema_portal_closing: Signal<bool>,
+    pub cinema_entity_stack: Signal<Vec<CinemaEntityRoute>>,
 
     // Full-Canvas / Continuous Floating Preview Modal Detail Data
     pub detail_modal: Signal<Option<CinemaTitleDetail>>,
     pub detail_related: Signal<Vec<CinemaCatalogItem>>,
     pub detail_comments: Signal<Vec<CinemaCommentRow>>,
 
-    // Laman Player & True Fullscreen
+    // Laman Player, Theater Mode (`t`) & True Fullscreen (`f`)
     pub active_playback: Signal<Option<CinemaPlaybackItem>>,
+    pub cinema_playback_gen: Signal<u64>,
     pub active_provider: Signal<EmbedProviderId>,
     pub cinema_pip_mode: Signal<bool>,
+    pub cinema_theater_mode: Signal<bool>,
+    pub cinema_theater_anim_tok: Signal<u64>,
     pub cinema_fullscreen: Signal<bool>,
     pub cinema_is_paused: Signal<bool>,
     pub cinema_buffering: Signal<bool>,
     pub cinema_watch_detail: Signal<Option<CinemaTitleDetail>>,
+    pub cinema_watch_collection: Signal<Vec<CinemaCatalogItem>>,
     pub cinema_watch_episodes: Signal<Vec<CinemaEpisodeItem>>,
     pub cinema_watch_episodes_loading: Signal<bool>,
     pub cinema_watch_season: Signal<i32>,
@@ -175,7 +210,10 @@ pub struct AppState {
     pub cinema_duration_sec: Signal<f64>,
     pub cinema_buffered_sec: Signal<f64>,
     pub cinema_bridge_ready: Signal<bool>,
+    pub cinema_frame_ready: Signal<bool>,
+    pub cinema_needs_user_play: Signal<bool>,
     pub cinema_provider_blocked: Signal<bool>,
+    pub cinema_prev_pos_before_switch: Signal<Option<f64>>,
     pub cinema_skip_segments: Signal<MediaSkipSegments>,
     pub cinema_consecutive_binge_eps: Signal<u8>,
     pub cinema_volume: Signal<f64>,
@@ -191,6 +229,10 @@ pub struct AppState {
     pub cinema_auto_sync_locked: Signal<bool>,
     pub cinema_auto_sync_status: Signal<String>,
     pub cinema_ai_sync_busy: Signal<bool>,
+    pub cinema_ai_sync_pct: Signal<u8>,
+    pub cinema_ai_sync_mismatch: Signal<bool>,
+    pub cinema_ai_sync_transcript: Signal<String>,
+    pub cinema_sub_translating: Signal<bool>,
     pub cinema_ai_sync_seq: Signal<u32>,
     pub cinema_ai_sync_attempts: Signal<u8>,
     pub cinema_ai_sync_cooldown_until_ms: Signal<i64>,
@@ -256,6 +298,10 @@ impl AppState {
             chat_drawer_expanded: Signal::new(false),
             settings_open: Signal::new(false),
             cinema_search_open: Signal::new(false),
+            cinema_search_query: Signal::new(String::new()),
+            cinema_recent_searches: Signal::new(Vec::new()),
+            nav_history: Signal::new(vec![AppNavEntry::Tab(DesktopTab::Cinema)]),
+            nav_index: Signal::new(0),
             realtime_connected: Signal::new(false),
             realtime_handle: Signal::new(None),
             supabase: Signal::new(None),
@@ -315,18 +361,24 @@ impl AppState {
             seasonal_items: Signal::new(Vec::new()),
             cinema_portal: Signal::new(None),
             cinema_portal_gen: Signal::new(0),
+            cinema_portal_closing: Signal::new(false),
+            cinema_entity_stack: Signal::new(Vec::new()),
 
             detail_modal: Signal::new(None),
             detail_related: Signal::new(Vec::new()),
             detail_comments: Signal::new(Vec::new()),
 
             active_playback: Signal::new(None),
+            cinema_playback_gen: Signal::new(0),
             active_provider: Signal::new(default_provider),
             cinema_pip_mode: Signal::new(false),
+            cinema_theater_mode: Signal::new(false),
+            cinema_theater_anim_tok: Signal::new(0),
             cinema_fullscreen: Signal::new(false),
             cinema_is_paused: Signal::new(false),
             cinema_buffering: Signal::new(false),
             cinema_watch_detail: Signal::new(None),
+            cinema_watch_collection: Signal::new(Vec::new()),
             cinema_watch_episodes: Signal::new(Vec::new()),
             cinema_watch_episodes_loading: Signal::new(false),
             cinema_watch_season: Signal::new(1),
@@ -339,7 +391,10 @@ impl AppState {
             cinema_duration_sec: Signal::new(0.0),
             cinema_buffered_sec: Signal::new(0.0),
             cinema_bridge_ready: Signal::new(false),
+            cinema_frame_ready: Signal::new(false),
+            cinema_needs_user_play: Signal::new(false),
             cinema_provider_blocked: Signal::new(false),
+            cinema_prev_pos_before_switch: Signal::new(None),
             cinema_skip_segments: Signal::new(MediaSkipSegments::default()),
             cinema_consecutive_binge_eps: Signal::new(0),
             cinema_volume: Signal::new(1.0),
@@ -355,6 +410,10 @@ impl AppState {
             cinema_auto_sync_locked: Signal::new(false),
             cinema_auto_sync_status: Signal::new(String::new()),
             cinema_ai_sync_busy: Signal::new(false),
+            cinema_ai_sync_pct: Signal::new(0),
+            cinema_ai_sync_mismatch: Signal::new(false),
+            cinema_ai_sync_transcript: Signal::new(String::new()),
+            cinema_sub_translating: Signal::new(false),
             cinema_ai_sync_seq: Signal::new(0),
             cinema_ai_sync_attempts: Signal::new(0),
             cinema_ai_sync_cooldown_until_ms: Signal::new(0),
@@ -491,12 +550,18 @@ impl AppState {
                 "if (document.fullscreenElement && document.exitFullscreen) { document.exitFullscreen().catch(function(){}); }",
             );
         }
+        let _ = document::eval(
+            "window.__saveroFlipCaptureEl && window.__saveroFlipCaptureEl('.cw-player-box');",
+        );
         crate::apply_os_fullscreen(enable);
         self.cinema_fullscreen.set(enable);
         if enable {
             self.chat_drawer_open.set(false);
             self.settings_open.set(false);
         }
+        let _ = document::eval(
+            "window.__saveroFlipPlay && window.__saveroFlipPlay('.cw-player-box', 300, true);",
+        );
     }
 
     pub fn set_cinema_paused(mut self, paused: bool) {
@@ -505,6 +570,218 @@ impl AppState {
         let _ = document::eval(&format!(
             "window.__saveroCinemaCmd && window.__saveroCinemaCmd('{cmd}');"
         ));
+    }
+
+    pub fn cinema_trigger_play(mut self) {
+        self.cinema_is_paused.set(false);
+        self.cinema_needs_user_play.set(false);
+        let _ =
+            document::eval("window.__saveroCinemaCmd && window.__saveroCinemaCmd('triggerPlay');");
+    }
+
+    pub fn toggle_cinema_theater_mode(mut self) {
+        if *self.cinema_fullscreen.peek() {
+            self.set_cinema_fullscreen(false);
+            self.cinema_theater_mode.set(true);
+            let tok = self.cinema_theater_anim_tok.peek().wrapping_add(1);
+            self.cinema_theater_anim_tok.set(tok);
+            return;
+        }
+        let _ = document::eval(
+            "window.__saveroFlipCaptureEl && window.__saveroFlipCaptureEl('.cw-player-box');",
+        );
+        let next = !*self.cinema_theater_mode.peek();
+        self.cinema_theater_mode.set(next);
+        let tok = self.cinema_theater_anim_tok.peek().wrapping_add(1);
+        self.cinema_theater_anim_tok.set(tok);
+        let _ = document::eval(
+            "window.__saveroFlipPlay && window.__saveroFlipPlay('.cw-player-box', 440, true);",
+        );
+    }
+
+    #[must_use]
+    pub fn can_nav_back(&self) -> bool {
+        (self.nav_index)() > 0
+    }
+
+    #[must_use]
+    pub fn can_nav_forward(&self) -> bool {
+        let idx = (self.nav_index)();
+        let len = self.nav_history.read().len();
+        idx + 1 < len
+    }
+
+    pub fn push_nav(mut self, entry: AppNavEntry) {
+        let cur_idx = *self.nav_index.peek();
+        let mut hist = self.nav_history.write();
+        if hist.get(cur_idx) == Some(&entry) {
+            return;
+        }
+        if cur_idx + 1 < hist.len() {
+            hist.truncate(cur_idx + 1);
+        }
+        hist.push(entry);
+        if hist.len() > 50 {
+            let excess = hist.len() - 50;
+            hist.drain(0..excess);
+        }
+        let new_idx = hist.len().saturating_sub(1);
+        drop(hist);
+        self.nav_index.set(new_idx);
+    }
+
+    fn apply_nav_entry(mut self, entry: AppNavEntry) {
+        self.close_cinema_portal();
+        self.settings_open.set(false);
+        match entry {
+            AppNavEntry::Tab(tab) => {
+                self.set_cinema_fullscreen(false);
+                if tab == DesktopTab::Cinema {
+                    self.active_playback.set(None);
+                    self.cinema_pip_mode.set(false);
+                    self.cinema_search_open.set(false);
+                    self.cinema_entity_stack.write().clear();
+                } else {
+                    if self.active_playback.peek().is_some() {
+                        self.cinema_pip_mode.set(true);
+                    }
+                    self.cinema_search_open.set(false);
+                }
+                self.active_tab.set(tab);
+            }
+            AppNavEntry::CinemaSearch { query } => {
+                self.set_cinema_fullscreen(false);
+                if self.active_playback.peek().is_some() {
+                    self.set_cinema_paused(true);
+                    self.cinema_pip_mode.set(true);
+                }
+                self.cinema_entity_stack.write().clear();
+                self.cinema_search_query.set(query);
+                self.cinema_search_open.set(true);
+                self.active_tab.set(DesktopTab::Cinema);
+            }
+            AppNavEntry::CinemaWatch(item) => {
+                self.active_tab.set(DesktopTab::Cinema);
+                let already_same = self.active_playback.peek().as_ref().is_some_and(|cur| {
+                    cur.tmdb_id == item.tmdb_id
+                        && cur.media_type == item.media_type
+                        && cur.season == item.season
+                        && cur.episode == item.episode
+                });
+                if already_same {
+                    self.cinema_search_open.set(false);
+                    self.cinema_entity_stack.write().clear();
+                    self.cinema_pip_mode.set(false);
+                } else {
+                    self.open_cinema_player_inner(item, false, false);
+                }
+            }
+            AppNavEntry::CinemaEntity(route) => {
+                self.set_cinema_fullscreen(false);
+                if self.active_playback.peek().is_some() {
+                    self.set_cinema_paused(true);
+                    self.cinema_pip_mode.set(true);
+                }
+                self.cinema_search_open.set(false);
+                self.active_tab.set(DesktopTab::Cinema);
+                self.cinema_entity_stack.set(vec![route]);
+            }
+        }
+    }
+
+    pub fn nav_back(mut self) {
+        let cur = *self.nav_index.peek();
+        if cur == 0 {
+            return;
+        }
+        let next_idx = cur - 1;
+        let target = self.nav_history.peek().get(next_idx).cloned();
+        if let Some(entry) = target {
+            self.nav_index.set(next_idx);
+            self.apply_nav_entry(entry);
+        }
+    }
+
+    pub fn nav_forward(mut self) {
+        let cur = *self.nav_index.peek();
+        let next_idx = cur + 1;
+        let target = self.nav_history.peek().get(next_idx).cloned();
+        if let Some(entry) = target {
+            self.nav_index.set(next_idx);
+            self.apply_nav_entry(entry);
+        }
+    }
+
+    pub fn navigate_tab(mut self, tab: DesktopTab) {
+        self.close_cinema_portal();
+        self.settings_open.set(false);
+        self.cinema_search_open.set(false);
+        if tab == DesktopTab::Cinema {
+            self.set_cinema_fullscreen(false);
+            self.active_playback.set(None);
+            self.cinema_pip_mode.set(false);
+            self.cinema_entity_stack.write().clear();
+        } else if *self.active_tab.peek() == DesktopTab::Cinema
+            && self.active_playback.peek().is_some()
+        {
+            self.cinema_pip_mode.set(true);
+        }
+        self.active_tab.set(tab);
+        self.push_nav(AppNavEntry::Tab(tab));
+    }
+
+    pub fn open_cinema_search(mut self, initial_query: Option<String>) {
+        self.close_cinema_portal();
+        self.set_cinema_fullscreen(false);
+        self.settings_open.set(false);
+        if self.active_playback.peek().is_some() {
+            self.set_cinema_paused(true);
+            self.cinema_pip_mode.set(true);
+        }
+        self.cinema_entity_stack.write().clear();
+        if let Some(q) = initial_query {
+            self.cinema_search_query.set(q);
+        }
+        let q_now = self.cinema_search_query.peek().clone();
+        self.cinema_search_open.set(true);
+        self.active_tab.set(DesktopTab::Cinema);
+        self.push_nav(AppNavEntry::CinemaSearch { query: q_now });
+    }
+
+    pub fn record_recent_search(mut self, term: &str) {
+        let clean = term.trim().to_owned();
+        if clean.len() < 2 {
+            return;
+        }
+        let mut rec = self.cinema_recent_searches.write();
+        rec.retain(|s| !s.eq_ignore_ascii_case(&clean));
+        rec.insert(0, clean);
+        rec.truncate(8);
+    }
+
+    pub fn open_cinema_entity(mut self, route: CinemaEntityRoute) {
+        self.close_cinema_portal();
+        self.set_cinema_fullscreen(false);
+        if self.active_playback.peek().is_some() {
+            self.set_cinema_paused(true);
+            self.cinema_pip_mode.set(true);
+        }
+        self.cinema_search_open.set(false);
+        self.active_tab.set(DesktopTab::Cinema);
+        let mut stack = self.cinema_entity_stack.write();
+        if stack.last() != Some(&route) {
+            stack.push(route.clone());
+        }
+        drop(stack);
+        self.push_nav(AppNavEntry::CinemaEntity(route));
+    }
+
+    pub fn pop_cinema_entity(mut self) {
+        if self.can_nav_back() {
+            self.nav_back();
+        } else {
+            self.cinema_entity_stack.write().pop();
+        }
     }
 
     pub fn cinema_seek(mut self, sec: f64) {
@@ -677,6 +954,9 @@ impl AppState {
         }
         self.cinema_auto_sync_locked.set(false);
         self.cinema_ai_sync_busy.set(false);
+        self.cinema_ai_sync_pct.set(0);
+        self.cinema_ai_sync_mismatch.set(false);
+        self.cinema_ai_sync_transcript.set(String::new());
         self.cinema_ai_sync_attempts.set(0);
         self.cinema_ai_sync_cooldown_until_ms.set(0);
         self.cinema_hls_failed.set(false);
@@ -685,6 +965,7 @@ impl AppState {
             (self.selected_sub_id)().is_some() || !(self.cinema_captured_vtt_cues)().is_empty();
         let has_ext = (self.selected_sub_id)().is_some();
         if has_target {
+            self.cinema_ai_sync_pct.set(12);
             self.cinema_auto_sync_status
                 .set("Mengekstrak audio...".to_owned());
             self.cinema_set_auto_sync_mode(true, has_ext);
@@ -909,8 +1190,26 @@ impl AppState {
     pub fn close_cinema_portal(mut self) {
         let next_gen = self.cinema_portal_gen.peek().wrapping_add(1);
         self.cinema_portal_gen.set(next_gen);
+        self.cinema_portal_closing.set(false);
         self.cinema_portal.set(None);
         self.detail_modal.set(None);
+    }
+
+    pub fn close_cinema_portal_animated(mut self) {
+        if self.cinema_portal.peek().is_none() || *self.cinema_portal_closing.peek() {
+            return;
+        }
+        let next_gen = self.cinema_portal_gen.peek().wrapping_add(1);
+        self.cinema_portal_gen.set(next_gen);
+        self.cinema_portal_closing.set(true);
+        spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            if *self.cinema_portal_gen.peek() == next_gen {
+                self.cinema_portal_closing.set(false);
+                self.cinema_portal.set(None);
+                self.detail_modal.set(None);
+            }
+        });
     }
 
     pub fn play_couple_chime(&self) {
@@ -1608,7 +1907,24 @@ impl AppState {
     }
 
     /// Opens the dedicated Cinema Watch Page ("Laman Player") first — NEVER jumps directly to bare fullscreen.
-    pub fn open_cinema_player(mut self, item: CinemaPlaybackItem, broadcast_if_together: bool) {
+    ///
+    /// CRITICAL ARCHITECTURE FIX:
+    /// Previously, `open_cinema_player` spawned TMDB/TheIntroDB/OpenSubtitles hydration inside
+    /// whichever caller component's Dioxus scope invoked it (often `CinemaContinuousPortal`, which
+    /// unmounts ~0.2ms later when `active_playback` flips to `Some`, instantly ABORTING the task!).
+    /// Now `open_cinema_player` performs 100% synchronous state handoff (including seeding optimistic
+    /// detail/episodes/logo from `detail_modal` & `card_artworks` on frame 0!) and bumps
+    /// `cinema_playback_gen`, which triggers parallel hydration safely inside `CinemaPlayerWorkspaceView`!
+    pub fn open_cinema_player(self, item: CinemaPlaybackItem, broadcast_if_together: bool) {
+        self.open_cinema_player_inner(item, broadcast_if_together, true);
+    }
+
+    fn open_cinema_player_inner(
+        mut self,
+        item: CinemaPlaybackItem,
+        broadcast_if_together: bool,
+        record_history: bool,
+    ) {
         let is_together = (self.watch_together_session_id)().is_some()
             || (self.active_call)()
                 .as_ref()
@@ -1638,6 +1954,54 @@ impl AppState {
                 document::eval("window.__saveroSetAudio && window.__saveroSetAudio('', false, 0);");
         }
 
+        // Preserve already-loaded detail & matching season episodes on frame 0 (0ms Logo PNG & Episode Rail!)
+        let existing_detail = self
+            .detail_modal
+            .peek()
+            .clone()
+            .filter(|d| Some(d.tmdb_id) == item.tmdb_id)
+            .or_else(|| {
+                self.cinema_watch_detail
+                    .peek()
+                    .clone()
+                    .filter(|d| Some(d.tmdb_id) == item.tmdb_id)
+            });
+        let target_season = item.season.max(1);
+        let seed_episodes: Vec<CinemaEpisodeItem> = if item.media_type != CinemaMediaType::Movie {
+            let cur_eps = self.cinema_watch_episodes.peek().clone();
+            if cur_eps
+                .first()
+                .is_some_and(|e| e.season_number == target_season)
+                && self
+                    .active_playback
+                    .peek()
+                    .as_ref()
+                    .is_some_and(|cur| cur.tmdb_id == item.tmdb_id)
+            {
+                cur_eps
+            } else if let Some(ref d) = existing_detail
+                && d.episodes
+                    .first()
+                    .is_some_and(|e| e.season_number == target_season)
+            {
+                d.episodes.clone()
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
+        let seed_related = if existing_detail.is_some() {
+            let dr = self.detail_related.peek().clone();
+            if !dr.is_empty() {
+                dr
+            } else {
+                self.cinema_watch_related.peek().clone()
+            }
+        } else {
+            Vec::new()
+        };
+
         self.active_provider.set(provider);
         self.cinema_pip_mode.set(false);
         self.cinema_fullscreen.set(false);
@@ -1648,6 +2012,11 @@ impl AppState {
         self.cinema_sub_offset_sec.set(saved_offset);
         self.cinema_sub_scale.set(1.0);
         self.cinema_auto_sync_locked.set(cached_offset.is_some());
+        self.cinema_ai_sync_pct
+            .set(if cached_offset.is_some() { 100 } else { 0 });
+        self.cinema_ai_sync_mismatch.set(false);
+        self.cinema_ai_sync_transcript.set(String::new());
+        self.cinema_sub_translating.set(false);
         self.cinema_auto_sync_status.set(match cached_offset {
             Some(off) if off.abs() < 0.04 => "Sinkron Audio".to_owned(),
             Some(off) => format!("Sinkron ({off:+.2}s)"),
@@ -1666,238 +2035,81 @@ impl AppState {
         } else {
             0.0
         };
-        self.cinema_watch_season.set(item.season.max(1));
+        self.cinema_watch_season.set(target_season);
         self.cinema_current_sec.set(safe_start);
         self.cinema_duration_sec.set(safe_start.max(60.0));
         self.cinema_buffered_sec.set(safe_start);
         self.cinema_bridge_ready.set(false);
+        self.cinema_frame_ready.set(false);
+        self.cinema_needs_user_play.set(false);
         self.cinema_provider_blocked.set(false);
+        self.cinema_prev_pos_before_switch.set(None);
         self.cinema_skip_segments.set(MediaSkipSegments::default());
         self.cinema_playback_rate.set(1.0);
         self.cinema_fit_cover.set(false);
         self.cinema_native_chrome.set(false);
         self.cinema_native_subs.set(Vec::new());
         self.cinema_audio_tracks.set(Vec::new());
-        self.cinema_watch_detail.set(None);
-        self.cinema_watch_episodes.set(Vec::new());
-        self.cinema_watch_episodes_loading
-            .set(item.media_type != CinemaMediaType::Movie);
-        self.cinema_watch_related.set(Vec::new());
+        self.cinema_watch_detail.set(existing_detail);
+        self.cinema_watch_collection.set(Vec::new());
+        let eps_loading = item.media_type != CinemaMediaType::Movie && seed_episodes.is_empty();
+        self.cinema_watch_episodes.set(seed_episodes);
+        self.cinema_watch_episodes_loading.set(eps_loading);
+        self.cinema_watch_related.set(seed_related);
         self.cinema_watch_comments.set(Vec::new());
         self.cinema_danmaku_rows.set(Vec::new());
         self.external_subs.set(Vec::new());
         self.active_sub_cues.set(Vec::new());
         self.selected_sub_id.set(None);
-        self.active_playback.set(Some(item.clone()));
+        self.cinema_portal_closing.set(false);
         self.cinema_portal.set(None);
         self.detail_modal.set(None);
         self.cinema_search_open.set(false);
+        self.cinema_entity_stack.write().clear();
+        self.active_tab.set(DesktopTab::Cinema);
+        self.active_playback.set(Some(item.clone()));
+        let next_pb_gen = self.cinema_playback_gen.peek().wrapping_add(1).max(1);
+        self.cinema_playback_gen.set(next_pb_gen);
+        if record_history {
+            self.push_nav(AppNavEntry::CinemaWatch(item.clone()));
+        }
 
         let _ = document::eval(&format!(
             "window.__saveroResetCinemaPos && window.__saveroResetCinemaPos({:.2});\
-             window.__saveroFlipPlay && window.__saveroFlipPlay('.cw-player-box', 540);",
+             window.__saveroFlipPlay && window.__saveroFlipPlay('.cw-player-box', 480);",
             item.start_at_seconds
         ));
 
-        // Background hydrate: full detail (logo + synopsis for Netflix Pause Overlay), episodes, comments,
-        // preloaded Danmaku timeline, and OpenSubtitles fallback tracks!
-        let tmdb = (self.tmdb)();
-        let pref_lang = prefs.auto_subtitle_lang.clone();
-        let item_sub = item.clone();
-        let supa_opt = (self.supabase)();
-        spawn(async move {
-            let mut runtime_hint: Option<i32> = None;
-            let mut effective_item = item_sub.clone();
-            // If Continue Watching / shared item lacks a positive tmdb_id (e.g. saved with imdb/local ID),
-            // auto-resolve it via TMDB search so episodes, original language & metadata ALWAYS load!
-            let mut resolved_tid = item_sub.tmdb_id.filter(|id| *id > 0);
-            if resolved_tid.is_none()
-                && !item_sub.title.trim().is_empty()
-                && let Ok(found) = tmdb.search_multi(&item_sub.title).await
-                && let Some(best) = found
-                    .iter()
-                    .find(|x| {
-                        x.media_type == item_sub.media_type
-                            && x.title.eq_ignore_ascii_case(item_sub.title.trim())
-                    })
-                    .or_else(|| found.iter().find(|x| x.media_type == item_sub.media_type))
-                    .or_else(|| found.first())
-            {
-                resolved_tid = Some(best.tmdb_id);
-                effective_item.tmdb_id = Some(best.tmdb_id);
-                effective_item.media_type = best.media_type;
-                if (self.active_playback)()
-                    .as_ref()
-                    .is_some_and(|cur| cur.title == item_sub.title)
-                    && let Some(cur) = self.active_playback.write().as_mut()
-                {
-                    cur.tmdb_id = Some(best.tmdb_id);
-                    cur.media_type = best.media_type;
-                }
-            }
-
-            if let Some(tid) = resolved_tid
-                && let Ok((detail, related)) = tmdb
-                    .fetch_title_detail(effective_item.media_type, tid)
-                    .await
-            {
-                runtime_hint = detail.runtime_minutes;
-                // Guard against stale/mismatched Continue Watching or Platform media_type
-                // (e.g. a TV series previously saved as Movie -> upgrade active_playback to Tv!)
-                if detail.media_type != effective_item.media_type {
-                    effective_item.media_type = detail.media_type;
-                    if (self.active_playback)()
-                        .as_ref()
-                        .is_some_and(|cur| cur.tmdb_id == Some(tid))
-                        && let Some(cur) = self.active_playback.write().as_mut()
-                    {
-                        cur.media_type = detail.media_type;
-                        cur.total_seasons = detail.total_seasons;
-                        cur.total_episodes = detail.total_episodes;
-                        if cur.imdb_id.is_none() {
-                            cur.imdb_id = detail.imdb_id.clone();
-                        }
-                    }
-                }
-                let season_eps = if detail.media_type != CinemaMediaType::Movie {
-                    let target_s = effective_item.season.max(1);
-                    if target_s > 1 || detail.episodes.is_empty() {
-                        let fetched = tmdb
-                            .fetch_season_episodes(tid, target_s)
-                            .await
-                            .unwrap_or_default();
-                        if !fetched.is_empty() {
-                            fetched
-                        } else {
-                            detail.episodes.clone()
-                        }
-                    } else {
-                        detail.episodes.clone()
-                    }
-                } else {
-                    Vec::new()
-                };
-                // Only update watch signals if this title is still the active playback!
-                if (self.active_playback)()
-                    .as_ref()
-                    .is_some_and(|cur| cur.tmdb_id == Some(tid))
-                {
-                    self.cinema_watch_episodes.set(season_eps);
-                    self.cinema_watch_episodes_loading.set(false);
-                    self.cinema_watch_detail.set(Some(detail));
-                    self.cinema_watch_related.set(related);
-                }
-            } else {
-                self.cinema_watch_episodes_loading.set(false);
-            }
-
-            // 4-Layer Accurate Skip Intro / Recap / Credits / Preview Fetcher (TheIntroDB v4 -> AniSkip v2)
-            let seg_item = effective_item.clone();
-            let tmdb_seg = tmdb.clone();
-            spawn(async move {
-                let segs = tmdb_seg.fetch_media_segments(&seg_item).await;
-                if self.active_playback.peek().as_ref().is_some_and(|cur| {
-                    cur.tmdb_id == seg_item.tmdb_id
-                        && cur.season == seg_item.season
-                        && cur.episode == seg_item.episode
-                }) {
-                    self.cinema_skip_segments.set(segs);
-                }
-            });
-
-            if let Some(supa_c) = supa_opt {
-                let ext_id = effective_item.external_id();
-                let (cm_res, dm_res) = tokio::join!(
-                    supa_c.load_cinema_comments_for(effective_item.media_type.as_str(), &ext_id),
-                    supa_c.load_cinema_danmaku(
-                        effective_item.media_type.as_str(),
-                        &ext_id,
-                        effective_item.season,
-                        effective_item.episode
-                    ),
-                );
-                if let Ok(cm) = cm_res {
-                    self.cinema_watch_comments.set(cm);
-                }
-                if let Ok(dm) = dm_res {
-                    self.cinema_danmaku_rows.set(dm);
-                }
-            }
-
-            // OpenSubtitles v3 -> v2 external auto-subtitle cascade.
-            // CRITICAL: Only auto-enable external overlay when provider lacks built-in subtitles
-            // OR user disabled `prefer_provider_subtitles` — prevents double overlapping subtitles!
-            let tracks = tmdb.fetch_external_subtitles(&effective_item).await;
-            let should_auto_enable_ext =
-                !provider.has_builtin_subtitles() || !prefs.prefer_provider_subtitles;
-            if should_auto_enable_ext
-                && let Some(best) = tracks
-                    .iter()
-                    .find(|t| t.language_code == pref_lang)
-                    .or_else(|| tracks.iter().find(|t| t.language_code == "en"))
-                    .or_else(|| tracks.first())
-                    .cloned()
-            {
-                let cues = tmdb.download_subtitle_cues(&best.url).await;
-                if saved_offset.abs() < 0.05 {
-                    let dur_now = (self.cinema_duration_sec)();
-                    if let Some(auto_off) = estimate_intro_offset_sec(&cues, dur_now, runtime_hint)
-                    {
-                        self.cinema_sub_offset_sec.set(auto_off);
-                    }
-                }
-                self.selected_sub_id.set(Some(best.id));
-                self.active_sub_cues.set(cues);
-            }
-            self.external_subs.set(tracks);
-        });
-
-        // Persist initial Continue Watching entry & optional Watch Together broadcast
-        if let (Some(supa), Some(prof)) = ((self.supabase)(), (self.profile)()) {
-            let item_db = item.clone();
-            let prov_str = provider.as_str().to_owned();
-            spawn(async move {
-                let _ = supa
-                    .upsert_cinema_watch_progress(
-                        prof,
-                        &item_db,
-                        &prov_str,
-                        item_db.start_at_seconds,
-                        3600.0,
-                    )
-                    .await;
-                if let Ok(cw) = supa.load_cinema_watch_progress(40).await {
-                    self.continue_watching.set(cw);
-                }
-            });
-
-            if broadcast_if_together
-                && let (Some(sid), Some(rt)) =
-                    ((self.watch_together_session_id)(), (self.realtime_handle)())
-            {
-                let pkt = WatchTogetherPacket {
-                    session_id: sid,
-                    action: "open".to_owned(),
-                    media_type: item.media_type.as_str().to_owned(),
-                    external_id: item.external_id(),
-                    tmdb_id: item.tmdb_id,
-                    imdb_id: item.imdb_id,
-                    mal_id: item.mal_id,
-                    title: item.title,
-                    poster_path: item.poster_path,
-                    season: item.season,
-                    episode: item.episode,
-                    provider_id: provider.as_str().to_owned(),
-                    position_sec: item.start_at_seconds,
-                    anchor_ms: chrono::Utc::now().timestamp_millis() as f64,
-                    is_playing: true,
-                    reaction_emoji: None,
-                    updated_by: prof.as_str().to_owned(),
-                    sent_at_ms: chrono::Utc::now().timestamp_millis() as f64,
-                };
-                if let Ok(val) = serde_json::to_value(pkt) {
-                    rt.send_broadcast("cinema_watch_sync", val);
-                }
+        // Watch Together real-time broadcast (synchronous over RealtimeHandle — survives any unmount!)
+        if broadcast_if_together
+            && let (Some(prof), Some(sid), Some(rt)) = (
+                (self.profile)(),
+                (self.watch_together_session_id)(),
+                (self.realtime_handle)(),
+            )
+        {
+            let pkt = WatchTogetherPacket {
+                session_id: sid,
+                action: "open".to_owned(),
+                media_type: item.media_type.as_str().to_owned(),
+                external_id: item.external_id(),
+                tmdb_id: item.tmdb_id,
+                imdb_id: item.imdb_id,
+                mal_id: item.mal_id,
+                title: item.title,
+                poster_path: item.poster_path,
+                season: item.season,
+                episode: item.episode,
+                provider_id: provider.as_str().to_owned(),
+                position_sec: item.start_at_seconds,
+                anchor_ms: chrono::Utc::now().timestamp_millis() as f64,
+                is_playing: true,
+                reaction_emoji: None,
+                updated_by: prof.as_str().to_owned(),
+                sent_at_ms: chrono::Utc::now().timestamp_millis() as f64,
+            };
+            if let Ok(val) = serde_json::to_value(pkt) {
+                rt.send_broadcast("cinema_watch_sync", val);
             }
         }
     }

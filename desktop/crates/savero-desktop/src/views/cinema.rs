@@ -9,16 +9,18 @@
 //!   Persisted Video Quality (Auto default), and Concurrent Server Ping Switcher!
 
 use crate::icons::{
-    EqualizerBarsSvg, ICON_AUDIO_SYNC, ICON_BACK, ICON_CHECK, ICON_CHEVRON_DOWN, ICON_CHEVRON_LEFT,
-    ICON_CHEVRON_RIGHT, ICON_CLOSE, ICON_DANMAKU, ICON_FAST_FORWARD, ICON_INFO, ICON_PHONE,
-    ICON_PIP, ICON_PLAY, ICON_QUALITY, ICON_REFRESH, ICON_ROTATE_CCW, ICON_SEARCH,
-    ICON_SEEK_BACK_10, ICON_SEEK_FWD_10, ICON_SEND, ICON_SERVER, ICON_SHARE, ICON_SHUFFLE,
-    ICON_SKIP_NEXT, ICON_SLIDERS, ICON_SMILE, ICON_SNOWFLAKE, ICON_SPEED, ICON_STAR,
-    ICON_SUBTITLES, ICON_USERS, ICON_VOLUME, MorphFitModeSvg, MorphFullscreenSvg,
-    MorphPlayPauseSvg, MorphPlusCheckSvg, MorphVolumeSvg, SvgIcon,
+    AiSyncRingIcon, ChristmasNeonGarlandSvg, EqualizerBarsSvg, ICON_AUDIO_SYNC, ICON_BACK,
+    ICON_CHECK, ICON_CHEVRON_DOWN, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_CLOSE, ICON_DANMAKU,
+    ICON_FAST_FORWARD, ICON_INFO, ICON_NETWORK, ICON_PERSON, ICON_PHONE, ICON_PIP, ICON_PLAY,
+    ICON_QUALITY, ICON_REFRESH, ICON_ROTATE_CCW, ICON_SEARCH, ICON_SEEK_BACK_10, ICON_SEEK_FWD_10,
+    ICON_SEND, ICON_SERVER, ICON_SHARE, ICON_SHUFFLE, ICON_SKIP_NEXT, ICON_SLIDERS, ICON_SMILE,
+    ICON_SNOWFLAKE, ICON_SPEED, ICON_STAR, ICON_STUDIO, ICON_SUBTITLES, ICON_TRANSLATE, ICON_USERS,
+    ICON_VOLUME, MorphFitModeSvg, MorphFullscreenSvg, MorphPlayPauseSvg, MorphPlusCheckSvg,
+    MorphTheaterSvg, MorphVolumeSvg, SvgIcon,
 };
 use crate::state::{
-    AppState, CinemaPortalMode, CinemaPortalState, NativeAudioTrack, NativeSubtitleTrack,
+    AppState, CinemaEntityRoute, CinemaPortalMode, CinemaPortalState, NativeAudioTrack,
+    NativeSubtitleTrack,
 };
 use dioxus::prelude::*;
 use savero_backend::hls_sync::{HlsSyncSource, extract_hls_background_audio};
@@ -26,8 +28,8 @@ use savero_core::embed_providers::{EmbedUrlOptions, build_embed_url, fnv1a64};
 use savero_core::media_segments::{MediaSegmentKind, SkipSegmentSource};
 use savero_core::models::{
     CINEMA_PLATFORMS, ChatRichCard, ChatThreadKind, CinemaCatalogItem, CinemaDanmakuRow,
-    CinemaEpisodeItem, CinemaMediaType, CinemaPlaybackItem, CoupleProfile, EmbedProviderId,
-    format_mm_ss,
+    CinemaEpisodeItem, CinemaMediaType, CinemaMultiSearchResult, CinemaOrgDetail,
+    CinemaPersonDetail, CinemaPlaybackItem, CoupleProfile, EmbedProviderId, format_mm_ss,
 };
 use savero_core::recommendation::{
     CinemaMoodPreset, compute_couple_match_pct, derive_mood_tags, pick_three_quick_candidates,
@@ -36,7 +38,8 @@ use savero_core::recommendation::{
 use savero_core::seasonal::{SeasonalThemeKind, detect_active_season};
 use savero_core::subtitles::{
     active_cue_at_linear, auto_sync_full_timelines, build_candidate_cues_window,
-    format_netflix_lines, is_near_dialogue_cue, parse_subtitles, pick_dialogue_anchors,
+    estimate_intro_offset_sec, format_netflix_lines, is_near_dialogue_cue, parse_subtitles,
+    pick_dialogue_anchors, transcript_cue_overlap_score,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -118,17 +121,23 @@ pub fn CinemaWorkspaceView() -> Element {
     let cinema_pip = (state.cinema_pip_mode)();
     let cinema_fullscreen = (state.cinema_fullscreen)();
     let search_open = (state.cinema_search_open)();
+    let active_entity = state.cinema_entity_stack.read().last().cloned();
 
-    // 1. Active Laman Player OR True Fullscreen Theater Mode
+    // 1. Full-Canvas GogoFlix Search View (accessible from ANY view — including Laman Player!)
+    if search_open {
+        return rsx! { CinemaFullSearchView {} };
+    }
+
+    // 2. Dedicated Actor / Director / Production Studio / TV Network Page (with real Back/Forward history!)
+    if let Some(route) = active_entity {
+        return rsx! { CinemaEntityPageView { route } };
+    }
+
+    // 3. Active Laman Player OR True Fullscreen Theater Mode
     if let Some(item) = active_playback
         && !cinema_pip
     {
         return rsx! { CinemaPlayerWorkspaceView { item, is_fullscreen: cinema_fullscreen } };
-    }
-
-    // 2. Full-Canvas 7Movies Search View (triggered via topbar 🔍)
-    if search_open {
-        return rsx! { CinemaFullSearchView {} };
     }
 
     let trending_movies = state.trending_movies.read();
@@ -148,7 +157,6 @@ pub fn CinemaWorkspaceView() -> Element {
     let mood_loading = (state.cinema_mood_loading)();
     let because_title = (state.cinema_because_title)();
     let because_items = state.cinema_because_items.read();
-    let artworks = state.card_artworks.read();
     let active_season = (state.active_season)();
     let seasonal_items = state.seasonal_items.read();
     let seasonal_enabled = state.prefs.read().seasonal_theme_enabled;
@@ -316,6 +324,9 @@ pub fn CinemaWorkspaceView() -> Element {
                 }
             },
             // 1. Isolated Full-Bleed Hero Showcase (7-second rotation NEVER re-renders the shelves below!)
+            if active_season == SeasonalThemeKind::Christmas && active_nav() != CinemaBrowseNav::MyList {
+                ChristmasNeonGarlandSvg {}
+            }
             if has_fullbleed_hero {
                 CinemaHeroShowcase {
                     slides: hero_slides,
@@ -338,7 +349,10 @@ pub fn CinemaWorkspaceView() -> Element {
             }
 
             div { class: if has_fullbleed_hero { "atv-cinema-inner over-hero" } else { "atv-cinema-inner" },
-                if active_season != SeasonalThemeKind::None && active_nav() != CinemaBrowseNav::MyList {
+                if active_season != SeasonalThemeKind::None
+                    && active_season != SeasonalThemeKind::Christmas
+                    && active_nav() != CinemaBrowseNav::MyList
+                {
                     div { class: "seasonal-festive-bar",
                         div { class: "seasonal-garland-lights" }
                     }
@@ -462,9 +476,9 @@ pub fn CinemaWorkspaceView() -> Element {
                                         let watcher = CoupleProfile::from_db(&cw.profile).unwrap_or(CoupleProfile::Savero);
                                         let chibi_url = state.chibi_url(watcher, "bahagia");
                                         let cw_mt = CinemaMediaType::from_db(&cw.media_type);
-                                        let cw_art = cw
-                                            .tmdb_id
-                                            .and_then(|tid| artworks.get(&(cw_mt, tid)).cloned());
+                                        let cw_art = cw.tmdb_id.and_then(|tid| {
+                                            state.card_artworks.peek().get(&(cw_mt, tid)).cloned()
+                                        });
                                         let cw_titled = cw_art
                                             .as_ref()
                                             .and_then(|a| a.titled_backdrop_url.clone());
@@ -923,16 +937,20 @@ pub fn CinemaWorkspaceView() -> Element {
                                 let feat = &quick_picker_candidates[active_i];
                                 let feat_pct = compute_couple_match_pct(feat, &pref_genres, Some(effective_mood));
                                 let feat_tags = derive_mood_tags(feat).join(" · ");
-                                let feat_art = artworks.get(&(feat.media_type, feat.tmdb_id));
+                                let feat_art = state
+                                    .card_artworks
+                                    .peek()
+                                    .get(&(feat.media_type, feat.tmdb_id))
+                                    .cloned();
                                 let feat_bg = feat
                                     .backdrop_url()
-                                    .or_else(|| feat_art.and_then(|a| a.titled_backdrop_url.clone()))
+                                    .or_else(|| feat_art.as_ref().and_then(|a| a.titled_backdrop_url.clone()))
                                     .or_else(|| feat.poster_url());
                                 let feat_logo = feat
                                     .logo_url
                                     .clone()
-                                    .or_else(|| feat_art.and_then(|a| a.logo_url.clone()));
-                                let feat_cert = feat_art.and_then(|a| a.certification.clone());
+                                    .or_else(|| feat_art.as_ref().and_then(|a| a.logo_url.clone()));
+                                let feat_cert = feat_art.as_ref().and_then(|a| a.certification.clone());
                                 let feat_play = feat.to_playback_item();
                                 let feat_together = feat.to_playback_item();
                                 let feat_det = feat.clone();
@@ -1016,11 +1034,15 @@ pub fn CinemaWorkspaceView() -> Element {
                                         for (idx, cand) in quick_picker_candidates.iter().enumerate() {
                                             {
                                                 let pct = compute_couple_match_pct(cand, &pref_genres, Some(effective_mood));
-                                                let c_art = artworks.get(&(cand.media_type, cand.tmdb_id));
+                                                let c_art = state
+                                                    .card_artworks
+                                                    .peek()
+                                                    .get(&(cand.media_type, cand.tmdb_id))
+                                                    .cloned();
                                                 let thumb = cand
                                                     .titled_backdrop_url
                                                     .clone()
-                                                    .or_else(|| c_art.and_then(|a| a.titled_backdrop_url.clone()))
+                                                    .or_else(|| c_art.as_ref().and_then(|a| a.titled_backdrop_url.clone()))
                                                     .or_else(|| cand.card_backdrop_url())
                                                     .or_else(|| cand.poster_url());
                                                 let is_sel = idx == active_i;
@@ -1059,84 +1081,407 @@ pub fn CinemaWorkspaceView() -> Element {
     }
 }
 
-/// 7Movies-style Full-Canvas Search Overlay (large pill input + 4-col 16:9 Titled Backdrop grid)
+const POPULAR_SEARCH_TERMS: [&str; 10] = [
+    "Spider-Man",
+    "Jujutsu Kaisen",
+    "Stranger Things",
+    "Interstellar",
+    "The Amazing World of Gumball",
+    "One Piece",
+    "The Last of Us",
+    "Spirited Away",
+    "Dune",
+    "Harry Potter",
+];
+
+fn levenshtein_distance(a: &str, b: &str) -> usize {
+    let ac: Vec<char> = a.chars().collect();
+    let bc: Vec<char> = b.chars().collect();
+    let (m, n) = (ac.len(), bc.len());
+    let mut dp = vec![vec![0usize; n + 1]; m + 1];
+    for (i, row) in dp.iter_mut().enumerate().take(m + 1) {
+        row[0] = i;
+    }
+    for (j, cell) in dp[0].iter_mut().enumerate().take(n + 1) {
+        *cell = j;
+    }
+    for i in 1..=m {
+        for j in 1..=n {
+            let cost = usize::from(ac[i - 1] != bc[j - 1]);
+            dp[i][j] = (dp[i - 1][j] + 1)
+                .min(dp[i][j - 1] + 1)
+                .min(dp[i - 1][j - 1] + cost);
+        }
+    }
+    dp[m][n]
+}
+
+fn suggest_spelling_correction(query: &str, recent: &[String]) -> Option<String> {
+    let q = query.trim();
+    if q.chars().count() < 3 {
+        return None;
+    }
+    let norm = q.to_ascii_lowercase();
+    let max_dist = (norm.len() / 4).max(2);
+    let mut best: Option<(usize, String)> = None;
+    for cand in recent
+        .iter()
+        .map(String::as_str)
+        .chain(POPULAR_SEARCH_TERMS.iter().copied())
+    {
+        let cl = cand.trim().to_ascii_lowercase();
+        if cl.is_empty() || cl == norm {
+            continue;
+        }
+        let d = levenshtein_distance(&norm, &cl);
+        let max_len = norm.len().max(cl.len()).max(1);
+        if d <= max_dist
+            && (d as f64 / max_len as f64) <= 0.36
+            && best.as_ref().is_none_or(|(bd, _)| d < *bd)
+        {
+            best = Some((d, cand.to_owned()));
+        }
+    }
+    best.map(|(_, s)| s)
+}
+
+fn person_initials(name: &str) -> String {
+    let mut out = String::with_capacity(2);
+    for part in name.split_whitespace().take(2) {
+        if let Some(ch) = part.chars().next() {
+            out.push(ch.to_ascii_uppercase());
+        }
+    }
+    if out.is_empty() { "?".to_owned() } else { out }
+}
+
+/// GogoFlix-Grade Full-Canvas Search Experience (Unslopped Apple/macOS Craft):
+/// - Accessible from ANY screen including Laman Player (Back `<` returns straight to your movie!)
+/// - Multi-type TMDB search: Movies, Series, Anime & People (real portraits!)
+/// - Filter pills with live counts + Sort (`Relevansi` / `Terbaru` / `Rating Tertinggi`)
+/// - Recent Searches + Popular Quick Picks + Levenshtein `"Mungkin maksudmu..."` typo recovery!
 #[component]
 fn CinemaFullSearchView() -> Element {
     let mut state = use_context::<AppState>();
-    let mut query = use_signal(String::new);
-    let mut results = use_signal(Vec::<CinemaCatalogItem>::new);
+    let mut search_res = use_signal(CinemaMultiSearchResult::default);
     let mut searching = use_signal(|| false);
+    let mut filter_kind = use_signal(|| "all".to_owned());
+    let mut sort_by = use_signal(|| "default".to_owned());
+    let mut search_seq = use_signal(|| 0u64);
+
+    let query_now = (state.cinema_search_query)();
+    let query_eff = query_now.clone();
+    let recent_list = (state.cinema_recent_searches)();
+
+    // Auto-run debounced search whenever `cinema_search_query` changes (e.g. from topbar or Back/Forward!)
+    use_effect(use_reactive!(|(query_eff,)| {
+        let trimmed = query_eff.trim().to_owned();
+        let seq = search_seq.peek().wrapping_add(1);
+        search_seq.set(seq);
+        if trimmed.len() < 2 {
+            search_res.set(CinemaMultiSearchResult::default());
+            searching.set(false);
+            return;
+        }
+        searching.set(true);
+        let tmdb = (state.tmdb)();
+        spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(240)).await;
+            if *search_seq.peek() != seq {
+                return;
+            }
+            if let Ok(found) = tmdb.search_multi_rich(&trimmed).await {
+                if *search_seq.peek() != seq {
+                    return;
+                }
+                let enriched = tmdb.enrich_catalog_artworks(&found.items, 12).await;
+                if !enriched.is_empty() {
+                    state.card_artworks.write().extend(enriched);
+                }
+                if *search_seq.peek() == seq {
+                    search_res.set(found);
+                }
+            }
+            if *search_seq.peek() == seq {
+                searching.set(false);
+            }
+        });
+    }));
 
     let open_detail = move |item: CinemaCatalogItem| {
         state.open_cinema_detail(item);
+    };
+
+    let data = search_res();
+    let movies_cnt = data
+        .items
+        .iter()
+        .filter(|x| x.media_type == CinemaMediaType::Movie)
+        .count();
+    let tv_cnt = data
+        .items
+        .iter()
+        .filter(|x| x.media_type == CinemaMediaType::Tv)
+        .count();
+    let anime_cnt = data
+        .items
+        .iter()
+        .filter(|x| x.media_type == CinemaMediaType::Anime)
+        .count();
+    let people_cnt = data.people.len();
+    let all_cnt = data.items.len();
+
+    let mut filtered_items: Vec<CinemaCatalogItem> = match filter_kind().as_str() {
+        "movie" => data
+            .items
+            .iter()
+            .filter(|x| x.media_type == CinemaMediaType::Movie)
+            .cloned()
+            .collect(),
+        "tv" => data
+            .items
+            .iter()
+            .filter(|x| x.media_type == CinemaMediaType::Tv)
+            .cloned()
+            .collect(),
+        "anime" => data
+            .items
+            .iter()
+            .filter(|x| x.media_type == CinemaMediaType::Anime)
+            .cloned()
+            .collect(),
+        "person" => Vec::new(),
+        _ => data.items.clone(),
+    };
+
+    match sort_by().as_str() {
+        "newest" => {
+            filtered_items.sort_by_key(|a| std::cmp::Reverse(a.release_year.unwrap_or(0)));
+        }
+        "top_rated" => filtered_items.sort_by(|a, b| b.vote_average.total_cmp(&a.vote_average)),
+        _ => {}
+    }
+
+    let has_query = query_now.trim().len() >= 2;
+    let did_you_mean = if has_query && !searching() && all_cnt == 0 && people_cnt == 0 {
+        suggest_spelling_correction(&query_now, &recent_list)
+    } else {
+        None
     };
 
     rsx! {
         div { class: "atv-search-page stage-fade",
             div { class: "atv-search-header",
                 div { class: "atv-search-pill-lg",
-                    SvgIcon { path: ICON_SEARCH, size: 20 }
+                    SvgIcon { path: ICON_SEARCH, size: 18 }
                     input {
                         autofocus: true,
-                        placeholder: "Cari film, serial, atau anime...",
-                        value: "{query}",
+                        placeholder: "Cari film, serial, anime, atau nama aktor & sutradara...",
+                        value: "{query_now}",
                         oninput: move |ev| {
-                            let val = ev.value();
-                            query.set(val.clone());
-                            if val.trim().len() >= 2 {
-                                searching.set(true);
-                                let tmdb = (state.tmdb)();
-                                spawn(async move {
-                                    if let Ok(found) = tmdb.search_multi(&val).await {
-                                        let enriched = tmdb.enrich_catalog_artworks(&found, 12).await;
-                                        if !enriched.is_empty() {
-                                            state.card_artworks.write().extend(enriched);
-                                        }
-                                        results.set(found);
-                                    }
-                                    searching.set(false);
-                                });
-                            } else {
-                                results.set(Vec::new());
-                                searching.set(false);
+                            state.cinema_search_query.set(ev.value());
+                        },
+                        onkeydown: move |ev| {
+                            if ev.key() == Key::Enter {
+                                let q = state.cinema_search_query.peek().clone();
+                                state.record_recent_search(&q);
+                            } else if ev.key() == Key::Escape {
+                                if state.can_nav_back() {
+                                    state.nav_back();
+                                } else {
+                                    state.cinema_search_open.set(false);
+                                }
                             }
                         },
                     }
                     if searching() {
-                        div { class: "spinner" }
-                    } else if !query().is_empty() {
+                        div { class: "spinner", style: "width:16px;height:16px;" }
+                    } else if !query_now.is_empty() {
                         button {
                             class: "atv-circle-btn",
+                            title: "Bersihkan pencarian",
                             onclick: move |_| {
-                                query.set(String::new());
-                                results.set(Vec::new());
+                                state.cinema_search_query.set(String::new());
+                                search_res.set(CinemaMultiSearchResult::default());
                             },
                             SvgIcon { path: ICON_CLOSE, size: 14 }
                         }
                     }
                 }
-                button {
-                    class: "btn-ghost",
-                    onclick: move |_| state.cinema_search_open.set(false),
-                    "Tutup"
+            }
+
+            if has_query {
+                div { class: "gf-search-toolbar",
+                    div { class: "gf-search-filters",
+                        for (fkey, flbl, fcnt) in [
+                            ("all", "Semua", all_cnt),
+                            ("movie", "Film", movies_cnt),
+                            ("tv", "Serial", tv_cnt),
+                            ("anime", "Anime", anime_cnt),
+                            ("person", "Tokoh", people_cnt),
+                        ] {
+                            button {
+                                key: "sf-{fkey}",
+                                class: if filter_kind() == fkey { "atv-cat-pill active tnum" } else { "atv-cat-pill tnum" },
+                                onclick: move |_| filter_kind.set(fkey.to_owned()),
+                                "{flbl}"
+                                span { class: "gf-pill-count", "{fcnt}" }
+                            }
+                        }
+                    }
+                    if filter_kind() != "person" {
+                        div { class: "gf-search-sort",
+                            span { class: "cw-order-label", "Urutkan" }
+                            select {
+                                class: "cw-order-select",
+                                value: "{sort_by()}",
+                                onchange: move |ev| sort_by.set(ev.value()),
+                                option { value: "default", "Relevansi" }
+                                option { value: "newest", "Terbaru" }
+                                option { value: "top_rated", "Rating Tertinggi" }
+                            }
+                        }
+                    }
                 }
             }
 
-            if query().trim().is_empty() {
-                div { style: "padding:24px 0;color:var(--muted-ink);font-size:13px;",
-                    "Ketik minimal 2 huruf untuk mencari katalog TMDB film, serial, dan anime."
+            if let Some(sug) = did_you_mean {
+                {
+                    let sug_click = sug.clone();
+                    rsx! {
+                        div { class: "gf-dym-banner",
+                            span { "Mungkin maksudmu " }
+                            button {
+                                class: "gf-dym-btn",
+                                onclick: move |_| {
+                                    state.record_recent_search(&sug_click);
+                                    state.cinema_search_query.set(sug_click.clone());
+                                },
+                                "\"{sug}\""
+                            }
+                            span { "?" }
+                        }
+                    }
                 }
-            } else if results().is_empty() && !searching() {
-                div { style: "padding:24px 0;color:var(--muted-ink);font-size:13px;",
-                    "Tidak ditemukan hasil untuk \"{query}\"."
+            }
+
+            if !has_query {
+                div { class: "gf-search-empty-grid",
+                    if !recent_list.is_empty() {
+                        div { class: "gf-search-block",
+                            div { class: "gf-search-block-head",
+                                span { class: "gf-search-block-title", "Pencarian Terakhir" }
+                                button {
+                                    class: "cw-synopsis-more",
+                                    onclick: move |_| state.cinema_recent_searches.write().clear(),
+                                    "Bersihkan"
+                                }
+                            }
+                            div { class: "gf-chip-wrap",
+                                for term in recent_list.iter().cloned() {
+                                    {
+                                        let tc = term.clone();
+                                        rsx! {
+                                            button {
+                                                key: "rec-{term}",
+                                                class: "gf-term-chip",
+                                                onclick: move |_| state.cinema_search_query.set(tc.clone()),
+                                                "{term}"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    div { class: "gf-search-block",
+                        span { class: "gf-search-block-title", "Populer Dicari" }
+                        div { class: "gf-chip-wrap",
+                            for term in POPULAR_SEARCH_TERMS {
+                                button {
+                                    key: "pop-{term}",
+                                    class: "gf-term-chip",
+                                    onclick: move |_| {
+                                        state.record_recent_search(term);
+                                        state.cinema_search_query.set(term.to_owned());
+                                    },
+                                    "{term}"
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if searching() && all_cnt == 0 && people_cnt == 0 {
+                div { class: "atv-grid-16x9",
+                    for si in 0..8 {
+                        div { key: "sskel-{si}", class: "skel-block", style: "aspect-ratio:16/9;border-radius:12px;" }
+                    }
                 }
             } else {
-                div { class: "atv-grid-16x9",
-                    for item in results() {
-                        TitledBackdropCard {
-                            rail_id: "search",
-                            item,
-                            on_select: open_detail,
+                // People Portrait Strip (shown in `Semua` when people matched, or full grid in `Tokoh`)
+                if !data.people.is_empty() && (filter_kind() == "all" || filter_kind() == "person") {
+                    div { class: "gf-people-section",
+                        div { class: "gf-search-block-head",
+                            span { class: "gf-search-block-title", "Aktor & Sutradara" }
+                            if filter_kind() == "all" && data.people.len() > 6 {
+                                button {
+                                    class: "cw-synopsis-more",
+                                    onclick: move |_| filter_kind.set("person".to_owned()),
+                                    "Lihat semua ({data.people.len()})"
+                                }
+                            }
+                        }
+                        div {
+                            class: if filter_kind() == "person" { "gf-people-grid" } else { "gf-people-rail" },
+                            for p in data.people.iter().take(if filter_kind() == "person" { 24 } else { 10 }) {
+                                {
+                                    let pid = p.id;
+                                    let pname = p.name.clone();
+                                    let is_dir = p.known_for_department.eq_ignore_ascii_case("Directing");
+                                    let init = person_initials(&p.name);
+                                    rsx! {
+                                        button {
+                                            key: "sp-{pid}",
+                                            class: "gf-person-card",
+                                            onclick: move |_| state.open_cinema_entity(CinemaEntityRoute::Person {
+                                                id: pid,
+                                                name: pname.clone(),
+                                                prefer_directing: is_dir,
+                                            }),
+                                            div { class: "gf-person-avatar",
+                                                if let Some(pu) = &p.profile_url {
+                                                    img { src: "{pu}", alt: "{p.name}", loading: "lazy" }
+                                                } else {
+                                                    span { class: "gf-person-init", "{init}" }
+                                                }
+                                            }
+                                            span { class: "gf-person-name truncate", "{p.name}" }
+                                            span { class: "gf-person-dept truncate",
+                                                if is_dir { "Sutradara" } else { "Pemeran" }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if filter_kind() != "person" {
+                    if filtered_items.is_empty() && !searching() {
+                        div { style: "padding:24px 0;color:var(--muted-ink);font-size:13px;",
+                            "Tidak ditemukan tayangan untuk \"{query_now.trim()}\"."
+                        }
+                    } else if !filtered_items.is_empty() {
+                        div { class: "atv-grid-16x9",
+                            for item in filtered_items {
+                                TitledBackdropCard {
+                                    key: "sr-{item.media_type.as_str()}-{item.tmdb_id}",
+                                    rail_id: "search",
+                                    item,
+                                    on_select: open_detail,
+                                }
+                            }
                         }
                     }
                 }
@@ -1188,8 +1533,17 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
     let auto_sync_status = (state.cinema_auto_sync_status)();
     let auto_sync_locked = (state.cinema_auto_sync_locked)();
     let ai_sync_busy = (state.cinema_ai_sync_busy)();
+    let ai_sync_pct = (state.cinema_ai_sync_pct)();
+    let ai_sync_mismatch = (state.cinema_ai_sync_mismatch)();
+    let ai_sync_transcript = (state.cinema_ai_sync_transcript)();
+    let sub_translating = (state.cinema_sub_translating)();
     let captured_vtt_ready = !(state.cinema_captured_vtt_cues)().is_empty();
     let bridge_ready = (state.cinema_bridge_ready)();
+    let frame_ready = (state.cinema_frame_ready)();
+    let needs_user_play = (state.cinema_needs_user_play)();
+    let is_theater = (state.cinema_theater_mode)() && !is_fullscreen;
+    let theater_anim_tok = (state.cinema_theater_anim_tok)();
+    let watch_collection = (state.cinema_watch_collection)();
     let provider_blocked = (state.cinema_provider_blocked)();
     let native_chrome = (state.cinema_native_chrome)();
     // Unified single player: Pro HUD is ALWAYS our single player layer (never flickers to a 2nd "old" player).
@@ -1199,16 +1553,397 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
     let mut binge_checkin_open = use_signal(|| false);
     let mut binge_checkin_fired = use_signal(|| false);
     let mut loading_elapsed_slow = use_signal(|| false);
+    let mut auto_failover_gen = use_signal(|| 0u64);
+    let mut curtain_dismissed = use_signal(move || *state.cinema_frame_ready.peek());
+    let mut sub_borrow_ep = use_signal(move || item.episode.max(1));
+    let mut sub_borrow_busy = use_signal(|| false);
+    let mut active_ep_group_id = use_signal(String::new);
+    let mut active_ep_group_tid = use_signal(move || item.tmdb_id.unwrap_or(0));
+    let mut active_ep_group_seasons = use_signal(Vec::<(i32, String, Vec<CinemaEpisodeItem>)>::new);
+    let mut paired_ref_seeded_gen = use_signal(|| 0u64);
+    let pb_gen = (state.cinema_playback_gen)();
 
-    // Subtle slow-load helper (shows quick server switch hint inside unified curtain after 6s)
-    use_future(move || async move {
-        tokio::time::sleep(std::time::Duration::from_secs(6)).await;
-        if !*state.cinema_bridge_ready.peek()
-            && let Ok(mut sl) = loading_elapsed_slow.try_write()
-        {
-            *sl = true;
+    // Keep manual borrow dropdown & episode group selection synchronized with active episode/title
+    use_effect(use_reactive!(|(pb_gen,)| {
+        let _ = pb_gen;
+        if let Some(cur) = state.active_playback.peek().as_ref() {
+            sub_borrow_ep.set(cur.episode.max(1));
+            let cur_tid = cur.tmdb_id.unwrap_or(0);
+            if *active_ep_group_tid.peek() != cur_tid {
+                active_ep_group_tid.set(cur_tid);
+                active_ep_group_id.set(String::new());
+                active_ep_group_seasons.set(Vec::new());
+            }
         }
-    });
+    }));
+
+    // Smooth curtain cross-dissolve lifecycle + 9s smart auto-failover to fastest healthy server
+    use_effect(use_reactive!(|(frame_ready, pb_gen)| {
+        if !frame_ready {
+            curtain_dismissed.set(false);
+            loading_elapsed_slow.set(false);
+            #[cfg(debug_assertions)]
+            if crate::preview::requested_preview_screen().is_some() {
+                return;
+            }
+            spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(9)).await;
+                if *state.cinema_playback_gen.peek() != pb_gen
+                    || *state.cinema_frame_ready.peek()
+                    || *state.cinema_provider_blocked.peek()
+                    || *state.cinema_is_paused.peek()
+                {
+                    return;
+                }
+                if *auto_failover_gen.peek() == pb_gen {
+                    return;
+                }
+                let cur_prov = *state.active_provider.peek();
+                let cur_ping = state
+                    .provider_health
+                    .peek()
+                    .iter()
+                    .find(|h| h.provider == cur_prov)
+                    .and_then(|h| h.ping_ms)
+                    .unwrap_or(9999);
+                let best_alt = state
+                    .provider_health
+                    .peek()
+                    .iter()
+                    .filter(|h| h.ok && h.provider != cur_prov)
+                    .min_by_key(|h| h.ping_ms.unwrap_or(9999))
+                    .copied();
+                if let Some(alt) = best_alt
+                    && alt.ping_ms.unwrap_or(9999) + 80 < cur_ping
+                {
+                    auto_failover_gen.set(pb_gen);
+                    state.active_provider.set(alt.provider);
+                    state.cinema_bridge_ready.set(false);
+                    state.cinema_frame_ready.set(false);
+                    state.cinema_needs_user_play.set(false);
+                    state.show_toast(format!(
+                        "{} lambat · otomatis pindah ke {} ({}ms)",
+                        cur_prov.display_name(),
+                        alt.provider.display_name(),
+                        alt.ping_ms.unwrap_or(0)
+                    ));
+                }
+            });
+        } else {
+            let pref_q = state.prefs.peek().preferred_quality.clone();
+            let _ = document::eval(&format!(
+                "window.__saveroCinemaCmd && window.__saveroCinemaCmd('setQuality', '{}');",
+                pref_q
+            ));
+            spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(420)).await;
+                if *state.cinema_frame_ready.peek()
+                    && let Ok(mut d) = curtain_dismissed.try_write()
+                {
+                    *d = true;
+                }
+            });
+        }
+    }));
+
+    // Component-owned Parallel Player Hydration + Background Next-Episode Pre-Fetch!
+    // Lives inside `CinemaPlayerWorkspaceView` so it is NEVER aborted when `CinemaContinuousPortal` unmounts!
+    use_effect(use_reactive!(|(pb_gen,)| {
+        #[cfg(debug_assertions)]
+        if crate::preview::requested_preview_screen().is_some() {
+            return;
+        }
+        let Some(item_sub) = state.active_playback.peek().clone() else {
+            return;
+        };
+        let tmdb = (state.tmdb)();
+        let supa_opt = (state.supabase)();
+        let prof_opt = (state.profile)();
+        let provider_now = *state.active_provider.peek();
+        let prefs_now = state.prefs.peek().clone();
+        let pref_lang = prefs_now.auto_subtitle_lang.clone();
+        let saved_offset = *state.cinema_sub_offset_sec.peek();
+        let target_s = item_sub.season.max(1);
+
+        spawn(async move {
+            let still_same = || *state.cinema_playback_gen.peek() == pb_gen;
+
+            // 1. Resolve TMDB ID if item came from legacy IMDb/local progress row
+            let mut effective_item = item_sub.clone();
+            let mut resolved_tid = item_sub.tmdb_id.filter(|id| *id > 0);
+            if resolved_tid.is_none()
+                && !item_sub.title.trim().is_empty()
+                && let Ok(found) = tmdb.search_multi(&item_sub.title).await
+                && let Some(best) = found
+                    .iter()
+                    .find(|x| {
+                        x.media_type == item_sub.media_type
+                            && x.title.eq_ignore_ascii_case(item_sub.title.trim())
+                    })
+                    .or_else(|| found.iter().find(|x| x.media_type == item_sub.media_type))
+                    .or_else(|| found.first())
+            {
+                resolved_tid = Some(best.tmdb_id);
+                effective_item.tmdb_id = Some(best.tmdb_id);
+                effective_item.media_type = best.media_type;
+                if still_same()
+                    && let Some(cur) = state.active_playback.write().as_mut()
+                {
+                    cur.tmdb_id = Some(best.tmdb_id);
+                    cur.media_type = best.media_type;
+                }
+            }
+
+            if !still_same() {
+                return;
+            }
+
+            // 2. Fire EVERY network call IN PARALLEL via tokio::join!
+            //    -> Skip Intro (TheIntroDB v4 + AniSkip) arrives in < 250ms BEFORE intro ends!
+            //    -> Season 1 episodes ALWAYS hydrate immediately!
+            //    -> Pause PNG Logo, Cast, Directors, Studios & Networks ALWAYS populate!
+            let detail_fut = async {
+                match resolved_tid {
+                    Some(tid) => tmdb
+                        .fetch_title_detail(effective_item.media_type, tid)
+                        .await
+                        .ok(),
+                    None => None,
+                }
+            };
+            let season_fut = async {
+                if effective_item.media_type != CinemaMediaType::Movie
+                    && let Some(tid) = resolved_tid
+                {
+                    tmdb.fetch_season_episodes(tid, target_s).await.ok()
+                } else {
+                    None
+                }
+            };
+            let segs_fut = tmdb.fetch_media_segments(&effective_item);
+            let supa_fut = async {
+                if let Some(ref supa_c) = supa_opt {
+                    let ext_id = effective_item.external_id();
+                    let (cm_res, dm_res) = tokio::join!(
+                        supa_c
+                            .load_cinema_comments_for(effective_item.media_type.as_str(), &ext_id),
+                        supa_c.load_cinema_danmaku(
+                            effective_item.media_type.as_str(),
+                            &ext_id,
+                            effective_item.season,
+                            effective_item.episode
+                        ),
+                    );
+                    if let Some(prof) = prof_opt {
+                        let _ = supa_c
+                            .upsert_cinema_watch_progress(
+                                prof,
+                                &effective_item,
+                                provider_now.as_str(),
+                                effective_item.start_at_seconds,
+                                3600.0,
+                            )
+                            .await;
+                        if let Ok(cw) = supa_c.load_cinema_watch_progress(40).await {
+                            state.continue_watching.set(cw);
+                        }
+                    }
+                    (cm_res.ok(), dm_res.ok())
+                } else {
+                    (None, None)
+                }
+            };
+
+            let (detail_opt, season_eps_opt, segs, (cm_opt, dm_opt)) =
+                tokio::join!(detail_fut, season_fut, segs_fut, supa_fut);
+
+            if !still_same() {
+                return;
+            }
+
+            // Apply Skip Intro / Recap / Credits segments immediately!
+            if !segs.is_empty() {
+                state.cinema_skip_segments.set(segs);
+            }
+            if let Some(cm) = cm_opt {
+                state.cinema_watch_comments.set(cm);
+            }
+            if let Some(dm) = dm_opt {
+                state.cinema_danmaku_rows.set(dm);
+            }
+
+            let mut runtime_hint: Option<i32> = None;
+            let mut active_ep_title: Option<String> = None;
+            let mut resolved_eps: Vec<CinemaEpisodeItem> = Vec::new();
+            let mut resolved_seasons: Vec<i32> = Vec::new();
+
+            if let Some((detail, related)) = detail_opt {
+                runtime_hint = detail.runtime_minutes;
+                resolved_seasons = detail.seasons.clone();
+                if detail.media_type != effective_item.media_type {
+                    effective_item.media_type = detail.media_type;
+                    if let Some(cur) = state.active_playback.write().as_mut() {
+                        cur.media_type = detail.media_type;
+                        cur.total_seasons = detail.total_seasons;
+                        cur.total_episodes = detail.total_episodes;
+                        if cur.imdb_id.is_none() {
+                            cur.imdb_id = detail.imdb_id.clone();
+                        }
+                    }
+                } else if effective_item.imdb_id.is_none()
+                    && let Some(ref imdb) = detail.imdb_id
+                {
+                    effective_item.imdb_id = Some(imdb.clone());
+                    if let Some(cur) = state.active_playback.write().as_mut() {
+                        cur.imdb_id = Some(imdb.clone());
+                    }
+                }
+                if detail.media_type != CinemaMediaType::Movie {
+                    resolved_eps = match season_eps_opt {
+                        Some(eps) if !eps.is_empty() => eps,
+                        _ if !detail.episodes.is_empty()
+                            && detail
+                                .episodes
+                                .first()
+                                .is_some_and(|e| e.season_number == target_s) =>
+                        {
+                            detail.episodes.clone()
+                        }
+                        _ => {
+                            if let Some(tid) = resolved_tid {
+                                tmdb.fetch_season_episodes(tid, target_s)
+                                    .await
+                                    .unwrap_or_else(|_| detail.episodes.clone())
+                            } else {
+                                detail.episodes.clone()
+                            }
+                        }
+                    };
+                    active_ep_title = resolved_eps
+                        .iter()
+                        .find(|e| {
+                            e.season_number == effective_item.season
+                                && e.episode_number == effective_item.episode
+                        })
+                        .map(|e| e.name.clone());
+                }
+                let col_id_opt = detail.collection_id;
+                if still_same() {
+                    state.cinema_watch_episodes.set(resolved_eps.clone());
+                    state.cinema_watch_episodes_loading.set(false);
+                    state.cinema_watch_detail.set(Some(detail));
+                    state.cinema_watch_related.set(related);
+                }
+                if let Some(cid) = col_id_opt {
+                    let tmdb_col = tmdb.clone();
+                    spawn(async move {
+                        if let Ok(parts) = tmdb_col.fetch_collection_parts(cid).await
+                            && *state.cinema_playback_gen.peek() == pb_gen
+                        {
+                            state.cinema_watch_collection.set(parts);
+                        }
+                    });
+                }
+            } else {
+                if let Some(eps) = season_eps_opt
+                    && !eps.is_empty()
+                {
+                    resolved_eps = eps.clone();
+                    state.cinema_watch_episodes.set(eps);
+                }
+                state.cinema_watch_episodes_loading.set(false);
+            }
+
+            if !still_same() {
+                return;
+            }
+
+            // 3. Episode-Title-Aware OpenSubtitles v3 -> v2 Cascade (scores exact episode match first!)
+            let tracks = tmdb
+                .fetch_external_subtitles_for_episode(&effective_item, active_ep_title.as_deref())
+                .await;
+            if !still_same() {
+                return;
+            }
+            let should_auto_enable_ext =
+                !provider_now.has_builtin_subtitles() || !prefs_now.prefer_provider_subtitles;
+            if should_auto_enable_ext
+                && let Some(best) = tracks
+                    .iter()
+                    .find(|t| t.language_code == pref_lang)
+                    .or_else(|| tracks.iter().find(|t| t.language_code == "en"))
+                    .or_else(|| tracks.first())
+                    .cloned()
+            {
+                let cues = tmdb.download_subtitle_cues(&best.url).await;
+                if still_same() {
+                    if saved_offset.abs() < 0.05 {
+                        let dur_now = *state.cinema_duration_sec.peek();
+                        if let Some(auto_off) =
+                            estimate_intro_offset_sec(&cues, dur_now, runtime_hint)
+                        {
+                            state.cinema_sub_offset_sec.set(auto_off);
+                        }
+                    }
+                    state.selected_sub_id.set(Some(best.id));
+                    state.active_sub_cues.set(cues);
+                }
+            }
+            state.external_subs.set(tracks);
+
+            // 4. Silent Background Next-Episode Pre-Fetch for Series / Anime!
+            //    Pre-warms skip segments, OpenSubtitles & next-season episode list in memory cache
+            //    so transitioning to the next episode is instant with zero waiting!
+            if effective_item.media_type != CinemaMediaType::Movie
+                && let Some(next_ep) =
+                    next_episode_target(&effective_item, &resolved_eps, &resolved_seasons)
+            {
+                let next_ep_title = resolved_eps
+                    .iter()
+                    .find(|e| {
+                        e.season_number == next_ep.season && e.episode_number == next_ep.episode
+                    })
+                    .map(|e| e.name.clone());
+                let tmdb_bg = tmdb.clone();
+                let next_tid = next_ep.tmdb_id;
+                let next_season = next_ep.season;
+                let cur_season = effective_item.season;
+                spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    if *state.cinema_playback_gen.peek() != pb_gen {
+                        return;
+                    }
+                    let _ = tokio::join!(
+                        tmdb_bg.fetch_media_segments(&next_ep),
+                        tmdb_bg.fetch_external_subtitles_for_episode(
+                            &next_ep,
+                            next_ep_title.as_deref()
+                        ),
+                        async {
+                            if next_season > cur_season
+                                && let Some(tid) = next_tid
+                            {
+                                let _ = tmdb_bg.fetch_season_episodes(tid, next_season).await;
+                            }
+                        }
+                    );
+                });
+            }
+        });
+    }));
+
+    // Subtle slow-load helper (shows Play button / quick server switch inside unified curtain after 5.5s)
+    use_effect(use_reactive!(|(pb_gen, provider)| {
+        let _ = (pb_gen, provider);
+        spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(5500)).await;
+            if !*state.cinema_frame_ready.peek()
+                && let Ok(mut sl) = loading_elapsed_slow.try_write()
+            {
+                *sl = true;
+            }
+        });
+    }));
 
     // Weapon #3: Couple Binge Check-In ("Masih lanjut nonton berdua?") on 3rd consecutive auto-played episode
     use_effect(move || {
@@ -1442,6 +2177,14 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                 let prov_sub = v.get("provSub").and_then(|x| x.as_bool()).unwrap_or(false);
                 let raw_paused = v.get("paused").and_then(|x| x.as_bool()).unwrap_or(false);
                 let bridge = v.get("bridge").and_then(|x| x.as_bool()).unwrap_or(false);
+                let frame_r = v
+                    .get("frameReady")
+                    .and_then(|x| x.as_bool())
+                    .unwrap_or(false);
+                let needs_p = v
+                    .get("needsPlay")
+                    .and_then(|x| x.as_bool())
+                    .unwrap_or(false);
                 let blocked = v.get("blocked").and_then(|x| x.as_bool()).unwrap_or(false);
                 let v_vol = v.get("vol").and_then(|x| x.as_f64()).unwrap_or(1.0);
                 let v_muted = v.get("muted").and_then(|x| x.as_bool()).unwrap_or(false);
@@ -1459,6 +2202,20 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                 }
                 if bridge != (state.cinema_bridge_ready)() {
                     state.cinema_bridge_ready.set(bridge);
+                }
+                if frame_r && !(state.cinema_frame_ready)() {
+                    state.cinema_frame_ready.set(true);
+                }
+                if needs_p != (state.cinema_needs_user_play)() {
+                    state.cinema_needs_user_play.set(needs_p);
+                }
+                // Seamless server-switch resume: restore exact timestamp behind curtain once new server is ready!
+                let pending_resume = *state.cinema_prev_pos_before_switch.peek();
+                if bridge && let Some(resume_pos) = pending_resume {
+                    state.cinema_prev_pos_before_switch.set(None);
+                    if resume_pos > 2.0 {
+                        state.cinema_seek(resume_pos);
+                    }
                 }
                 if t > 0.0 && (t - (state.cinema_current_sec)()).abs() >= 0.22 {
                     state.cinema_current_sec.set(t);
@@ -1751,6 +2508,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                     .cinema_auto_sync_status
                                     .set("Menunggu dialog...".to_owned());
                             } else {
+                                state.cinema_ai_sync_pct.set(68);
                                 state
                                     .cinema_auto_sync_status
                                     .set("Mencocokkan dialog...".to_owned());
@@ -1767,33 +2525,86 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                     if (state.cinema_ai_sync_seq)() != clip_seq {
                                         return;
                                     }
-                                    state.cinema_ai_sync_busy.set(false);
                                     match res {
                                         Ok(resp)
                                             if resp.status.as_deref() == Some("locked")
                                                 && let Some(raw_off) = resp.offset_sec =>
                                         {
+                                            state.cinema_ai_sync_busy.set(false);
                                             apply_locked_ai_sync(
                                                 state, raw_off, clip_start, cur_scale,
                                             );
                                         }
-                                        Ok(_) => {
+                                        Ok(resp) => {
+                                            let tr_text = resp
+                                                .transcript
+                                                .as_deref()
+                                                .unwrap_or("")
+                                                .trim()
+                                                .to_owned();
+                                            let tr_words = tr_text.split_whitespace().count();
+                                            if tr_words >= 5 {
+                                                state
+                                                    .cinema_ai_sync_transcript
+                                                    .set(tr_text.clone());
+                                                let overlap = transcript_cue_overlap_score(
+                                                    &tr_text,
+                                                    &target_cues,
+                                                    center,
+                                                    210.0,
+                                                );
+                                                if overlap < 0.12
+                                                    && resp.status.as_deref() == Some("no_match")
+                                                {
+                                                    let tmdb_c = (state.tmdb)();
+                                                    let resolved =
+                                                        auto_resolve_cross_episode_subtitle(
+                                                            state,
+                                                            supa_ai.clone(),
+                                                            tmdb_c,
+                                                            clip_seq,
+                                                            b64_owned.clone(),
+                                                            mime.clone(),
+                                                            clip_start,
+                                                            clip_dur,
+                                                            cur_scale,
+                                                            tr_text,
+                                                        )
+                                                        .await;
+                                                    if resolved {
+                                                        return;
+                                                    }
+                                                    state.cinema_ai_sync_busy.set(false);
+                                                    state.cinema_ai_sync_mismatch.set(true);
+                                                    state.cinema_ai_sync_pct.set(0);
+                                                    state.cinema_auto_sync_status.set(
+                                                        "Subtitle beda episode · Klik untuk perbaiki"
+                                                            .to_owned(),
+                                                    );
+                                                    state.cinema_ai_sync_attempts.set(4);
+                                                    return;
+                                                }
+                                            }
+                                            state.cinema_ai_sync_busy.set(false);
                                             let next_att =
                                                 (state.cinema_ai_sync_attempts)().saturating_add(1);
                                             state.cinema_ai_sync_attempts.set(next_att);
                                             let cd = chrono::Utc::now().timestamp_millis() + 7000;
                                             state.cinema_ai_sync_cooldown_until_ms.set(cd);
                                             if next_att < 4 {
+                                                state.cinema_ai_sync_pct.set(28 + next_att * 12);
                                                 state
                                                     .cinema_auto_sync_status
                                                     .set("Menunggu dialog...".to_owned());
                                             } else {
+                                                state.cinema_ai_sync_pct.set(0);
                                                 state
                                                     .cinema_auto_sync_status
                                                     .set("Tekan Sinkronkan saat dialog".to_owned());
                                             }
                                         }
                                         Err(_) => {
+                                            state.cinema_ai_sync_busy.set(false);
                                             let next_att =
                                                 (state.cinema_ai_sync_attempts)().saturating_add(1);
                                             state.cinema_ai_sync_attempts.set(next_att);
@@ -1807,6 +2618,50 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                 });
                             }
                         }
+                    }
+
+                    // Paired-22m Cartoon Auto-Wake (e.g. Gumball / SpongeBob / Adventure Time):
+                    // If stream duration is ~22-24m (> 1050s) while TMDB single-segment runtime <= 15m,
+                    // and provider native VTT hasn't been captured yet, seed OpenSubtitles reference cues
+                    // once so Layer 2 Whisper immediately verifies whether provider subtitle is from the wrong episode!
+                    let cur_pb_gen = *state.cinema_playback_gen.peek();
+                    let paired_seed_track = {
+                        let ext_guard = state.external_subs.peek();
+                        ext_guard
+                            .iter()
+                            .find(|tr| tr.language_code.eq_ignore_ascii_case("id"))
+                            .or_else(|| ext_guard.first())
+                            .cloned()
+                    };
+                    if (state.selected_sub_id)().is_none()
+                        && (state.cinema_captured_vtt_cues)().is_empty()
+                        && !(state.cinema_auto_sync_locked)()
+                        && paired_ref_seeded_gen
+                            .try_read()
+                            .is_ok_and(|g| *g != cur_pb_gen)
+                        && d > 1050.0
+                        && t > 1.5
+                        && state
+                            .cinema_watch_detail
+                            .peek()
+                            .as_ref()
+                            .and_then(|wd| wd.runtime_minutes)
+                            .is_some_and(|rt| rt <= 15)
+                        && let Some(ref_tr) = paired_seed_track
+                    {
+                        if let Ok(mut g) = paired_ref_seeded_gen.try_write() {
+                            *g = cur_pb_gen;
+                        }
+                        let tmdb_seed = (state.tmdb)();
+                        spawn(async move {
+                            let parsed = tmdb_seed.download_subtitle_cues(&ref_tr.url).await;
+                            if *state.cinema_playback_gen.peek() == cur_pb_gen
+                                && (state.cinema_captured_vtt_cues)().is_empty()
+                                && !parsed.is_empty()
+                            {
+                                state.cinema_captured_vtt_cues.set(parsed);
+                            }
+                        });
                     }
 
                     // Automatic Layer 2 Audio Sync Trigger (runs once per film, caches forever)
@@ -1838,6 +2693,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                             let seq = (state.cinema_ai_sync_seq)().wrapping_add(1).max(1);
                             state.cinema_ai_sync_seq.set(seq);
                             state.cinema_ai_sync_busy.set(true);
+                            state.cinema_ai_sync_pct.set((18 + attempts * 16).min(55));
                             state
                                 .cinema_auto_sync_status
                                 .set("Mengekstrak audio...".to_owned());
@@ -1883,6 +2739,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                                 .set(chrono::Utc::now().timestamp_millis() + 400);
                                             return;
                                         }
+                                        state.cinema_ai_sync_pct.set((64 + attempts * 10).min(88));
                                         state
                                             .cinema_auto_sync_status
                                             .set("Mencocokkan dialog...".to_owned());
@@ -1898,12 +2755,12 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                         if (state.cinema_ai_sync_seq)() != seq {
                                             return;
                                         }
-                                        state.cinema_ai_sync_busy.set(false);
                                         match res {
                                             Ok(resp)
                                                 if resp.status.as_deref() == Some("locked")
                                                     && let Some(raw_off) = resp.offset_sec =>
                                             {
+                                                state.cinema_ai_sync_busy.set(false);
                                                 apply_locked_ai_sync(
                                                     state,
                                                     raw_off,
@@ -1911,7 +2768,58 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                                     cur_scale,
                                                 );
                                             }
-                                            Ok(_) => {
+                                            Ok(resp) => {
+                                                let tr_text = resp
+                                                    .transcript
+                                                    .as_deref()
+                                                    .unwrap_or("")
+                                                    .trim()
+                                                    .to_owned();
+                                                if tr_text.split_whitespace().count() >= 5 {
+                                                    state
+                                                        .cinema_ai_sync_transcript
+                                                        .set(tr_text.clone());
+                                                    let overlap = transcript_cue_overlap_score(
+                                                        &tr_text,
+                                                        &target_cues,
+                                                        center,
+                                                        210.0,
+                                                    );
+                                                    if overlap < 0.12
+                                                        && resp.status.as_deref()
+                                                            == Some("no_match")
+                                                    {
+                                                        let tmdb_c = (state.tmdb)();
+                                                        let resolved =
+                                                            auto_resolve_cross_episode_subtitle(
+                                                                state,
+                                                                supa_ai.clone(),
+                                                                tmdb_c,
+                                                                seq,
+                                                                ext.base64.clone(),
+                                                                ext.mime.clone(),
+                                                                ext.clip_start_sec,
+                                                                ext.clip_duration_sec,
+                                                                cur_scale,
+                                                                tr_text,
+                                                            )
+                                                            .await;
+                                                        if resolved {
+                                                            return;
+                                                        }
+                                                        state.cinema_ai_sync_busy.set(false);
+                                                        state.cinema_ai_sync_mismatch.set(true);
+                                                        state.cinema_ai_sync_pct.set(0);
+                                                        state.cinema_auto_sync_status.set(
+                                                            "Subtitle beda episode · Klik untuk perbaiki"
+                                                                .to_owned(),
+                                                        );
+                                                        state.cinema_hls_failed.set(true);
+                                                        state.cinema_ai_sync_attempts.set(4);
+                                                        return;
+                                                    }
+                                                }
+                                                state.cinema_ai_sync_busy.set(false);
                                                 let next_att = attempts.saturating_add(1);
                                                 state.cinema_ai_sync_attempts.set(next_att);
                                                 let cd =
@@ -1921,12 +2829,14 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                                     // All 3 HLS anchors had no clear match -> fall back to Tier B
                                                     state.cinema_hls_failed.set(true);
                                                     state.cinema_ai_sync_attempts.set(0);
+                                                    state.cinema_ai_sync_pct.set(32);
                                                     state
                                                         .cinema_auto_sync_status
                                                         .set("Menunggu dialog...".to_owned());
                                                 }
                                             }
                                             Err(_) => {
+                                                state.cinema_ai_sync_busy.set(false);
                                                 let next_att = attempts.saturating_add(1);
                                                 state.cinema_ai_sync_attempts.set(next_att);
                                                 let cd =
@@ -1958,6 +2868,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                             && is_near_dialogue_cue(&target_cues, t, 25.0)
                         {
                             // TIER B: Smart Dialogue-Window 6.5s live Opus capture fallback
+                            state.cinema_ai_sync_pct.set((26 + attempts * 14).min(72));
                             state
                                 .cinema_auto_sync_status
                                 .set("Mendengarkan dialog...".to_owned());
@@ -1969,15 +2880,17 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                 }
 
                 // Cinematic Netflix Pause Screen appears calmly only after >= 2.6s real pause (never on startup!)
-                let compose_open = fs_compose_open.try_read().is_ok_and(|g| *g);
-                let should_nf_pause =
-                    raw_paused && t > 2.0 && paused_for_sec >= 2.6 && !compose_open;
-                if show_netflix_pause
-                    .try_read()
-                    .is_ok_and(|g| *g != should_nf_pause)
-                    && let Ok(mut nf) = show_netflix_pause.try_write()
-                {
-                    *nf = should_nf_pause;
+                if bridge {
+                    let compose_open = fs_compose_open.try_read().is_ok_and(|g| *g);
+                    let should_nf_pause =
+                        raw_paused && t > 2.0 && paused_for_sec >= 2.6 && !compose_open;
+                    if show_netflix_pause
+                        .try_read()
+                        .is_ok_and(|g| *g != should_nf_pause)
+                        && let Ok(mut nf) = show_netflix_pause.try_write()
+                    {
+                        *nf = should_nf_pause;
+                    }
                 }
 
                 if buf != (state.cinema_buffering)() {
@@ -2004,11 +2917,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
         }
     });
 
-    // Fastest healthy server recommendation for stall-recovery banner & header ping badge
-    let active_ping = provider_health
-        .iter()
-        .find(|h| h.provider == provider)
-        .and_then(|h| h.ping_ms);
+    // Fastest healthy server recommendation for stall-recovery banner
     let fastest_alt = provider_health
         .iter()
         .filter(|h| h.ok && h.provider != provider)
@@ -2043,18 +2952,23 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
             .any(|m| m.tmdb_id == tid && m.media_type == item.media_type)
     });
 
-    let seasons_list: Vec<i32> = watch_detail
-        .as_ref()
-        .map(|d| d.seasons.clone())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| {
-            let max_s = item
-                .total_seasons
-                .or_else(|| watch_detail.as_ref().and_then(|d| d.total_seasons))
-                .unwrap_or(item.season.max(1))
-                .max(1);
-            (1..=max_s).collect()
-        });
+    let grp_seasons_snap = active_ep_group_seasons();
+    let seasons_list: Vec<i32> = if !grp_seasons_snap.is_empty() {
+        grp_seasons_snap.iter().map(|(sn, _, _)| *sn).collect()
+    } else {
+        watch_detail
+            .as_ref()
+            .map(|d| d.seasons.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                let max_s = item
+                    .total_seasons
+                    .or_else(|| watch_detail.as_ref().and_then(|d| d.total_seasons))
+                    .unwrap_or(item.season.max(1))
+                    .max(1);
+                (1..=max_s).collect()
+            })
+    };
 
     let active_ep_obj = watch_episodes
         .iter()
@@ -2073,7 +2987,18 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
         .or(item.overview.as_deref())
         .unwrap_or("")
         .to_owned();
-    let pause_logo = watch_detail.as_ref().and_then(|d| d.logo_url.clone());
+    let pause_logo = watch_detail
+        .as_ref()
+        .and_then(|d| d.logo_url.clone())
+        .or_else(|| {
+            item.tmdb_id.and_then(|tid| {
+                state
+                    .card_artworks
+                    .read()
+                    .get(&(item.media_type, tid))
+                    .and_then(|a| a.logo_url.clone())
+            })
+        });
 
     let item_for_share = item.clone();
     let item_for_list = item.clone();
@@ -2100,12 +3025,96 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
         state.send_cinema_danmaku(txt);
     };
 
+    // Global window-level Watch Page shortcut listener so `t` (Theater Mode), `f`, `m`, `Space`/`k`,
+    // `ArrowLeft`/`ArrowRight`, `s` (Skip Intro), `Esc` work IMMEDIATELY without clicking the stage first!
+    use_future(move || async move {
+        let mut eval = document::eval(
+            r#"
+            (function() {
+              if (window.__saveroWatchKeyHandler) {
+                window.removeEventListener('keydown', window.__saveroWatchKeyHandler, true);
+              }
+              window.__saveroWatchKeyHandler = function(e) {
+                var root = document.getElementById('cw-watch-root');
+                if (!root) return;
+                if (e.ctrlKey || e.metaKey || e.altKey) return;
+                var el = e.target;
+                var tag = (el && el.tagName) ? el.tagName.toUpperCase() : '';
+                if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (el && el.isContentEditable)) return;
+                var k = e.key || '';
+                if (k === 't' || k === 'T' || k === 'f' || k === 'F' || k === 'm' || k === 'M'
+                    || k === 'k' || k === 'K' || k === 's' || k === 'S'
+                    || k === ' ' || k === 'ArrowLeft' || k === 'ArrowRight' || k === 'Escape') {
+                  if (!root.contains(el) || el === document.body) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    dioxus.send(k);
+                  }
+                }
+              };
+              window.addEventListener('keydown', window.__saveroWatchKeyHandler, true);
+              setTimeout(function() {
+                var root = document.getElementById('cw-watch-root');
+                if (root) { try { root.focus({ preventScroll: true }); } catch (_) {} }
+              }, 80);
+            })();
+            "#,
+        );
+        while let Ok(key) = eval.recv::<String>().await {
+            if state.active_playback.peek().is_none() {
+                break;
+            }
+            match key.as_str() {
+                "t" | "T" => {
+                    state.toggle_cinema_theater_mode();
+                    wake_hud();
+                }
+                "f" | "F" => {
+                    let cur_fs = *state.cinema_fullscreen.peek();
+                    state.set_cinema_fullscreen(!cur_fs);
+                }
+                "m" | "M" if *state.cinema_bridge_ready.peek() => {
+                    state.cinema_toggle_mute();
+                    wake_hud();
+                }
+                " " | "k" | "K" if *state.cinema_bridge_ready.peek() => {
+                    toggle_play_with_fx();
+                }
+                "ArrowLeft" if *state.cinema_bridge_ready.peek() => {
+                    fire_seek_back();
+                }
+                "ArrowRight" if *state.cinema_bridge_ready.peek() => {
+                    fire_seek_fwd();
+                }
+                "s" | "S" if *state.cinema_bridge_ready.peek() => {
+                    let cur = *state.cinema_current_sec.peek();
+                    let dur = *state.cinema_duration_sec.peek();
+                    let off = *state.cinema_sub_offset_sec.peek();
+                    if let Some(prompt) = state
+                        .cinema_skip_segments
+                        .peek()
+                        .active_skip_prompt(cur, dur, off)
+                    {
+                        state.cinema_seek(prompt.target_sec);
+                        state.show_toast(format!("{} selesai", prompt.label));
+                        wake_hud();
+                    }
+                }
+                "Escape" if *state.cinema_fullscreen.peek() => {
+                    state.set_cinema_fullscreen(false);
+                }
+                _ => {}
+            }
+        }
+    });
+
     let show_pause_card =
         bridge_ready && show_netflix_pause() && !any_popover && !binge_checkin_open();
 
     rsx! {
     div {
-        class: if is_fullscreen { "cw-fullscreen-root theater-enter" } else { "cw-page-scroll theater-exit-in" },
+        id: "cw-watch-root",
+        class: if is_fullscreen { "cw-fullscreen-root" } else { "cw-page-scroll" },
         tabindex: "0",
         onkeydown: move |ev| {
             if binge_checkin_open() {
@@ -2179,6 +3188,11 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                 Key::Character(ref c) if c.eq_ignore_ascii_case("f") => {
                     state.set_cinema_fullscreen(!is_fullscreen);
                 }
+                Key::Character(ref c) if c.eq_ignore_ascii_case("t") => {
+                    ev.prevent_default();
+                    state.toggle_cinema_theater_mode();
+                    wake_hud();
+                }
                 Key::Character(ref c) if c.eq_ignore_ascii_case("m") => {
                     if bridge_ready && pro_hud_active {
                         state.cinema_toggle_mute();
@@ -2224,62 +3238,25 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
             div { class: "cw-ambient-glow" }
         }
 
-        // 1. Refined Single-Line Screening-Room Header (Windowed ONLY — staggered spring snap!)
-        if !is_fullscreen {
-            header { class: "cw-minimal-head cw-snap-1",
-                div { class: "cw-topbar-left",
-                    button {
-                        class: "cw-back-pill",
-                        title: "Kembali ke Cinema",
-                        onclick: move |_| {
-                            state.cinema_consecutive_binge_eps.set(0);
-                            state.set_cinema_fullscreen(false);
-                            state.active_playback.set(None);
-                        },
-                        SvgIcon { path: ICON_BACK, size: 15 }
-                        span { "Kembali" }
-                    }
-                    span { class: "cw-head-sep", "/" }
-                    span { class: "cw-head-title truncate", "{item.title}" }
-                    span { class: "cw-badge tnum", "{badge_text}" }
-                }
-
-                div { class: "cw-topbar-right",
-                    if is_together {
-                        span { class: "cw-live-pill",
-                            span { class: "presence-dot", style: "width:6px;height:6px;" }
-                            "Nonton Bareng"
-                        }
-                    }
-                    button {
-                        class: if show_settings_menu() { "cw-server-chip active tnum" } else { "cw-server-chip tnum" },
-                        title: "Ganti Server Streaming & Audio",
-                        onclick: move |_| {
-                            let next = !show_settings_menu();
-                            close_all_menus();
-                            show_settings_menu.set(next);
-                            wake_hud();
-                        },
-                        span { class: "presence-dot", style: "width:6px;height:6px;" }
-                        span { "{provider.display_name()}" }
-                        if let Some(ms) = active_ping {
-                            span { class: "cw-server-ping", "{ms}ms" }
-                        }
-                        SvgIcon { path: ICON_SERVER, size: 13 }
-                    }
-                }
-            }
-        }
-
-        // 2. Cinema Video Stage:
-        //    - True OS Fullscreen: edge-to-edge 100vw×100vh stage
-        //    - Windowed Laman Player: YouTube × Apple TV 2-Column Theater Workspace
-        //      (16:9 Player + Pro HUD + Live Chat + Title/Meta/Comments on Left, Live Episode Rail on Right!)
-        div { class: if is_fullscreen { "cw-fs-stage" } else { "cw-container cw-workspace-grid" },
-            div { class: if is_fullscreen { "cw-fs-stage" } else { "cw-main-col" },
+        // 1. Cinema Video Stage (Clean top area — Back/Forward live in titlebar, Server switcher ONLY in player!)
+        //    - True OS Fullscreen (`f`): zero-jitter edge-to-edge 100vw×100vh stage
+        //    - Theater / Bioskop Mode (`t`): YouTube-style centered 16:9 cinema stage with blurred
+        //      left/right ambient wings & title/info still immediately visible below!
+        //    - Default Windowed Laman Player: 2-Column Theater Workspace
+        div {
+            class: if is_fullscreen {
+                "cw-fs-stage"
+            } else if is_theater {
+                "cw-container cw-theater-grid"
+            } else {
+                "cw-container cw-workspace-grid"
+            },
+            div { class: if is_fullscreen { "cw-fs-stage" } else if is_theater { "cw-theater-stage-wrap" } else { "cw-main-col" },
                 div {
                     class: if is_fullscreen {
                         if hud_shown { "cw-player-box fullscreen hud-visible" } else { "cw-player-box fullscreen hud-hidden" }
+                    } else if is_theater {
+                        if hud_shown { "cw-player-box theater hud-visible" } else { "cw-player-box theater hud-hidden" }
                     } else if hud_shown {
                         "cw-player-box hud-visible"
                     } else {
@@ -2301,31 +3278,82 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                     allowfullscreen: true,
                 }
 
-                // Unified Apple/Netflix Loading Curtain while stream initializes in background
-                // (Eliminates ugly provider splash/buttons so the user ONLY ever sees ONE sleek player!)
-                if !bridge_ready && !native_chrome && !provider_blocked {
-                    div { class: "pro-loading-curtain",
-                        if let Some(bg) = item.card_backdrop_url().or_else(|| item.poster_url()) {
-                            img { class: "pro-loading-bg", src: "{bg}" }
-                        }
-                        div { class: "pro-loading-veil" }
-                        div { class: "pro-loading-center",
-                            div { class: "pro-apple-spinner" }
-                            span { class: "pro-loading-title truncate", "{item.title}" }
-                            span { class: "pro-loading-sub",
-                                "Menyiapkan stream · {provider.display_name()}"
-                            }
-                            if loading_elapsed_slow() {
-                                if let Some(alt) = fastest_alt {
-                                    button {
-                                        class: "pro-loading-switch-btn",
-                                        onclick: move |_| {
-                                            state.active_provider.set(alt.provider);
-                                            state.cinema_bridge_ready.set(false);
-                                            state.cinema_provider_blocked.set(false);
-                                            loading_elapsed_slow.set(false);
-                                        },
-                                        "Server lambat · Pindah ke {alt.provider.display_name()}"
+                // Unified Animated Play/Loading Curtain (z-index: 32 -> completely hides provider fetch,
+                // provider splash & premature HUD until frame 1 decodes, then smoothly morph-dissolves
+                // adaptively for Normal / Theater / Fullscreen modes!)
+                if !curtain_dismissed() && !native_chrome && !provider_blocked {
+                    {
+                        let mode_cls = if is_fullscreen {
+                            "mode-fullscreen"
+                        } else if is_theater {
+                            "mode-theater"
+                        } else {
+                            "mode-normal"
+                        };
+                        let curtain_cls = if frame_ready {
+                            format!("pro-loading-curtain {mode_cls} curtain-dissolve")
+                        } else {
+                            format!("pro-loading-curtain {mode_cls}")
+                        };
+                        let show_play_trigger = needs_user_play || (bridge_ready && is_paused) || loading_elapsed_slow();
+                        rsx! {
+                            div { class: "{curtain_cls}",
+                                if let Some(bg) = item.card_backdrop_url().or_else(|| item.poster_url()) {
+                                    img { class: "pro-loading-bg", src: "{bg}" }
+                                }
+                                div { class: "pro-loading-veil" }
+                                div { class: "pro-loading-center",
+                                    if let Some(logo) = &pause_logo {
+                                        img { class: "pro-curtain-logo", src: "{logo}", alt: "{item.title}" }
+                                    } else {
+                                        span { class: "pro-loading-title truncate", "{item.title}" }
+                                    }
+                                    if show_play_trigger {
+                                        button {
+                                            class: "pro-curtain-play-btn",
+                                            title: "Mulai Putar Sekarang",
+                                            onclick: move |ev| {
+                                                ev.stop_propagation();
+                                                state.cinema_trigger_play();
+                                            },
+                                            span { class: "pro-curtain-play-halo" }
+                                            SvgIcon { path: ICON_PLAY, size: 22, filled: true }
+                                        }
+                                        span { class: "pro-loading-sub",
+                                            if needs_user_play {
+                                                "Siap diputar · Klik untuk mulai"
+                                            } else {
+                                                "Menyiapkan tayangan · {provider.display_name()}"
+                                            }
+                                        }
+                                    } else {
+                                        div { class: "pro-curtain-ring",
+                                            div { class: "pro-apple-spinner" }
+                                        }
+                                        span { class: "pro-loading-sub",
+                                            "Menyiapkan tayangan · {provider.display_name()}"
+                                        }
+                                    }
+                                    if loading_elapsed_slow() {
+                                        if let Some(alt) = fastest_alt {
+                                            button {
+                                                class: "pro-loading-switch-btn",
+                                                onclick: move |ev| {
+                                                    ev.stop_propagation();
+                                                    let cur_p = *state.cinema_current_sec.peek();
+                                                    if cur_p > 2.0 {
+                                                        state.cinema_prev_pos_before_switch.set(Some(cur_p));
+                                                    }
+                                                    state.active_provider.set(alt.provider);
+                                                    state.cinema_bridge_ready.set(false);
+                                                    state.cinema_frame_ready.set(false);
+                                                    state.cinema_needs_user_play.set(false);
+                                                    state.cinema_provider_blocked.set(false);
+                                                    loading_elapsed_slow.set(false);
+                                                },
+                                                "Server melambat · Pindah ke {alt.provider.display_name()}"
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -2640,8 +3668,8 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                     }
                 }
 
-                // Anti-Buffering Stall Recovery Chip
-                if is_buffering && !is_paused {
+                // Anti-Buffering Stall Recovery Chip (only AFTER frame 1 has played, never over initial curtain!)
+                if frame_ready && is_buffering && !is_paused {
                     if let Some(alt) = fastest_alt {
                         div { class: "cw-stall-pill anim-enter",
                             div { class: "spinner", style: "width:14px;height:14px;" }
@@ -2650,7 +3678,14 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                 class: "btn-primary",
                                 style: "height:26px;padding:0 10px;font-size:11px;border-radius:999px;",
                                 onclick: move |_| {
+                                    let cur_p = *state.cinema_current_sec.peek();
+                                    if cur_p > 2.0 {
+                                        state.cinema_prev_pos_before_switch.set(Some(cur_p));
+                                    }
                                     state.active_provider.set(alt.provider);
+                                    state.cinema_bridge_ready.set(false);
+                                    state.cinema_frame_ready.set(false);
+                                    state.cinema_needs_user_play.set(false);
                                     state.cinema_buffering.set(false);
                                 },
                                 "Pindah Cepat"
@@ -2680,12 +3715,16 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
 
                         // Popovers anchored cleanly above the right control rail (2 surgical Apple TV+ panels)
                         if show_sub_menu() {
-                            div { class: "pro-popover pro-popover-sub anim-modal",
+                            div {
+                                class: "pro-popover pro-popover-sub anim-modal",
+                                onclick: move |ev| ev.stop_propagation(),
                                 div { class: "pro-pop-head",
                                     span { class: "pro-pop-heading", "Subtitle" }
                                     span {
                                         class: if ai_sync_busy {
                                             "pro-status-pill syncing tnum"
+                                        } else if ai_sync_mismatch {
+                                            "pro-status-pill warn tnum"
                                         } else if auto_sync_locked
                                             && (selected_sub.is_some()
                                                 || native_subs.iter().any(|t| t.showing))
@@ -2697,6 +3736,8 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                         if ai_sync_busy {
                                             span { class: "pro-mini-spin" }
                                             "{auto_sync_status}"
+                                        } else if ai_sync_mismatch {
+                                            "Beda episode"
                                         } else if !auto_sync_status.is_empty()
                                             && (selected_sub.is_some()
                                                 || native_subs.iter().any(|t| t.showing))
@@ -2788,6 +3829,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                                             let url_c = turl.clone();
                                                             let lbl_c = tlbl.clone();
                                                             show_sub_menu.set(false);
+                                                            state.cinema_select_native_sub(-1, "Off");
                                                             state.cinema_restart_auto_sync(true);
                                                             state.show_toast(format!("Memuat {lbl_c}..."));
                                                             spawn(async move {
@@ -2804,6 +3846,84 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                                         span { class: "truncate", "{tr.label}" }
                                                         if is_sel {
                                                             span { class: "pro-pop-check", SvgIcon { path: ICON_CHECK, size: 13 } }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Manual Cross-Episode Subtitle Borrowing (for paired 11m/22m cartoons!)
+                                if item.media_type != CinemaMediaType::Movie {
+                                    {
+                                        let ep_cap = watch_episodes
+                                            .len()
+                                            .max(item.episode.max(1) as usize + 8)
+                                            .clamp(12, 60) as i32;
+                                        let item_borrow = item.clone();
+                                        rsx! {
+                                            div { class: "pro-borrow-ep-row",
+                                                span { class: "pro-borrow-label", "Ambil Sub Ep Lain" }
+                                                select {
+                                                    class: "pro-borrow-select tnum",
+                                                    disabled: sub_borrow_busy(),
+                                                    value: "{sub_borrow_ep()}",
+                                                    onchange: move |ev| {
+                                                        if let Ok(chosen_ep) = ev.value().parse::<i32>() {
+                                                            sub_borrow_ep.set(chosen_ep);
+                                                            sub_borrow_busy.set(true);
+                                                            let tmdb = (state.tmdb)();
+                                                            let it_b = item_borrow.clone();
+                                                            let ov = (chosen_ep != it_b.episode.max(1)).then_some(chosen_ep);
+                                                            state.show_toast(format!("Mengambil subtitle dari Episode {chosen_ep}..."));
+                                                            spawn(async move {
+                                                                let tracks = tmdb
+                                                                    .fetch_external_subtitles_for_slot(&it_b, ov, None)
+                                                                    .await;
+                                                                sub_borrow_busy.set(false);
+                                                                if tracks.is_empty() {
+                                                                    state.show_toast(format!("Tidak ada subtitle di Episode {chosen_ep}"));
+                                                                    return;
+                                                                }
+                                                                let best = tracks
+                                                                    .iter()
+                                                                    .find(|t| t.language_code.eq_ignore_ascii_case("id"))
+                                                                    .or_else(|| tracks.first())
+                                                                    .cloned();
+                                                                // Merge borrowed tracks to top so user can pick any track from that slot
+                                                                let mut merged = tracks;
+                                                                for old in state.external_subs.peek().iter() {
+                                                                    if !merged.iter().any(|m| m.url == old.url) {
+                                                                        merged.push(old.clone());
+                                                                    }
+                                                                }
+                                                                merged.truncate(10);
+                                                                state.external_subs.set(merged);
+                                                                if let Some(pick) = best {
+                                                                    let cues = tmdb.download_subtitle_cues(&pick.url).await;
+                                                                    if !cues.is_empty() {
+                                                                        state.cinema_select_native_sub(-1, "Off");
+                                                                        state.selected_sub_id.set(Some(pick.id.clone()));
+                                                                        state.active_sub_cues.set(cues);
+                                                                        state.cinema_ai_sync_mismatch.set(false);
+                                                                        state.cinema_restart_auto_sync(true);
+                                                                        state.show_toast(format!("Subtitle {} aktif · menyinkronkan...", pick.label));
+                                                                    }
+                                                                }
+                                                            });
+                                                        }
+                                                    },
+                                                    for ep_n in 1..=ep_cap {
+                                                        option {
+                                                            key: "bor-{ep_n}",
+                                                            value: "{ep_n}",
+                                                            selected: sub_borrow_ep() == ep_n,
+                                                            if ep_n == item.episode.max(1) {
+                                                                "Ep {ep_n} (Saat ini)"
+                                                            } else {
+                                                                "Episode {ep_n}"
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -2887,8 +4007,139 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
 
                                 div { class: "pro-pop-divider" }
 
-                                // Precision Audio Sync & Compact Timing Stepper
+                                // Precision Audio Sync, Episode Mismatch Recovery & Compact Timing Stepper
                                 div { class: "pro-pop-group",
+                                    if ai_sync_mismatch {
+                                        div { class: "pro-mismatch-card",
+                                            span { class: "pro-mismatch-title",
+                                                "Subtitle Indonesia tampak beda episode"
+                                            }
+                                            if !ai_sync_transcript.is_empty() {
+                                                span { class: "pro-mismatch-quote clamp-2",
+                                                    "Audio terdeteksi: \"{ai_sync_transcript}\""
+                                                }
+                                            }
+                                            if item.media_type != CinemaMediaType::Movie && !ai_sync_transcript.is_empty() {
+                                                {
+                                                    let tr_scan = ai_sync_transcript.clone();
+                                                    let it_scan = item.clone();
+                                                    let tot_hint = watch_episodes.len().max(24) as i32;
+                                                    rsx! {
+                                                        button {
+                                                            class: if ai_sync_busy { "pro-translate-btn busy" } else { "pro-translate-btn" },
+                                                            disabled: ai_sync_busy,
+                                                            onclick: move |_| {
+                                                                let tmdb = (state.tmdb)();
+                                                                let tr_c = tr_scan.clone();
+                                                                let it_c = it_scan.clone();
+                                                                let cur_pos = *state.cinema_current_sec.peek();
+                                                                let vid_dur = *state.cinema_duration_sec.peek();
+                                                                state.cinema_ai_sync_busy.set(true);
+                                                                state.cinema_ai_sync_pct.set(48);
+                                                                state.cinema_auto_sync_status.set("Memindai episode lain...".to_owned());
+                                                                spawn(async move {
+                                                                    let found = tmdb
+                                                                        .scan_season_subtitles_for_transcript(
+                                                                            &it_c, tot_hint, vid_dur, cur_pos, &tr_c,
+                                                                        )
+                                                                        .await;
+                                                                    state.cinema_ai_sync_busy.set(false);
+                                                                    if let Some(m) = found {
+                                                                        let src_ep = m.source_episode;
+                                                                        let mut trk = m.track;
+                                                                        let mut cues = m.cues;
+                                                                        if !m.is_indonesian
+                                                                            && let Ok(tr_id) = tmdb.translate_subtitle_cues_to_id(&cues).await
+                                                                            && !tr_id.is_empty()
+                                                                        {
+                                                                            cues = tr_id;
+                                                                            trk.id = format!("ai-scan-ep{src_ep}:{}", trk.id);
+                                                                            trk.language_code = "id".to_owned();
+                                                                            trk.label = format!("Indonesian · Ep {src_ep} (AI)");
+                                                                        } else {
+                                                                            trk.label = format!("Indonesian · Ep {src_ep} (Auto)");
+                                                                        }
+                                                                        let mut merged = state.external_subs.peek().clone();
+                                                                        merged.retain(|x| x.id != trk.id && x.url != trk.url);
+                                                                        merged.insert(0, trk.clone());
+                                                                        merged.truncate(10);
+                                                                        state.external_subs.set(merged);
+                                                                        state.cinema_select_native_sub(-1, "Off");
+                                                                        state.active_sub_cues.set(cues);
+                                                                        state.selected_sub_id.set(Some(trk.id));
+                                                                        state.save_verified_sub_offset(m.estimated_offset_sec, 1.0);
+                                                                        state.cinema_ai_sync_mismatch.set(false);
+                                                                        state.cinema_auto_sync_locked.set(true);
+                                                                        state.cinema_ai_sync_pct.set(100);
+                                                                        state.cinema_auto_sync_status.set(format!("Auto Ep {src_ep} ({:+.1}s)", m.estimated_offset_sec));
+                                                                        state.show_toast(format!("Ketemu! Subtitle cocok dari Episode {src_ep}"));
+                                                                    } else {
+                                                                        state.show_toast("Belum ketemu otomatis — coba pilih Ep manual di atas");
+                                                                    }
+                                                                });
+                                                            },
+                                                            SvgIcon { path: ICON_AUDIO_SYNC, size: 14 }
+                                                            span { "Pindai Episode Lain Otomatis (AI)" }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            {
+                                                let en_track = external_subs
+                                                    .iter()
+                                                    .find(|t| t.language_code.eq_ignore_ascii_case("en"))
+                                                    .cloned();
+                                                rsx! {
+                                                    if let Some(en_tr) = en_track {
+                                                        button {
+                                                            class: if sub_translating { "pro-translate-btn busy" } else { "pro-translate-btn" },
+                                                            disabled: sub_translating,
+                                                            onclick: move |_| {
+                                                                let tmdb = (state.tmdb)();
+                                                                let en_url = en_tr.url.clone();
+                                                                let en_id = format!("ai-id:{}", en_tr.id);
+                                                                state.cinema_sub_translating.set(true);
+                                                                state.cinema_ai_sync_pct.set(35);
+                                                                state.cinema_auto_sync_status.set("Menerjemahkan English → ID...".to_owned());
+                                                                state.show_toast("Menerjemahkan subtitle English yang cocok ke Indonesia...");
+                                                                spawn(async move {
+                                                                    let raw_en = tmdb.download_subtitle_cues(&en_url).await;
+                                                                    if raw_en.is_empty() {
+                                                                        state.cinema_sub_translating.set(false);
+                                                                        state.show_toast("Gagal mengunduh subtitle English");
+                                                                        return;
+                                                                    }
+                                                                    state.cinema_ai_sync_pct.set(62);
+                                                                    match tmdb.translate_subtitle_cues_to_id(&raw_en).await {
+                                                                        Ok(translated) if !translated.is_empty() => {
+                                                                            state.cinema_sub_translating.set(false);
+                                                                            state.cinema_ai_sync_mismatch.set(false);
+                                                                            state.selected_sub_id.set(Some(en_id));
+                                                                            state.active_sub_cues.set(translated);
+                                                                            state.cinema_restart_auto_sync(true);
+                                                                            state.show_toast("Subtitle Indonesia AI siap · menyinkronkan audio...");
+                                                                        }
+                                                                        _ => {
+                                                                            state.cinema_sub_translating.set(false);
+                                                                            state.show_toast("Terjemahan gagal, coba pilih track English");
+                                                                        }
+                                                                    }
+                                                                });
+                                                            },
+                                                            if sub_translating {
+                                                                span { class: "pro-mini-spin" }
+                                                                span { "Menerjemahkan ke Indonesia..." }
+                                                            } else {
+                                                                SvgIcon { path: ICON_TRANSLATE, size: 14 }
+                                                                span { "Terjemahkan Sub English Cocok → ID" }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     button {
                                         class: if ai_sync_busy { "pro-sync-primary busy" } else { "pro-sync-primary" },
                                         disabled: ai_sync_busy,
@@ -2922,7 +4173,7 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                         },
                                         if ai_sync_busy {
                                             span { class: "pro-mini-spin" }
-                                            span { "Mendengarkan dialog..." }
+                                            span { "Sinkronisasi AI ({ai_sync_pct}%)..." }
                                         } else {
                                             SvgIcon { path: ICON_AUDIO_SYNC, size: 14 }
                                             span { "Sinkronkan dengan Audio" }
@@ -2991,7 +4242,9 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                         }
 
                         if show_settings_menu() {
-                            div { class: "pro-popover pro-popover-settings anim-modal",
+                            div {
+                                class: "pro-popover pro-popover-settings anim-modal",
+                                onclick: move |ev| ev.stop_propagation(),
                                 div { class: "pro-pop-head",
                                     span { class: "pro-pop-heading", "Pengaturan Pemutaran" }
                                 }
@@ -3162,8 +4415,14 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                                     class: "pro-pop-item",
                                                     style: "background:rgba(255,255,255,0.06);",
                                                     onclick: move |_| {
+                                                        let cur_p = *state.cinema_current_sec.peek();
+                                                        if cur_p > 2.0 {
+                                                            state.cinema_prev_pos_before_switch.set(Some(cur_p));
+                                                        }
                                                         state.active_provider.set(EmbedProviderId::Embedwave);
                                                         state.cinema_bridge_ready.set(false);
+                                                        state.cinema_frame_ready.set(false);
+                                                        state.cinema_needs_user_play.set(false);
                                                         state.cinema_native_subs.set(Vec::new());
                                                         state.cinema_audio_tracks.set(Vec::new());
                                                         state.cinema_provider_has_sub.set(EmbedProviderId::Embedwave.has_builtin_subtitles());
@@ -3226,8 +4485,14 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                                         key: "srv-{p.as_str()}",
                                                         class: if p == provider { "pro-pop-item active" } else { "pro-pop-item" },
                                                         onclick: move |_| {
+                                                            let cur_p = *state.cinema_current_sec.peek();
+                                                            if cur_p > 2.0 {
+                                                                state.cinema_prev_pos_before_switch.set(Some(cur_p));
+                                                            }
                                                             state.active_provider.set(p);
                                                             state.cinema_bridge_ready.set(false);
+                                                            state.cinema_frame_ready.set(false);
+                                                            state.cinema_needs_user_play.set(false);
                                                             state.cinema_native_subs.set(Vec::new());
                                                             state.cinema_audio_tracks.set(Vec::new());
                                                             state.cinema_provider_has_sub.set(p.has_builtin_subtitles());
@@ -3423,6 +4688,67 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                             }
 
                             div { class: "pro-controls-right",
+                                // Persistent Animated In-HUD AI Sync Progress Pill (% Ring -> Animated Checkmark ✓!)
+                                // Visible even when Subtitle/Settings popover is closed; clickable for details!
+                                {
+                                    let show_sync_pill = ai_sync_busy
+                                        || sub_translating
+                                        || ai_sync_mismatch
+                                        || auto_sync_locked
+                                        || (!auto_sync_status.is_empty()
+                                            && (selected_sub.is_some()
+                                                || native_subs.iter().any(|t| t.showing)));
+                                    let pill_pct = if sub_translating {
+                                        ai_sync_pct.max(40)
+                                    } else if auto_sync_locked && !ai_sync_busy && !ai_sync_mismatch {
+                                        100
+                                    } else {
+                                        ai_sync_pct.max(12)
+                                    };
+                                    let pill_cls = if ai_sync_busy || sub_translating {
+                                        "pro-sync-hud-pill syncing tnum"
+                                    } else if ai_sync_mismatch {
+                                        "pro-sync-hud-pill mismatch tnum"
+                                    } else if auto_sync_locked {
+                                        "pro-sync-hud-pill locked tnum"
+                                    } else {
+                                        "pro-sync-hud-pill tnum"
+                                    };
+                                    let pill_tip = if !auto_sync_status.is_empty() {
+                                        format!("AI Subtitle Sync · {auto_sync_status} (Klik untuk detail)")
+                                    } else {
+                                        "AI Subtitle Sync (Klik untuk detail)".to_owned()
+                                    };
+                                    rsx! {
+                                        if show_sync_pill {
+                                            button {
+                                                class: "{pill_cls}",
+                                                title: "{pill_tip}",
+                                                onclick: move |_| {
+                                                    let next = !show_sub_menu();
+                                                    close_all_menus();
+                                                    show_sub_menu.set(next);
+                                                    wake_hud();
+                                                },
+                                                AiSyncRingIcon {
+                                                    busy: ai_sync_busy || sub_translating,
+                                                    locked: auto_sync_locked,
+                                                    mismatch: ai_sync_mismatch,
+                                                    pct: pill_pct,
+                                                    size: 16,
+                                                }
+                                                if ai_sync_busy || sub_translating {
+                                                    span { class: "pro-sync-hud-pct", "{pill_pct}%" }
+                                                } else if ai_sync_mismatch {
+                                                    span { class: "pro-sync-hud-pct warn", "Perbaiki" }
+                                                } else if auto_sync_locked {
+                                                    span { class: "pro-sync-hud-pct ok", "AI" }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 if item.media_type != CinemaMediaType::Movie {
                                     button {
                                         class: "pro-btn",
@@ -3498,6 +4824,15 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                 }
 
                                 if !is_fullscreen {
+                                    button {
+                                        class: if is_theater { "pro-btn active" } else { "pro-btn" },
+                                        title: if is_theater { "Keluar Mode Bioskop (T)" } else { "Mode Bioskop / Theater (T)" },
+                                        onclick: move |_| {
+                                            state.toggle_cinema_theater_mode();
+                                            wake_hud();
+                                        },
+                                        MorphTheaterSvg { is_theater, size: 17 }
+                                    }
                                     button {
                                         class: "pro-btn",
                                         title: "Mini-Player PiP",
@@ -3781,6 +5116,129 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                 }
                             }
                         }
+
+                        // Gambar 1: Real Logos for Networks & Studios + Real Face Portraits for Directors & Cast!
+                        if let Some(det) = &watch_detail {
+                            if !det.networks.is_empty() || !det.studios.is_empty() {
+                                div { class: "cw-brand-logos-row",
+                                    for nw in det.networks.iter().take(4) {
+                                        {
+                                            let nid = nw.id;
+                                            let nname = nw.name.clone();
+                                            let logo = nw.logo_url.clone();
+                                            let has_logo = logo.is_some();
+                                            rsx! {
+                                                button {
+                                                    key: "wnw-{nid}",
+                                                    class: if has_logo { "cw-brand-logo-chip has-logo network" } else { "cw-brand-logo-chip network" },
+                                                    title: "Network · {nname}",
+                                                    onclick: move |_| state.open_cinema_entity(CinemaEntityRoute::Network {
+                                                        id: nid,
+                                                        name: nname.clone(),
+                                                    }),
+                                                    if let Some(lg) = logo {
+                                                        img { class: "cw-brand-logo-img", src: "{lg}", alt: "{nw.name}", loading: "lazy" }
+                                                    } else {
+                                                        span { class: "cw-brand-logo-fallback", "{nw.name}" }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    for st in det.studios.iter().take(4) {
+                                        {
+                                            let sid = st.id;
+                                            let sname = st.name.clone();
+                                            let logo = st.logo_url.clone();
+                                            let has_logo = logo.is_some();
+                                            rsx! {
+                                                button {
+                                                    key: "wst-{sid}",
+                                                    class: if has_logo { "cw-brand-logo-chip has-logo studio" } else { "cw-brand-logo-chip studio" },
+                                                    title: "Studio · {sname}",
+                                                    onclick: move |_| state.open_cinema_entity(CinemaEntityRoute::Studio {
+                                                        id: sid,
+                                                        name: sname.clone(),
+                                                    }),
+                                                    if let Some(lg) = logo {
+                                                        img { class: "cw-brand-logo-img", src: "{lg}", alt: "{st.name}", loading: "lazy" }
+                                                    } else {
+                                                        span { class: "cw-brand-logo-fallback", "{st.name}" }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if !det.directors.is_empty() || det.cast.iter().any(|c| c.id > 0) {
+                                div { class: "cw-people-strip",
+                                    for dir in det.directors.iter().take(3) {
+                                        {
+                                            let pid = dir.id;
+                                            let pname = dir.name.clone();
+                                            let prole = dir.role.clone();
+                                            let init = person_initials(&dir.name);
+                                            rsx! {
+                                                button {
+                                                    key: "wdir-{pid}",
+                                                    class: "cw-person-pill",
+                                                    title: "{prole} · {pname}",
+                                                    onclick: move |_| state.open_cinema_entity(CinemaEntityRoute::Person {
+                                                        id: pid,
+                                                        name: pname.clone(),
+                                                        prefer_directing: true,
+                                                    }),
+                                                    div { class: "cw-person-face",
+                                                        if let Some(pu) = &dir.profile_url {
+                                                            img { src: "{pu}", alt: "{dir.name}", loading: "lazy" }
+                                                        } else {
+                                                            span { class: "cw-person-init", "{init}" }
+                                                        }
+                                                    }
+                                                    div { class: "cw-person-copy",
+                                                        span { class: "cw-person-name truncate", "{dir.name}" }
+                                                        span { class: "cw-person-role truncate", "{dir.role}" }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    for actor in det.cast.iter().filter(|c| c.id > 0).take(8) {
+                                        {
+                                            let aid = actor.id;
+                                            let aname = actor.name.clone();
+                                            let init = person_initials(&actor.name);
+                                            rsx! {
+                                                button {
+                                                    key: "wact-{aid}",
+                                                    class: "cw-person-pill",
+                                                    title: "{aname}",
+                                                    onclick: move |_| state.open_cinema_entity(CinemaEntityRoute::Person {
+                                                        id: aid,
+                                                        name: aname.clone(),
+                                                        prefer_directing: false,
+                                                    }),
+                                                    div { class: "cw-person-face",
+                                                        if let Some(pu) = &actor.profile_url {
+                                                            img { src: "{pu}", alt: "{actor.name}", loading: "lazy" }
+                                                        } else {
+                                                            span { class: "cw-person-init", "{init}" }
+                                                        }
+                                                    }
+                                                    div { class: "cw-person-copy",
+                                                        span { class: "cw-person-name truncate", "{actor.name}" }
+                                                        if !actor.character.is_empty() {
+                                                            span { class: "cw-person-role truncate", "{actor.character}" }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // Clean Hairline Tabs: Komentar | Serupa
@@ -3949,6 +5407,16 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                                         class: if watch_season == s_num { "cw-season-chip active tnum" } else { "cw-season-chip tnum" },
                                                         onclick: move |_| {
                                                             state.cinema_watch_season.set(s_num);
+                                                            let cur_grp = active_ep_group_id();
+                                                            if !cur_grp.is_empty()
+                                                                && let Some((_, _, geps)) =
+                                                                    active_ep_group_seasons()
+                                                                        .iter()
+                                                                        .find(|(sn, _, _)| *sn == s_num)
+                                                            {
+                                                                state.cinema_watch_episodes.set(geps.clone());
+                                                                return;
+                                                            }
                                                             if let Some(tid) = tid_opt {
                                                                 let tmdb = (state.tmdb)();
                                                                 spawn(async move {
@@ -3965,8 +5433,69 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                         }
                                     }
                                 }
+                                {
+                                    let ep_groups = watch_detail
+                                        .as_ref()
+                                        .map(|d| d.episode_groups.clone())
+                                        .unwrap_or_default();
+                                    let tid_grp = item.tmdb_id;
+                                    rsx! {
+                                        if !ep_groups.is_empty() {
+                                            div { class: "cw-order-row",
+                                                span { class: "cw-order-label", "Urutan" }
+                                                select {
+                                                    class: "cw-order-select",
+                                                    title: "Pilih standar urutan episode (TMDB / Max / DVD PAL / iTunes)",
+                                                    value: "{active_ep_group_id()}",
+                                                    onchange: move |ev| {
+                                                        let gid = ev.value();
+                                                        active_ep_group_id.set(gid.clone());
+                                                        let target_s = (state.cinema_watch_season)();
+                                                        let tmdb = (state.tmdb)();
+                                                        if gid.is_empty() {
+                                                            active_ep_group_seasons.set(Vec::new());
+                                                            if let Some(tid) = tid_grp {
+                                                                spawn(async move {
+                                                                    if let Ok(eps) = tmdb.fetch_season_episodes(tid, target_s).await {
+                                                                        state.cinema_watch_episodes.set(eps);
+                                                                        state.show_toast("Urutan episode: TMDB Default");
+                                                                    }
+                                                                });
+                                                            }
+                                                        } else {
+                                                            spawn(async move {
+                                                                if let Ok(seasons_data) = tmdb.fetch_episode_group_seasons(&gid).await {
+                                                                    let picked = seasons_data
+                                                                        .iter()
+                                                                        .find(|(sn, _, _)| *sn == target_s)
+                                                                        .or_else(|| seasons_data.first())
+                                                                        .map(|(_, _, eps)| eps.clone())
+                                                                        .unwrap_or_default();
+                                                                    active_ep_group_seasons.set(seasons_data);
+                                                                    if !picked.is_empty() {
+                                                                        state.cinema_watch_episodes.set(picked);
+                                                                        state.show_toast("Urutan daftar episode diperbarui");
+                                                                    }
+                                                                }
+                                                            });
+                                                        }
+                                                    },
+                                                    option { value: "", "TMDB (Airdate)" }
+                                                    for grp in ep_groups.iter() {
+                                                        option {
+                                                            key: "egrp-{grp.id}",
+                                                            value: "{grp.id}",
+                                                            "{grp.name}"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                            div { class: "cw-side-list",
+                            div {
+                                class: "cw-side-list",
                                 if watch_episodes.is_empty() {
                                     if watch_episodes_loading {
                                         for si in 0..5 {
@@ -3984,17 +5513,23 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                         }
                                     }
                                 }
-                                for ep in watch_episodes.iter() {
+                                for (ep_idx, ep) in watch_episodes.iter().enumerate() {
                                     {
                                         let is_cur = item.season == ep.season_number && item.episode == ep.episode_number;
                                         let mut next_ep = item.clone();
                                         next_ep.season = ep.season_number;
                                         next_ep.episode = ep.episode_number;
                                         next_ep.start_at_seconds = 0.0;
+                                        let ep_cls = if is_cur {
+                                            "cw-side-ep ep-collide-in active"
+                                        } else {
+                                            "cw-side-ep ep-collide-in"
+                                        };
                                         rsx! {
                                             button {
-                                                key: "wep-{ep.id}",
-                                                class: if is_cur { "cw-side-ep active" } else { "cw-side-ep" },
+                                                key: "wep-{item.tmdb_id.unwrap_or(0)}-{watch_season}-{theater_anim_tok}-{ep.id}",
+                                                class: "{ep_cls}",
+                                                style: "--ep-i:{ep_idx};",
                                                 onclick: move |_| {
                                                     state.cinema_consecutive_binge_eps.set(0);
                                                     state.open_cinema_player(next_ep.clone(), true);
@@ -4035,19 +5570,87 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                                 }
                             }
                         } else {
+                            // GogoFlix Franchise Collection Panel (e.g. Jumanji, Spider-Man, Dune, Harry Potter)
+                            if watch_collection.len() > 1 {
+                                div { class: "cw-side-head",
+                                    span { class: "cw-side-title truncate",
+                                        "{watch_detail.as_ref().and_then(|d| d.collection_name.as_deref()).unwrap_or(\"Koleksi Film\")}"
+                                    }
+                                    span { class: "cw-side-count tnum", "{watch_collection.len()} film" }
+                                }
+                                div { class: "cw-side-list cw-collection-list",
+                                    for (col_idx, col) in watch_collection.iter().enumerate() {
+                                        {
+                                            let is_cur = Some(col.tmdb_id) == item.tmdb_id;
+                                            let picked = col.clone();
+                                            let cls = if is_cur {
+                                                "cw-side-ep ep-collide-in active"
+                                            } else {
+                                                "cw-side-ep ep-collide-in"
+                                            };
+                                            rsx! {
+                                                button {
+                                                    key: "scol-{theater_anim_tok}-{col.tmdb_id}",
+                                                    class: "{cls}",
+                                                    style: "--ep-i:{col_idx};",
+                                                    onclick: move |_| {
+                                                        if !is_cur {
+                                                            state.cinema_consecutive_binge_eps.set(0);
+                                                            state.open_cinema_player(picked.to_playback_item(), false);
+                                                        }
+                                                    },
+                                                    div { class: "cw-side-thumb",
+                                                        if let Some(u) = col.card_backdrop_url().or_else(|| col.poster_url()) {
+                                                            img { src: "{u}", loading: "lazy", decoding: "async" }
+                                                        }
+                                                        if is_cur {
+                                                            div { class: "cw-side-playing-badge",
+                                                                EqualizerBarsSvg { size: 13 }
+                                                            }
+                                                        } else {
+                                                            span { class: "cw-side-ep-num tnum", "{col_idx + 1}" }
+                                                            span { class: "cw-side-hover-play",
+                                                                SvgIcon { path: ICON_PLAY, size: 13, filled: true }
+                                                            }
+                                                        }
+                                                    }
+                                                    div { class: "cw-side-ep-meta",
+                                                        span {
+                                                            class: if is_cur { "cw-side-ep-title active truncate" } else { "cw-side-ep-title truncate" },
+                                                            "{col.title}"
+                                                        }
+                                                        span { class: "cw-side-ep-desc tnum",
+                                                            if let Some(y) = col.release_year { "{y}" }
+                                                            if col.vote_average > 0.0 { " · ★ {col.vote_average:.1}" }
+                                                        }
+                                                        if is_cur {
+                                                            span { class: "cw-side-now-tag", "Sedang diputar" }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             div { class: "cw-side-head",
                                 span { class: "cw-side-title", "Tontonan Serupa" }
-                                span { class: "cw-side-count tnum", "{watch_related.len().min(8)}" }
+                                span { class: "cw-side-count tnum", "{watch_related.len().min(10)}" }
                             }
                             div { class: "cw-side-list",
-                                for rel in watch_related.iter().take(8) {
+                                for (rel_idx, rel) in watch_related.iter().take(10).enumerate() {
                                     {
                                         let picked = rel.clone();
+                                        let base_i = if watch_collection.len() > 1 { watch_collection.len() } else { 0 };
                                         rsx! {
                                             button {
-                                                key: "srel-{rel.tmdb_id}",
-                                                class: "cw-side-ep",
-                                                onclick: move |_| state.open_cinema_detail(picked.clone()),
+                                                key: "srel-{theater_anim_tok}-{rel.tmdb_id}",
+                                                class: "cw-side-ep ep-collide-in",
+                                                style: "--ep-i:{base_i + rel_idx};",
+                                                onclick: move |_| {
+                                                    state.cinema_consecutive_binge_eps.set(0);
+                                                    state.open_cinema_player(picked.to_playback_item(), false);
+                                                },
                                                 div { class: "cw-side-thumb",
                                                     if let Some(u) = rel.card_backdrop_url().or_else(|| rel.poster_url()) {
                                                         img { src: "{u}", loading: "lazy", decoding: "async" }
@@ -4070,6 +5673,21 @@ fn CinemaPlayerWorkspaceView(item: CinemaPlaybackItem, is_fullscreen: bool) -> E
                             }
                         }
                     }
+                }
+            }
+
+            // YouTube-Style Ambient Blurred Theater Backdrop Band (placed AFTER child 0 so iframe NEVER remounts!)
+            if is_theater && !is_fullscreen {
+                div { class: "cw-theater-backdrop",
+                    if let Some(bg) = watch_detail
+                        .as_ref()
+                        .and_then(|d| d.backdrop_url.clone())
+                        .or_else(|| item.backdrop_url())
+                        .or_else(|| item.poster_url())
+                    {
+                        img { class: "cw-theater-ambient-img", src: "{bg}", alt: "" }
+                    }
+                    div { class: "cw-theater-ambient-scrim" }
                 }
             }
         }
@@ -4274,10 +5892,14 @@ fn TitledBackdropCard(
                 }
             },
             onclick: move |_| {
+                // Authentic Netflix Desktop behavior: clicking the poster thumbnail plays directly,
+                // while hovering Step 2 exposes the `⌄` chevron for the Floating Preview Modal!
                 let _ = document::eval(&format!(
                     "window.__saveroFlipCaptureEl && window.__saveroFlipCaptureEl('{card_dom_click}');"
                 ));
-                on_select.call(item_click.clone());
+                let _ = &on_select;
+                state.cinema_consecutive_binge_eps.set(0);
+                state.open_cinema_player(item_click.to_playback_item(), false);
             },
 
             div {
@@ -4314,6 +5936,13 @@ fn CinemaContinuousPortal(on_toggle_list: EventHandler<CinemaCatalogItem>) -> El
     let mut comment_draft = use_signal(String::new);
 
     let portal_opt = (state.cinema_portal)();
+    let portal_tid_track = portal_opt.as_ref().map(|p| p.item.tmdb_id).unwrap_or(0);
+    use_effect(use_reactive!(|(portal_tid_track,)| {
+        let _ = portal_tid_track;
+        let _ = document::eval(
+            "var s=document.getElementById('nf-portal-media-stage');if(s){s.classList.remove('trailer-ready');}",
+        );
+    }));
     let detail_opt = (state.detail_modal)();
     let detail_related = (state.detail_related)();
     let detail_comments = (state.detail_comments)();
@@ -4462,10 +6091,12 @@ fn CinemaContinuousPortal(on_toggle_list: EventHandler<CinemaCatalogItem>) -> El
     } else {
         format!("left:{clamped_left:.1}px;top:{clamped_top:.1}px;width:{target_w:.1}px;")
     };
-    let shell_cls = match mode {
-        CinemaPortalMode::HoverStep1 => "nf-portal-shell is-step1",
-        CinemaPortalMode::HoverStep2 => "nf-portal-shell is-step2",
-        CinemaPortalMode::PreviewModal => "nf-portal-shell is-modal",
+    let is_closing = (state.cinema_portal_closing)();
+    let shell_cls = match (mode, is_closing) {
+        (CinemaPortalMode::HoverStep1, _) => "nf-portal-shell is-step1",
+        (CinemaPortalMode::HoverStep2, _) => "nf-portal-shell is-step2",
+        (CinemaPortalMode::PreviewModal, true) => "nf-portal-shell is-modal is-closing",
+        (CinemaPortalMode::PreviewModal, false) => "nf-portal-shell is-modal",
     };
 
     let item_play = {
@@ -4478,10 +6109,10 @@ fn CinemaContinuousPortal(on_toggle_list: EventHandler<CinemaCatalogItem>) -> El
         }
         pb
     };
+    let item_play_media = item_play.clone();
     let item_play_drawer = item_play.clone();
     let item_play_together = item_play.clone();
     let item_play_together_drawer = item_play.clone();
-    let item_for_expand = item.clone();
     let item_for_expand_drawer = item.clone();
     let item_for_ml = item.clone();
     let item_for_ml_drawer = item.clone();
@@ -4504,6 +6135,9 @@ fn CinemaContinuousPortal(on_toggle_list: EventHandler<CinemaCatalogItem>) -> El
         .or_else(|| art.as_ref().map(|a| a.genres.clone()))
         .unwrap_or_default();
     let det_cast = det_ref.map(|d| d.cast.clone()).unwrap_or_default();
+    let det_directors = det_ref.map(|d| d.directors.clone()).unwrap_or_default();
+    let det_studios = det_ref.map(|d| d.studios.clone()).unwrap_or_default();
+    let det_networks = det_ref.map(|d| d.networks.clone()).unwrap_or_default();
     let det_seasons = det_ref
         .map(|d| d.seasons.clone())
         .filter(|s| !s.is_empty())
@@ -4515,19 +6149,24 @@ fn CinemaContinuousPortal(on_toggle_list: EventHandler<CinemaCatalogItem>) -> El
             }
         });
     let det_year = det_ref.and_then(|d| d.release_year).or(item.release_year);
+    let yt_attr = trailer_key.as_deref().unwrap_or("");
 
     rsx! {
         div {
-            class: if is_modal { "nf-portal-layer modal-open" } else { "nf-portal-layer" },
+            class: if is_modal {
+                if is_closing { "nf-portal-layer modal-open is-closing" } else { "nf-portal-layer modal-open" }
+            } else {
+                "nf-portal-layer"
+            },
             tabindex: if is_modal { "0" } else { "-1" },
             onkeydown: move |ev| {
                 if is_modal && ev.key() == Key::Escape {
-                    state.close_cinema_portal();
+                    state.close_cinema_portal_animated();
                 }
             },
             onclick: move |_| {
                 if is_modal {
-                    state.close_cinema_portal();
+                    state.close_cinema_portal_animated();
                 }
             },
             div {
@@ -4543,12 +6182,17 @@ fn CinemaContinuousPortal(on_toggle_list: EventHandler<CinemaCatalogItem>) -> El
                 },
 
                 // ONE persistent 16:9 Trailer / Artwork Stage (iframe NEVER unmounts across Step 1 -> Step 2 -> Modal!)
+                // Authentic Netflix Desktop behavior: clicking the Hover Step 2 video plays directly,
+                // while ONLY clicking the `⌄` chevron opens the Floating Preview Modal!
                 div {
                     id: "nf-portal-media-stage",
                     class: "nf-portal-media",
+                    "data-yt-vid": "{yt_attr}",
                     onclick: move |_| {
                         if !is_modal {
-                            state.open_cinema_detail(item_for_expand.clone());
+                            let _ = document::eval("window.__saveroFlipCaptureEl && window.__saveroFlipCaptureEl('nf-portal-media-stage');");
+                            state.cinema_consecutive_binge_eps.set(0);
+                            state.open_cinema_player(item_play_media.clone(), false);
                         }
                     },
                     if let Some(bg) = &poster_bg {
@@ -4571,7 +6215,7 @@ fn CinemaContinuousPortal(on_toggle_list: EventHandler<CinemaCatalogItem>) -> El
                             title: "Tutup (Esc)",
                             onclick: move |ev| {
                                 ev.stop_propagation();
-                                state.close_cinema_portal();
+                                state.close_cinema_portal_animated();
                             },
                             SvgIcon { path: ICON_CLOSE, size: 17 }
                         }
@@ -4779,8 +6423,104 @@ fn CinemaContinuousPortal(on_toggle_list: EventHandler<CinemaCatalogItem>) -> El
                                 if !det_cast.is_empty() {
                                     div { class: "nf-meta-kv",
                                         span { class: "nf-meta-k", "Pemeran: " }
-                                        span { class: "nf-meta-v",
-                                            "{det_cast.iter().take(4).map(|c| c.name.as_str()).collect::<Vec<_>>().join(\", \")}"
+                                        for (ci, c) in det_cast.iter().take(4).enumerate() {
+                                            {
+                                                let cid = c.id;
+                                                let cname = c.name.clone();
+                                                rsx! {
+                                                    span { key: "mkv-c-{ci}-{cid}",
+                                                        if ci > 0 { span { class: "nf-meta-k", ", " } }
+                                                        if cid > 0 {
+                                                            button {
+                                                                class: "nf-meta-link",
+                                                                onclick: move |_| state.open_cinema_entity(CinemaEntityRoute::Person {
+                                                                    id: cid,
+                                                                    name: cname.clone(),
+                                                                    prefer_directing: false,
+                                                                }),
+                                                                "{c.name}"
+                                                            }
+                                                        } else {
+                                                            span { class: "nf-meta-v", "{c.name}" }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if !det_directors.is_empty() {
+                                    div { class: "nf-meta-kv",
+                                        span { class: "nf-meta-k",
+                                            if item.media_type == CinemaMediaType::Movie { "Sutradara: " } else { "Kreator / Sutradara: " }
+                                        }
+                                        for (di, d) in det_directors.iter().take(3).enumerate() {
+                                            {
+                                                let did = d.id;
+                                                let dname = d.name.clone();
+                                                rsx! {
+                                                    span { key: "mkv-d-{di}-{did}",
+                                                        if di > 0 { span { class: "nf-meta-k", ", " } }
+                                                        button {
+                                                            class: "nf-meta-link",
+                                                            onclick: move |_| state.open_cinema_entity(CinemaEntityRoute::Person {
+                                                                id: did,
+                                                                name: dname.clone(),
+                                                                prefer_directing: true,
+                                                            }),
+                                                            "{d.name}"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if !det_networks.is_empty() {
+                                    div { class: "nf-meta-kv",
+                                        span { class: "nf-meta-k", "Network: " }
+                                        for (ni, nw) in det_networks.iter().take(3).enumerate() {
+                                            {
+                                                let nid = nw.id;
+                                                let nname = nw.name.clone();
+                                                rsx! {
+                                                    span { key: "mkv-n-{ni}-{nid}",
+                                                        if ni > 0 { span { class: "nf-meta-k", ", " } }
+                                                        button {
+                                                            class: "nf-meta-link accent",
+                                                            onclick: move |_| state.open_cinema_entity(CinemaEntityRoute::Network {
+                                                                id: nid,
+                                                                name: nname.clone(),
+                                                            }),
+                                                            "{nw.name}"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if !det_studios.is_empty() {
+                                    div { class: "nf-meta-kv",
+                                        span { class: "nf-meta-k", "Studio: " }
+                                        for (si, st) in det_studios.iter().take(3).enumerate() {
+                                            {
+                                                let sid = st.id;
+                                                let sname = st.name.clone();
+                                                rsx! {
+                                                    span { key: "mkv-s-{si}-{sid}",
+                                                        if si > 0 { span { class: "nf-meta-k", ", " } }
+                                                        button {
+                                                            class: "nf-meta-link",
+                                                            onclick: move |_| state.open_cinema_entity(CinemaEntityRoute::Studio {
+                                                                id: sid,
+                                                                name: sname.clone(),
+                                                            }),
+                                                            "{st.name}"
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -4936,20 +6676,38 @@ fn CinemaContinuousPortal(on_toggle_list: EventHandler<CinemaCatalogItem>) -> El
                             }
                         }
 
-                        // Circular Cast Strip
+                        // Circular Clickable Cast Strip (opens dedicated Actor Page!)
                         if !det_cast.is_empty() {
                             section { class: "nf-modal-section",
                                 h3 { class: "nf-modal-sec-title", "Pemeran" }
                                 div { class: "atv-cast-rail",
                                     for person in det_cast.iter().take(10) {
-                                        div { key: "mcast-{person.name}", class: "atv-cast-card",
-                                            div { class: "atv-cast-photo",
-                                                if let Some(p) = &person.profile_url {
-                                                    img { src: "{p}", loading: "lazy", decoding: "async" }
+                                        {
+                                            let pid = person.id;
+                                            let pname = person.name.clone();
+                                            rsx! {
+                                                button {
+                                                    key: "mcast-{pid}-{person.name}",
+                                                    class: "atv-cast-card clickable",
+                                                    title: "Buka profil & filmografi {pname}",
+                                                    onclick: move |_| {
+                                                        if pid > 0 {
+                                                            state.open_cinema_entity(CinemaEntityRoute::Person {
+                                                                id: pid,
+                                                                name: pname.clone(),
+                                                                prefer_directing: false,
+                                                            });
+                                                        }
+                                                    },
+                                                    div { class: "atv-cast-photo",
+                                                        if let Some(p) = &person.profile_url {
+                                                            img { src: "{p}", loading: "lazy", decoding: "async" }
+                                                        }
+                                                    }
+                                                    span { class: "truncate", style: "font-size:12px;font-weight:500;text-align:center;", "{person.name}" }
+                                                    span { class: "truncate", style: "font-size:11px;color:var(--muted-ink);text-align:center;", "{person.character}" }
                                                 }
                                             }
-                                            span { class: "truncate", style: "font-size:12px;font-weight:500;text-align:center;", "{person.name}" }
-                                            span { class: "truncate", style: "font-size:11px;color:var(--muted-ink);text-align:center;", "{person.character}" }
                                         }
                                     }
                                 }
@@ -5005,12 +6763,518 @@ fn CinemaContinuousPortal(on_toggle_list: EventHandler<CinemaCatalogItem>) -> El
     }
 }
 
+/// Dedicated Apple TV × Netflix Entity Discovery Page supporting:
+/// - **Actor** (`/person/{id}` -> filmography prioritizing Acting credits)
+/// - **Director / Creator** (`/person/{id}` -> filmography prioritizing Directing/Creator credits)
+/// - **Production Studio** (`/company/{id}` + `discover/movie?with_companies` + `discover/tv?with_companies`)
+/// - **TV Network / Platform** (`/network/{id}` + `discover/tv?with_networks`)
+#[component]
+fn CinemaEntityPageView(route: CinemaEntityRoute) -> Element {
+    let mut state = use_context::<AppState>();
+    let mut loading = use_signal(|| true);
+    let mut person_detail = use_signal(|| None::<CinemaPersonDetail>);
+    let mut org_detail = use_signal(|| None::<CinemaOrgDetail>);
+    let mut bio_expanded = use_signal(|| false);
+    let mut active_filter = use_signal(|| "all".to_owned());
+
+    let route_key = format!("{route:?}");
+    let route_fetch = route.clone();
+
+    use_effect(use_reactive!(|(route_key,)| {
+        let _ = route_key;
+        let r = route_fetch.clone();
+        loading.set(true);
+        person_detail.set(None);
+        org_detail.set(None);
+        bio_expanded.set(false);
+        match &r {
+            CinemaEntityRoute::Person {
+                prefer_directing: true,
+                ..
+            } => active_filter.set("directing".to_owned()),
+            CinemaEntityRoute::Person {
+                prefer_directing: false,
+                ..
+            } => active_filter.set("acting".to_owned()),
+            CinemaEntityRoute::Studio { .. } => active_filter.set("all".to_owned()),
+            CinemaEntityRoute::Network { .. } => active_filter.set("tv".to_owned()),
+        }
+        let tmdb = (state.tmdb)();
+        spawn(async move {
+            match r {
+                CinemaEntityRoute::Person { id, .. } => {
+                    if let Ok(det) = tmdb.fetch_person_detail(id).await {
+                        let mut enrich_pool = det.known_for.clone();
+                        enrich_pool.extend(det.acting_credits.iter().take(12).cloned());
+                        enrich_pool.extend(det.directing_credits.iter().take(12).cloned());
+                        person_detail.set(Some(det));
+                        let enriched = tmdb.enrich_catalog_artworks(&enrich_pool, 18).await;
+                        if !enriched.is_empty() {
+                            state.card_artworks.write().extend(enriched);
+                        }
+                    }
+                }
+                CinemaEntityRoute::Studio { id, .. } => {
+                    if let Ok(det) = tmdb.fetch_studio_detail(id).await {
+                        let mut enrich_pool =
+                            det.movies.iter().take(12).cloned().collect::<Vec<_>>();
+                        enrich_pool.extend(det.tv_shows.iter().take(12).cloned());
+                        org_detail.set(Some(det));
+                        let enriched = tmdb.enrich_catalog_artworks(&enrich_pool, 18).await;
+                        if !enriched.is_empty() {
+                            state.card_artworks.write().extend(enriched);
+                        }
+                    }
+                }
+                CinemaEntityRoute::Network { id, .. } => {
+                    if let Ok(det) = tmdb.fetch_network_detail(id).await {
+                        let enrich_pool = det.tv_shows.iter().take(16).cloned().collect::<Vec<_>>();
+                        org_detail.set(Some(det));
+                        let enriched = tmdb.enrich_catalog_artworks(&enrich_pool, 16).await;
+                        if !enriched.is_empty() {
+                            state.card_artworks.write().extend(enriched);
+                        }
+                    }
+                }
+            }
+            loading.set(false);
+        });
+    }));
+
+    let open_detail = move |item: CinemaCatalogItem| {
+        state.open_cinema_detail(item);
+    };
+    let toggle_my_list = move |item: CinemaCatalogItem| {
+        let Some(supa) = (state.supabase)() else {
+            return;
+        };
+        let exists = state
+            .my_list
+            .peek()
+            .iter()
+            .any(|m| m.tmdb_id == item.tmdb_id && m.media_type == item.media_type);
+        spawn(async move {
+            let res = if exists {
+                supa.remove_cinema_my_list_item(item.media_type, item.tmdb_id)
+                    .await
+            } else {
+                supa.save_cinema_my_list_item(&item).await
+            };
+            if res.is_ok() {
+                if let Ok(list) = supa.load_cinema_my_list().await {
+                    state.my_list.set(list);
+                }
+                state.show_toast(if exists {
+                    "Dihapus dari My List"
+                } else {
+                    "Ditambahkan ke My List"
+                });
+            }
+        });
+    };
+
+    let (kind_badge, fallback_name, kind_icon) = match &route {
+        CinemaEntityRoute::Person {
+            name,
+            prefer_directing: true,
+            ..
+        } => ("Sutradara / Kreator", name.as_str(), ICON_PERSON),
+        CinemaEntityRoute::Person { name, .. } => ("Aktor / Pemeran", name.as_str(), ICON_PERSON),
+        CinemaEntityRoute::Studio { name, .. } => ("Studio Produksi", name.as_str(), ICON_STUDIO),
+        CinemaEntityRoute::Network { name, .. } => {
+            ("Network / Saluran TV", name.as_str(), ICON_NETWORK)
+        }
+    };
+
+    rsx! {
+        div { class: "atv-cinema-shell",
+            div { class: "entity-page-scroll stage-fade",
+                div { class: "entity-page-inner",
+                    header { class: "entity-topbar",
+                        button {
+                            class: "cw-back-pill",
+                            onclick: move |_| state.pop_cinema_entity(),
+                            SvgIcon { path: ICON_BACK, size: 15 }
+                            span { "Kembali" }
+                        }
+                        span { class: "entity-kind-pill",
+                            SvgIcon { path: kind_icon, size: 13 }
+                            span { "{kind_badge}" }
+                        }
+                    }
+
+                    if loading() && person_detail().is_none() && org_detail().is_none() {
+                        div { class: "entity-hero-card",
+                            div { class: "skel-block", style: "width:128px;height:128px;border-radius:50%;flex-shrink:0;" }
+                            div { style: "flex:1;display:flex;flex-direction:column;gap:10px;",
+                                div { class: "skel-block", style: "width:260px;height:28px;border-radius:8px;" }
+                                div { class: "skel-block", style: "width:180px;height:14px;border-radius:6px;" }
+                                div { class: "skel-block", style: "width:82%;height:14px;border-radius:6px;" }
+                            }
+                        }
+                        div { class: "atv-grid-16x9",
+                            for i in 0..8 {
+                                div { key: "eskel-{i}", class: "skel-block", style: "aspect-ratio:16/9;border-radius:12px;" }
+                            }
+                        }
+                    } else if let Some(person) = person_detail() {
+                        div { class: "entity-hero-card",
+                            div { class: "entity-portrait",
+                                if let Some(p) = &person.profile_url {
+                                    img { src: "{p}", alt: "{person.name}" }
+                                } else {
+                                    SvgIcon { path: ICON_PERSON, size: 42 }
+                                }
+                            }
+                            div { class: "entity-hero-copy",
+                                h1 { class: "entity-title", "{person.name}" }
+                                div { class: "entity-meta-row tnum",
+                                    span { class: "entity-meta-strong", "{person.known_for_department}" }
+                                    if let Some(bd) = &person.birthday {
+                                        span { "· Lahir {bd}" }
+                                    }
+                                    if let Some(pb) = &person.place_of_birth {
+                                        span { "· {pb}" }
+                                    }
+                                    {
+                                        let total_credits = person.acting_credits.len() + person.directing_credits.len();
+                                        rsx! { span { "· {total_credits} kredit" } }
+                                    }
+                                }
+                                if !person.biography.is_empty() {
+                                    p {
+                                        class: if bio_expanded() { "entity-bio" } else { "entity-bio clamp-3" },
+                                        "{person.biography}"
+                                    }
+                                    if person.biography.chars().count() > 220 {
+                                        button {
+                                            class: "cw-synopsis-more",
+                                            onclick: move |_| bio_expanded.set(!bio_expanded()),
+                                            if bio_expanded() { "Ringkas" } else { "Baca biografi lengkap" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        div { class: "entity-filter-tabs",
+                            if !person.directing_credits.is_empty() {
+                                button {
+                                    class: if active_filter() == "directing" { "atv-cat-pill active" } else { "atv-cat-pill" },
+                                    onclick: move |_| active_filter.set("directing".to_owned()),
+                                    "Disutradarai / Diciptakan ({person.directing_credits.len()})"
+                                }
+                            }
+                            if !person.acting_credits.is_empty() {
+                                button {
+                                    class: if active_filter() == "acting" { "atv-cat-pill active" } else { "atv-cat-pill" },
+                                    onclick: move |_| active_filter.set("acting".to_owned()),
+                                    "Pemeran ({person.acting_credits.len()})"
+                                }
+                            }
+                            button {
+                                class: if active_filter() == "movies" { "atv-cat-pill active" } else { "atv-cat-pill" },
+                                onclick: move |_| active_filter.set("movies".to_owned()),
+                                "Film"
+                            }
+                            button {
+                                class: if active_filter() == "tv" { "atv-cat-pill active" } else { "atv-cat-pill" },
+                                onclick: move |_| active_filter.set("tv".to_owned()),
+                                "Serial"
+                            }
+                        }
+
+                        {
+                            let list: Vec<CinemaCatalogItem> = match active_filter().as_str() {
+                                "directing" => person.directing_credits.clone(),
+                                "movies" => {
+                                    let mut all = if !person.directing_credits.is_empty()
+                                        && matches!(route, CinemaEntityRoute::Person { prefer_directing: true, .. })
+                                    {
+                                        person.directing_credits.clone()
+                                    } else {
+                                        person.acting_credits.clone()
+                                    };
+                                    all.retain(|x| x.media_type == CinemaMediaType::Movie);
+                                    all
+                                }
+                                "tv" => {
+                                    let mut all = if !person.directing_credits.is_empty()
+                                        && matches!(route, CinemaEntityRoute::Person { prefer_directing: true, .. })
+                                    {
+                                        person.directing_credits.clone()
+                                    } else {
+                                        person.acting_credits.clone()
+                                    };
+                                    all.retain(|x| x.media_type != CinemaMediaType::Movie);
+                                    all
+                                }
+                                _ => {
+                                    if person.acting_credits.is_empty() {
+                                        person.directing_credits.clone()
+                                    } else {
+                                        person.acting_credits.clone()
+                                    }
+                                }
+                            };
+                            rsx! {
+                                if list.is_empty() {
+                                    div { style: "padding:24px 0;color:var(--muted-ink);font-size:13px;",
+                                        "Belum ada judul di kategori ini."
+                                    }
+                                } else {
+                                    div { class: "atv-grid-16x9",
+                                        for item in list {
+                                            TitledBackdropCard {
+                                                key: "ep-{item.media_type.as_str()}-{item.tmdb_id}",
+                                                rail_id: "entity-person",
+                                                item,
+                                                on_select: open_detail,
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if let Some(org) = org_detail() {
+                        div { class: "entity-hero-card org",
+                            div { class: "entity-org-logo-box",
+                                if let Some(lg) = &org.logo_url {
+                                    img { class: "entity-org-logo", src: "{lg}", alt: "{org.name}" }
+                                } else {
+                                    SvgIcon { path: if org.is_network { ICON_NETWORK } else { ICON_STUDIO }, size: 36 }
+                                }
+                            }
+                            div { class: "entity-hero-copy",
+                                h1 { class: "entity-title", "{org.name}" }
+                                div { class: "entity-meta-row tnum",
+                                    span { class: "entity-meta-strong",
+                                        if org.is_network { "Saluran & Platform Penayang (Network)" } else { "Rumah Produksi (Studio)" }
+                                    }
+                                    if let Some(hq) = &org.headquarters {
+                                        span { "· {hq}" }
+                                    }
+                                    if let Some(oc) = &org.origin_country {
+                                        span { "· {oc}" }
+                                    }
+                                }
+                                if !org.description.is_empty() {
+                                    p { class: "entity-bio clamp-3", "{org.description}" }
+                                }
+                            }
+                        }
+
+                        if !org.is_network {
+                            {
+                                let total_org = org.movies.len() + org.tv_shows.len();
+                                rsx! {
+                                    div { class: "entity-filter-tabs",
+                                        button {
+                                            class: if active_filter() == "all" { "atv-cat-pill active" } else { "atv-cat-pill" },
+                                            onclick: move |_| active_filter.set("all".to_owned()),
+                                            "Semua ({total_org})"
+                                        }
+                                        button {
+                                            class: if active_filter() == "movies" { "atv-cat-pill active" } else { "atv-cat-pill" },
+                                            onclick: move |_| active_filter.set("movies".to_owned()),
+                                            "Film ({org.movies.len()})"
+                                        }
+                                        button {
+                                            class: if active_filter() == "tv" { "atv-cat-pill active" } else { "atv-cat-pill" },
+                                            onclick: move |_| active_filter.set("tv".to_owned()),
+                                            "Serial ({org.tv_shows.len()})"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        {
+                            let list: Vec<CinemaCatalogItem> = if org.is_network || active_filter() == "tv" {
+                                org.tv_shows.clone()
+                            } else if active_filter() == "movies" {
+                                org.movies.clone()
+                            } else {
+                                let mut mixed = Vec::with_capacity(org.movies.len() + org.tv_shows.len());
+                                for idx in 0..org.movies.len().max(org.tv_shows.len()) {
+                                    if let Some(m) = org.movies.get(idx) { mixed.push(m.clone()); }
+                                    if let Some(t) = org.tv_shows.get(idx) { mixed.push(t.clone()); }
+                                }
+                                mixed
+                            };
+                            rsx! {
+                                if list.is_empty() {
+                                    div { style: "padding:24px 0;color:var(--muted-ink);font-size:13px;",
+                                        "Belum ada katalog tersedia untuk {org.name}."
+                                    }
+                                } else {
+                                    div { class: "atv-grid-16x9",
+                                        for item in list {
+                                            TitledBackdropCard {
+                                                key: "eo-{item.media_type.as_str()}-{item.tmdb_id}",
+                                                rail_id: "entity-org",
+                                                item,
+                                                on_select: open_detail,
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        div { style: "padding:40px 0;color:var(--muted-ink);font-size:13.5px;",
+                            "Gagal memuat detail untuk {fallback_name}."
+                        }
+                    }
+                }
+            }
+
+            // Keep Continuous Hover Portal & Preview Modal active inside Entity Pages too!
+            CinemaContinuousPortal {
+                on_toggle_list: toggle_my_list,
+            }
+        }
+    }
+}
+
 /// Applies an AI-locked subtitle offset cleanly (including seamless Netflix-overlay takeover
 /// when a provider's built-in subtitle is shifted by `>= 0.35s`) and persists to disk cache.
+/// Whisper-guided Cross-Episode Auto-Discovery for paired 11m/22m cartoons & misnumbered series:
+/// 1. Translates the short spoken Whisper transcript into Indonesian (~150ms) and scans sibling
+///    episode slots in the same season in parallel (`TmdbCinemaClient::scan_season_subtitles_for_transcript`).
+/// 2. If a strong Indonesian track matches (e.g. Gumball S1:E1 video -> OpenSubtitles S1:E3 IND),
+///    or an English track matches (auto-translated cleanly to Indonesian!), locks exact timing via
+///    one quick refinement pass, disables the provider's mismatched native subtitle, and lights up
+///    the green In-HUD Checkmark pill automatically!
+#[allow(clippy::too_many_arguments)]
+async fn auto_resolve_cross_episode_subtitle(
+    mut state: AppState,
+    supa_ai: savero_backend::supabase::SupabaseClient,
+    tmdb: savero_backend::tmdb_cinema::TmdbCinemaClient,
+    expected_seq: u32,
+    audio_b64: String,
+    audio_mime: String,
+    clip_start: f64,
+    clip_dur: f64,
+    cur_scale: f64,
+    tr_text: String,
+) -> bool {
+    let Some(cur_item) = state.active_playback.peek().clone() else {
+        return false;
+    };
+    if cur_item.media_type == CinemaMediaType::Movie {
+        return false;
+    }
+
+    state.cinema_ai_sync_pct.set(76);
+    state
+        .cinema_auto_sync_status
+        .set("Memindai subtitle episode lain...".to_owned());
+
+    let total_eps_hint = state
+        .cinema_watch_episodes
+        .peek()
+        .len()
+        .max(cur_item.total_episodes.unwrap_or(24).max(12) as usize)
+        as i32;
+    let vid_dur = *state.cinema_duration_sec.peek();
+
+    let Some(found) = tmdb
+        .scan_season_subtitles_for_transcript(
+            &cur_item,
+            total_eps_hint,
+            vid_dur,
+            clip_start,
+            &tr_text,
+        )
+        .await
+    else {
+        return false;
+    };
+
+    if (state.cinema_ai_sync_seq)() != expected_seq {
+        return true;
+    }
+
+    let src_ep = found.source_episode;
+    let (mut final_cues, mut final_track) = (found.cues, found.track);
+
+    // If the best cross-episode match was English, translate it automatically into Indonesian!
+    if !found.is_indonesian {
+        state.cinema_ai_sync_pct.set(88);
+        state
+            .cinema_auto_sync_status
+            .set(format!("Menerjemahkan Ep {src_ep} → ID..."));
+        if let Ok(translated) = tmdb.translate_subtitle_cues_to_id(&final_cues).await
+            && !translated.is_empty()
+        {
+            final_cues = translated;
+            final_track.id = format!("ai-auto-id-ep{src_ep}:{}", final_track.id);
+            final_track.language_code = "id".to_owned();
+            final_track.label = format!("Indonesian · Ep {src_ep} (AI)");
+        }
+    } else {
+        final_track.label = format!("Indonesian · Ep {src_ep} (Auto)");
+    }
+
+    if (state.cinema_ai_sync_seq)() != expected_seq {
+        return true;
+    }
+
+    // Refine the rough sliding-window offset down to frame-exact ±0.05s with the audio we already captured!
+    state.cinema_ai_sync_pct.set(94);
+    state
+        .cinema_auto_sync_status
+        .set(format!("Mengunci timing Ep {src_ep}..."));
+    let approx_center = (clip_start + found.estimated_offset_sec).max(0.0);
+    let refine_cands = build_candidate_cues_window(&final_cues, approx_center, 45.0, 90);
+    let refined_offset = if !refine_cands.is_empty()
+        && let Ok(resp2) = supa_ai
+            .sync_subtitle_with_audio(&audio_b64, &audio_mime, clip_start, clip_dur, &refine_cands)
+            .await
+        && resp2.status.as_deref() == Some("locked")
+        && let Some(raw_off) = resp2.offset_sec
+    {
+        let intercept = raw_off - clip_start * (cur_scale - 1.0);
+        (intercept * 20.0).round() / 20.0
+    } else {
+        found.estimated_offset_sec
+    };
+
+    if (state.cinema_ai_sync_seq)() != expected_seq {
+        return true;
+    }
+
+    // Install winning cross-episode subtitle, hide mismatched native provider subtitle & lock HUD pill!
+    let mut merged = state.external_subs.peek().clone();
+    merged.retain(|t| t.id != final_track.id && t.url != final_track.url);
+    merged.insert(0, final_track.clone());
+    merged.truncate(10);
+    state.external_subs.set(merged);
+
+    state.cinema_select_native_sub(-1, "Off");
+    state.active_sub_cues.set(final_cues);
+    state.selected_sub_id.set(Some(final_track.id));
+    state.save_verified_sub_offset(refined_offset, 1.0);
+    state.cinema_ai_sync_busy.set(false);
+    state.cinema_ai_sync_mismatch.set(false);
+    state.cinema_auto_sync_locked.set(true);
+    state.cinema_ai_sync_pct.set(100);
+    state
+        .cinema_auto_sync_status
+        .set(format!("Auto Ep {src_ep} ({refined_offset:+.2}s)"));
+    state.show_toast(format!(
+        "Subtitle cocok otomatis dari Episode {src_ep} ({refined_offset:+.1}s)"
+    ));
+    true
+}
+
 fn apply_locked_ai_sync(mut state: AppState, raw_off: f64, clip_start: f64, cur_scale: f64) {
     let intercept = raw_off - clip_start * (cur_scale - 1.0);
     let rounded = (intercept * 20.0).round() / 20.0;
     state.cinema_auto_sync_locked.set(true);
+    state.cinema_ai_sync_pct.set(100);
+    state.cinema_ai_sync_mismatch.set(false);
     if (state.selected_sub_id)().is_none() {
         if rounded.abs() >= 0.35 {
             let vtt_cues = (state.cinema_captured_vtt_cues)();

@@ -807,6 +807,12 @@ impl CinemaCatalogItem {
             runtime_minutes: None,
             genres: Vec::new(),
             cast: Vec::new(),
+            directors: Vec::new(),
+            studios: Vec::new(),
+            networks: Vec::new(),
+            episode_groups: Vec::new(),
+            collection_id: None,
+            collection_name: None,
             trailer_youtube_key: self.trailer_youtube_key.clone(),
             total_seasons: (self.media_type != CinemaMediaType::Movie).then_some(1),
             total_episodes: None,
@@ -822,9 +828,90 @@ impl CinemaCatalogItem {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CinemaCastMember {
+    #[serde(default)]
+    pub id: i64,
     pub name: String,
     pub character: String,
     pub profile_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CinemaPersonRef {
+    pub id: i64,
+    pub name: String,
+    pub role: String,
+    pub profile_url: Option<String>,
+}
+
+/// Production Studio (`is_network = false`, TMDB `/company/{id}`) vs
+/// Broadcast / Streaming Network (`is_network = true`, TMDB `/network/{id}`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CinemaOrgRef {
+    pub id: i64,
+    pub name: String,
+    pub logo_url: Option<String>,
+    pub origin_country: Option<String>,
+    #[serde(default)]
+    pub is_network: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CinemaSearchPerson {
+    pub id: i64,
+    pub name: String,
+    pub known_for_department: String,
+    pub profile_url: Option<String>,
+    #[serde(default)]
+    pub known_for_titles: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct CinemaMultiSearchResult {
+    pub items: Vec<CinemaCatalogItem>,
+    pub people: Vec<CinemaSearchPerson>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CinemaPersonDetail {
+    pub id: i64,
+    pub name: String,
+    pub biography: String,
+    pub known_for_department: String,
+    pub birthday: Option<String>,
+    pub deathday: Option<String>,
+    pub place_of_birth: Option<String>,
+    pub profile_url: Option<String>,
+    pub known_for: Vec<CinemaCatalogItem>,
+    pub acting_credits: Vec<CinemaCatalogItem>,
+    pub directing_credits: Vec<CinemaCatalogItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CinemaOrgDetail {
+    pub id: i64,
+    pub name: String,
+    pub is_network: bool,
+    pub description: String,
+    pub headquarters: Option<String>,
+    pub origin_country: Option<String>,
+    pub homepage: Option<String>,
+    pub logo_url: Option<String>,
+    pub movies: Vec<CinemaCatalogItem>,
+    pub tv_shows: Vec<CinemaCatalogItem>,
+}
+
+/// Alternate TMDB episode ordering (e.g. `Max (US)`, `DVD Order (PAL)`, `iTunes (US)`),
+/// crucial for 11-minute / 22-minute paired cartoons whose streaming order differs from US airdate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CinemaEpisodeGroupSummary {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub group_type: u8,
+    #[serde(default)]
+    pub group_count: i32,
+    #[serde(default)]
+    pub episode_count: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -859,6 +946,18 @@ pub struct CinemaTitleDetail {
     pub runtime_minutes: Option<i32>,
     pub genres: Vec<String>,
     pub cast: Vec<CinemaCastMember>,
+    #[serde(default)]
+    pub directors: Vec<CinemaPersonRef>,
+    #[serde(default)]
+    pub studios: Vec<CinemaOrgRef>,
+    #[serde(default)]
+    pub networks: Vec<CinemaOrgRef>,
+    #[serde(default)]
+    pub episode_groups: Vec<CinemaEpisodeGroupSummary>,
+    #[serde(default)]
+    pub collection_id: Option<i64>,
+    #[serde(default)]
+    pub collection_name: Option<String>,
     pub trailer_youtube_key: Option<String>,
     pub total_seasons: Option<i32>,
     pub total_episodes: Option<i32>,

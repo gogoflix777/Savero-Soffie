@@ -6,12 +6,12 @@
 //! + Compact Spotify Music Deck + LiveKit Call + Cinema PiP.
 
 use crate::icons::{
-    ICON_CHAT, ICON_CINEMA, ICON_CLOSE, ICON_DOWNLOAD, ICON_LYRICS, ICON_MAXIMIZE, ICON_MINIMIZE,
-    ICON_MUSIC, ICON_PANEL_RIGHT, ICON_PHONE, ICON_REPEAT, ICON_SEARCH, ICON_SHUFFLE,
-    ICON_SKIP_NEXT, ICON_SKIP_PREV, ICON_USERS, MorphPlayPauseSvg, MorphThemeSvg, MorphVolumeSvg,
-    SvgIcon,
+    ICON_CHAT, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_CINEMA, ICON_CLOSE, ICON_DOWNLOAD,
+    ICON_LYRICS, ICON_MAXIMIZE, ICON_MINIMIZE, ICON_MUSIC, ICON_PANEL_RIGHT, ICON_PERSON,
+    ICON_PHONE, ICON_REPEAT, ICON_SEARCH, ICON_SHUFFLE, ICON_SKIP_NEXT, ICON_SKIP_PREV, ICON_USERS,
+    MorphPlayPauseSvg, MorphThemeSvg, MorphVolumeSvg, SvgIcon,
 };
-use crate::state::AppState;
+use crate::state::{AppState, CinemaEntityRoute};
 use crate::views::chat::ChatCompanionDrawer;
 use crate::views::cinema::CinemaWorkspaceView;
 use crate::views::music::MusicWorkspaceView;
@@ -19,7 +19,7 @@ use crate::views::us_agenda::{AgendaWorkspaceView, SettingsWorkspaceView, UsWork
 use dioxus::prelude::*;
 use savero_backend::updater;
 use savero_core::embed_providers::{EmbedUrlOptions, build_embed_url};
-use savero_core::models::{DesktopTab, MusicPlayerSkin, format_mm_ss};
+use savero_core::models::{CinemaMultiSearchResult, DesktopTab, MusicPlayerSkin, format_mm_ss};
 
 #[component]
 pub fn DesktopShell() -> Element {
@@ -44,8 +44,76 @@ pub fn DesktopShell() -> Element {
     let cinema_fullscreen = (state.cinema_fullscreen)();
     let chat_drawer_open = (state.chat_drawer_open)();
     let settings_open = (state.settings_open)();
+    let mut settings_closing = use_signal(|| false);
     let search_open = (state.cinema_search_open)();
     let toast = (state.toast)();
+    let can_back = state.can_nav_back();
+    let can_forward = state.can_nav_forward();
+
+    // GogoFlix-style inline expanding topbar search + instant live dropdown (works even inside Laman Player!)
+    let mut quick_search = use_signal(String::new);
+    let mut quick_focused = use_signal(|| false);
+    let mut quick_loading = use_signal(|| false);
+    let mut quick_results = use_signal(CinemaMultiSearchResult::default);
+    let mut quick_seq = use_signal(|| 0u64);
+
+    // Global browser-style Back/Forward (Alt+Left / Alt+Right & Mouse XButton1/XButton2) + Ctrl+K Search!
+    use_future(move || async move {
+        let mut eval = document::eval(
+            r#"
+            (function() {
+              if (window.__saveroShellNavKeys) {
+                window.removeEventListener('keydown', window.__saveroShellNavKeys, true);
+              }
+              if (window.__saveroShellMouseNav) {
+                window.removeEventListener('mouseup', window.__saveroShellMouseNav, true);
+              }
+              window.__saveroShellNavKeys = function(e) {
+                if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+                  e.preventDefault();
+                  var inp = document.getElementById('savero-topbar-search');
+                  if (inp) { inp.focus(); inp.select(); }
+                  else { dioxus.send('search'); }
+                  return;
+                }
+                if (e.altKey && e.key === 'ArrowLeft') {
+                  e.preventDefault();
+                  dioxus.send('back');
+                } else if (e.altKey && e.key === 'ArrowRight') {
+                  e.preventDefault();
+                  dioxus.send('forward');
+                }
+              };
+              window.__saveroShellMouseNav = function(e) {
+                if (e.button === 3) { e.preventDefault(); dioxus.send('back'); }
+                else if (e.button === 4) { e.preventDefault(); dioxus.send('forward'); }
+              };
+              window.addEventListener('keydown', window.__saveroShellNavKeys, true);
+              window.addEventListener('mouseup', window.__saveroShellMouseNav, true);
+            })();
+            "#,
+        );
+        while let Ok(cmd) = eval.recv::<String>().await {
+            match cmd.as_str() {
+                "back" => state.nav_back(),
+                "forward" => state.nav_forward(),
+                "search" => state.open_cinema_search(None),
+                _ => {}
+            }
+        }
+    });
+
+    let mut close_settings_animated = move || {
+        if *settings_closing.peek() {
+            return;
+        }
+        settings_closing.set(true);
+        spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(190)).await;
+            state.settings_open.set(false);
+            let _ = settings_closing.try_write().map(|mut g| *g = false);
+        });
+    };
 
     let is_true_fullscreen = cinema_fullscreen && active_cinema.is_some() && !cinema_pip;
     let detail_open = (state.detail_modal)().is_some();
@@ -141,18 +209,8 @@ pub fn DesktopShell() -> Element {
         (DesktopTab::Agenda, "Agenda"),
     ];
 
-    let mut switch_tab = move |tab: DesktopTab| {
-        if active_tab == DesktopTab::Cinema
-            && tab != DesktopTab::Cinema
-            && (state.active_playback)().is_some()
-        {
-            state.cinema_pip_mode.set(true);
-        } else if tab == DesktopTab::Cinema {
-            state.cinema_pip_mode.set(false);
-        }
-        state.settings_open.set(false);
-        state.cinema_search_open.set(false);
-        state.active_tab.set(tab);
+    let switch_tab = move |tab: DesktopTab| {
+        state.navigate_tab(tab);
     };
 
     let effective_vol = if muted { 0.0 } else { volume };
@@ -230,9 +288,6 @@ pub fn DesktopShell() -> Element {
                         title: "Savero & Soffie · Beranda Cinema",
                         onmousedown: move |ev| ev.stop_propagation(),
                         onclick: move |_| {
-                            state.close_cinema_portal();
-                            state.active_playback.set(None);
-                            state.cinema_search_open.set(false);
                             switch_tab(DesktopTab::Cinema);
                         },
                         img {
@@ -240,6 +295,26 @@ pub fn DesktopShell() -> Element {
                             src: "{state.asset_url(\"logo-couple-3d.png\")}",
                         }
                         span { class: "atv-brand-name", "Savero & Soffie" }
+                    }
+
+                    // Arrow-only Browser Back & Forward navigation right beside Savero & Soffie!
+                    div {
+                        class: "atv-nav-history",
+                        onmousedown: move |ev| ev.stop_propagation(),
+                        button {
+                            class: if can_back { "atv-hist-arrow" } else { "atv-hist-arrow disabled" },
+                            disabled: !can_back,
+                            title: "Kembali (Alt+←)",
+                            onclick: move |_| state.nav_back(),
+                            SvgIcon { path: ICON_CHEVRON_LEFT, size: 15 }
+                        }
+                        button {
+                            class: if can_forward { "atv-hist-arrow" } else { "atv-hist-arrow disabled" },
+                            disabled: !can_forward,
+                            title: "Maju (Alt+→)",
+                            onclick: move |_| state.nav_forward(),
+                            SvgIcon { path: ICON_CHEVRON_RIGHT, size: 15 }
+                        }
                     }
 
                     nav {
@@ -272,19 +347,206 @@ pub fn DesktopShell() -> Element {
                         }
                     }
 
-                    // Global Search Trigger (7Movies-style full-canvas Search)
-                    button {
-                        class: if search_open { "atv-circle-btn active" } else { "atv-circle-btn" },
-                        title: "Cari Film, Serial, Anime",
-                        onclick: move |_| {
-                            if active_tab != DesktopTab::Cinema {
-                                switch_tab(DesktopTab::Cinema);
-                                state.cinema_search_open.set(true);
-                            } else {
-                                state.cinema_search_open.set(!search_open);
-                            }
+                    // GogoFlix-style Inline Expanding Search + Live Dropdown (works even inside Laman Player!
+                    // Hidden only when the Full-Canvas Search page is already open so there is zero duplication!)
+                    if !(active_tab == DesktopTab::Cinema && search_open) {
+                    div {
+                        class: if quick_focused() || !quick_search().is_empty() {
+                            "atv-quick-search expanded"
+                        } else {
+                            "atv-quick-search"
                         },
-                        SvgIcon { path: ICON_SEARCH, size: 16 }
+                        SvgIcon { path: ICON_SEARCH, size: 14 }
+                        input {
+                            id: "savero-topbar-search",
+                            class: "atv-quick-search-input",
+                            placeholder: "Cari film, serial, aktor...",
+                            value: "{quick_search}",
+                            onfocus: move |_| quick_focused.set(true),
+                            onblur: move |_| {
+                                spawn(async move {
+                                    tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+                                    let _ = quick_focused.try_write().map(|mut g| *g = false);
+                                });
+                            },
+                            oninput: move |ev| {
+                                let val = ev.value();
+                                quick_search.set(val.clone());
+                                let next_s = quick_seq.peek().wrapping_add(1);
+                                quick_seq.set(next_s);
+                                if val.trim().len() < 2 {
+                                    quick_results.set(CinemaMultiSearchResult::default());
+                                    quick_loading.set(false);
+                                    return;
+                                }
+                                quick_loading.set(true);
+                                let tmdb = (state.tmdb)();
+                                spawn(async move {
+                                    tokio::time::sleep(std::time::Duration::from_millis(260)).await;
+                                    if *quick_seq.peek() != next_s {
+                                        return;
+                                    }
+                                    if let Ok(res) = tmdb.search_multi_rich(&val).await
+                                        && *quick_seq.peek() == next_s
+                                    {
+                                        quick_results.set(res);
+                                    }
+                                    if *quick_seq.peek() == next_s {
+                                        quick_loading.set(false);
+                                    }
+                                });
+                            },
+                            onkeydown: move |ev| {
+                                ev.stop_propagation();
+                                if ev.key() == Key::Enter {
+                                    ev.prevent_default();
+                                    let q = quick_search().trim().to_owned();
+                                    quick_focused.set(false);
+                                    if !q.is_empty() {
+                                        state.record_recent_search(&q);
+                                        state.open_cinema_search(Some(q));
+                                    } else {
+                                        state.open_cinema_search(None);
+                                    }
+                                } else if ev.key() == Key::Escape {
+                                    quick_search.set(String::new());
+                                    quick_results.set(CinemaMultiSearchResult::default());
+                                    quick_focused.set(false);
+                                }
+                            },
+                        }
+                        if !quick_search().is_empty() {
+                            button {
+                                class: "atv-quick-clear",
+                                title: "Hapus pencarian",
+                                onmousedown: move |ev| ev.prevent_default(),
+                                onclick: move |_| {
+                                    quick_search.set(String::new());
+                                    quick_results.set(CinemaMultiSearchResult::default());
+                                },
+                                SvgIcon { path: ICON_CLOSE, size: 12 }
+                            }
+                        } else {
+                            button {
+                                class: "atv-quick-open-full",
+                                title: "Buka halaman pencarian lengkap (Ctrl+K)",
+                                onmousedown: move |ev| ev.prevent_default(),
+                                onclick: move |_| state.open_cinema_search(None),
+                                "Ctrl K"
+                            }
+                        }
+
+                        if quick_focused() && quick_search().trim().len() >= 2 {
+                            div {
+                                class: "atv-quick-dropdown anim-modal",
+                                onmousedown: move |ev| ev.prevent_default(),
+                                if quick_loading() {
+                                    div { class: "atv-quick-empty",
+                                        div { class: "spinner", style: "width:14px;height:14px;" }
+                                        span { "Mencari katalog..." }
+                                    }
+                                } else {
+                                    {
+                                        let qr = quick_results();
+                                        let has_any = !qr.items.is_empty() || !qr.people.is_empty();
+                                        let q_all = quick_search().trim().to_owned();
+                                        rsx! {
+                                            if !has_any {
+                                                div { class: "atv-quick-empty",
+                                                    "Tidak ada hasil untuk \"{q_all}\""
+                                                }
+                                            } else {
+                                                for item in qr.items.iter().take(5).cloned() {
+                                                    {
+                                                        let thumb = item.poster_url().or_else(|| item.card_backdrop_url());
+                                                        let it_play = item.clone();
+                                                        let q_rec = q_all.clone();
+                                                        rsx! {
+                                                            button {
+                                                                key: "qs-{item.media_type.as_str()}-{item.tmdb_id}",
+                                                                class: "atv-quick-item",
+                                                                onclick: move |_| {
+                                                                    state.record_recent_search(&q_rec);
+                                                                    quick_focused.set(false);
+                                                                    quick_search.set(String::new());
+                                                                    quick_results.set(CinemaMultiSearchResult::default());
+                                                                    state.cinema_consecutive_binge_eps.set(0);
+                                                                    state.open_cinema_player(it_play.to_playback_item(), false);
+                                                                },
+                                                                div { class: "atv-quick-thumb",
+                                                                    if let Some(u) = thumb {
+                                                                        img { src: "{u}", alt: "{item.title}" }
+                                                                    }
+                                                                }
+                                                                div { class: "atv-quick-meta",
+                                                                    span { class: "atv-quick-title truncate", "{item.title}" }
+                                                                    span { class: "atv-quick-sub tnum",
+                                                                        "{item.media_type.label()}"
+                                                                        if let Some(y) = item.release_year { " · {y}" }
+                                                                        if item.vote_average > 0.0 { " · ★ {item.vote_average:.1}" }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                for person in qr.people.iter().take(2).cloned() {
+                                                    {
+                                                        let pid = person.id;
+                                                        let pname = person.name.clone();
+                                                        let is_dir = person.known_for_department.eq_ignore_ascii_case("Directing");
+                                                        let q_rec = q_all.clone();
+                                                        rsx! {
+                                                            button {
+                                                                key: "qp-{pid}",
+                                                                class: "atv-quick-item",
+                                                                onclick: move |_| {
+                                                                    state.record_recent_search(&q_rec);
+                                                                    quick_focused.set(false);
+                                                                    quick_search.set(String::new());
+                                                                    quick_results.set(CinemaMultiSearchResult::default());
+                                                                    state.open_cinema_entity(CinemaEntityRoute::Person {
+                                                                        id: pid,
+                                                                        name: pname.clone(),
+                                                                        prefer_directing: is_dir,
+                                                                    });
+                                                                },
+                                                                div { class: "atv-quick-thumb round",
+                                                                    if let Some(pu) = &person.profile_url {
+                                                                        img { src: "{pu}", alt: "{person.name}" }
+                                                                    } else {
+                                                                        SvgIcon { path: ICON_PERSON, size: 15 }
+                                                                    }
+                                                                }
+                                                                div { class: "atv-quick-meta",
+                                                                    span { class: "atv-quick-title truncate", "{person.name}" }
+                                                                    span { class: "atv-quick-sub truncate",
+                                                                        if is_dir { "Sutradara" } else { "Pemeran" }
+                                                                        if !person.known_for_titles.is_empty() {
+                                                                            " · {person.known_for_titles.join(\", \")}"
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                button {
+                                                    class: "atv-quick-see-all",
+                                                    onclick: move |_| {
+                                                        state.record_recent_search(&q_all);
+                                                        quick_focused.set(false);
+                                                        state.open_cinema_search(Some(q_all.clone()));
+                                                    },
+                                                    "Lihat semua hasil untuk \"{quick_search().trim()}\" →"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     }
 
                     // Companion Slide-Over Chat Drawer Trigger (Soffie & Mimo)
@@ -362,9 +624,15 @@ pub fn DesktopShell() -> Element {
                 }
             }
 
-            // Companion Slide-Over Chat Drawer (never leaves Cinema or Music!)
-            if chat_drawer_open && !is_true_fullscreen {
-                ChatCompanionDrawer {}
+            // Companion Slide-Over Chat Drawer (GPU-only bouncy spring slide-in & slide-out, ZERO video/cinema reflow!)
+            if !is_true_fullscreen {
+                if chat_drawer_open {
+                    div {
+                        class: "chat-drawer-scrim",
+                        onclick: move |_| state.chat_drawer_open.set(false),
+                    }
+                }
+                ChatCompanionDrawer { is_open: chat_drawer_open }
             }
 
             // Floating LiveKit Call Pill
@@ -393,13 +661,13 @@ pub fn DesktopShell() -> Element {
                 CallOverlayModal {}
             }
 
-            // macOS Glass Settings Sheet (opened via Avatar Chibi)
+            // macOS Glass Settings Sheet (opened via Avatar Chibi, smooth spring enter & exit!)
             if settings_open && !is_true_fullscreen {
                 div {
-                    class: "modal-backdrop",
-                    onclick: move |_| state.settings_open.set(false),
+                    class: if settings_closing() { "modal-backdrop is-closing" } else { "modal-backdrop" },
+                    onclick: move |_| close_settings_animated(),
                     div {
-                        class: "settings-sheet anim-modal",
+                        class: if settings_closing() { "settings-sheet anim-modal is-closing" } else { "settings-sheet anim-modal" },
                         onclick: move |ev| ev.stop_propagation(),
                         div { class: "settings-sheet-head",
                             div { style: "display:flex;align-items:center;gap:10px;",
@@ -418,7 +686,7 @@ pub fn DesktopShell() -> Element {
                             button {
                                 class: "atv-circle-btn",
                                 title: "Tutup Pengaturan",
-                                onclick: move |_| state.settings_open.set(false),
+                                onclick: move |_| close_settings_animated(),
                                 SvgIcon { path: ICON_CLOSE, size: 15 }
                             }
                         }

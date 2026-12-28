@@ -126,10 +126,12 @@ fn main() {
     let custom_head = format!(
         r#"<link rel="preconnect" href="https://image.tmdb.org" crossorigin>
 <link rel="preconnect" href="https://player.vidfast.vc" crossorigin>
-<link rel="preconnect" href="https://vidcore.io" crossorigin>
+<link rel="preconnect" href="https://vidcore.to" crossorigin>
 <link rel="preconnect" href="https://vidlink.pro" crossorigin>
 <link rel="preconnect" href="https://vidsrc.mov" crossorigin>
 <link rel="preconnect" href="https://vidsrc.sh" crossorigin>
+<link rel="preconnect" href="https://embedwave.cc" crossorigin>
+<link rel="dns-prefetch" href="https://multiembed.mov">
 <link rel="preconnect" href="https://opensubtitles-v3.strem.io" crossorigin>
 <style>{THEME_CSS}</style>
 <script>
@@ -235,6 +237,8 @@ fn main() {
     buffering: false,
     providerHasSub: false,
     bridgeReady: false,
+    frameReady: false,
+    needsUserPlay: false,
     providerBlocked: false,
     volume: 1,
     muted: false,
@@ -269,6 +273,8 @@ fn main() {
       buffering: false,
       providerHasSub: false,
       bridgeReady: false,
+      frameReady: false,
+      needsUserPlay: false,
       providerBlocked: false,
       volume: 1,
       muted: false,
@@ -316,6 +322,17 @@ fn main() {
         {{ command: 'play' }},
         {{ type: 'command', command: 'play' }},
         {{ event: 'command', func: 'playVideo', args: [] }},
+        {{ action: 'play' }}
+      ]);
+    }} else if (action === 'triggerPlay') {{
+      st.playing = true;
+      st.paused = false;
+      st.pausedSinceMs = 0;
+      broadcastToCinemaFrames([
+        {{ __savero_ctrl: true, action: 'triggerPlay' }},
+        {{ __savero_ctrl: true, action: 'play' }},
+        {{ command: 'play' }},
+        {{ type: 'command', command: 'play' }},
         {{ action: 'play' }}
       ]);
     }} else if (action === 'pause') {{
@@ -407,12 +424,22 @@ fn main() {
     try {{
       var data = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
       if (!data || typeof data !== 'object') return;
+      // Clean YouTube trailer ready signal -> smoothly fade out static poster so video paints cleanly!
+      if (data.__saveroTrailerReady) {{
+        var stage = document.getElementById('nf-portal-media-stage');
+        if (stage && (!data.vid || stage.getAttribute('data-yt-vid') === data.vid)) {{
+          stage.classList.add('trailer-ready');
+        }}
+        return;
+      }}
       var st = window.__saveroCinemaPos;
       var now = Date.now();
 
       // Priority 1: Direct Native Subframe Video Bridge telemetry
       if (data.__saveroBridge) {{
         if (typeof data.ready === 'boolean') st.bridgeReady = data.ready;
+        if (typeof data.frameReady === 'boolean') st.frameReady = data.frameReady;
+        if (typeof data.needsUserPlay === 'boolean') st.needsUserPlay = data.needsUserPlay;
         if (typeof data.providerBlocked === 'boolean') st.providerBlocked = data.providerBlocked;
         if (typeof data.t === 'number' && isFinite(data.t) && data.t >= 0) {{
           if (Math.abs(data.t - st.t) > 0.04) {{
@@ -551,6 +578,8 @@ fn main() {
       provSub: !!p.providerHasSub,
       paused: !!p.paused,
       bridge: !!p.bridgeReady,
+      frameReady: !!p.frameReady,
+      needsPlay: !!p.needsUserPlay,
       blocked: !!p.providerBlocked,
       vol: typeof p.volume === 'number' ? p.volume : 1,
       muted: !!p.muted,
@@ -652,8 +681,9 @@ fn main() {
     }});
   }};
 
-  // Spring Overshoot FLIP Shared-Element Morph Engine (Hover -> Modal & Card/Modal -> Player)
+  // 1-Frame Zero-Flash Spring Overshoot FLIP Shared-Element Morph Engine (Hover -> Modal, Modal -> Player, Theater Mode)
   var SPRING_OVERSHOOT_EASING = 'linear(0, 0.011 1.6%, 0.044 3.4%, 0.175 6.8%, 0.722 16.5%, 0.935 21.3%, 1.036 25.1%, 1.074 28.4%, 1.079 31.8%, 1.055 37.5%, 1.008 46.2%, 0.991 53.6%, 0.990 60.4%, 1.001 74.5%, 1)';
+  var SPRING_SMOOTH_EASING = 'cubic-bezier(0.16, 1, 0.3, 1)';
   window.__saveroFlipSrc = null;
 
   window.__saveroFlipCaptureRect = function(left, top, width, height) {{
@@ -669,30 +699,36 @@ fn main() {
     }}
   }};
 
-  window.__saveroFlipPlay = function(targetSelector, durationMs) {{
+  window.__saveroFlipPlay = function(targetSelector, durationMs, gentle) {{
     var src = window.__saveroFlipSrc;
     window.__saveroFlipSrc = null;
     if (!src || (Date.now() - src.ts) > 1800) return;
-    requestAnimationFrame(function() {{
-      requestAnimationFrame(function() {{
-        var target = document.querySelector(targetSelector);
-        if (!target || !target.animate) return;
-        var dst = target.getBoundingClientRect();
-        if (dst.width < 20 || dst.height < 20) return;
-        var dx = (src.left + src.width * 0.5) - (dst.left + dst.width * 0.5);
-        var dy = (src.top + src.height * 0.5) - (dst.top + dst.height * 0.5);
-        var sx = Math.max(0.22, Math.min(2.2, src.width / dst.width));
-        var sy = Math.max(0.22, Math.min(2.2, src.height / dst.height));
-        target.animate([
-          {{ transform: 'translate3d(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px,0) scale(' + sx.toFixed(3) + ',' + sy.toFixed(3) + ')', opacity: 0.72 }},
-          {{ transform: 'translate3d(0,0,0) scale(1,1)', opacity: 1 }}
-        ], {{
-          duration: durationMs || 520,
-          easing: SPRING_OVERSHOOT_EASING,
-          fill: 'none'
-        }});
+    var runFlip = function(attempts) {{
+      var target = document.querySelector(targetSelector);
+      if (!target || !target.animate) {{
+        if (attempts < 4) requestAnimationFrame(function() {{ runFlip(attempts + 1); }});
+        return;
+      }}
+      var dst = target.getBoundingClientRect();
+      if (dst.width < 20 || dst.height < 20) {{
+        if (attempts < 4) requestAnimationFrame(function() {{ runFlip(attempts + 1); }});
+        return;
+      }}
+      var dx = (src.left + src.width * 0.5) - (dst.left + dst.width * 0.5);
+      var dy = (src.top + src.height * 0.5) - (dst.top + dst.height * 0.5);
+      var sx = Math.max(0.24, Math.min(2.1, src.width / dst.width));
+      var sy = Math.max(0.24, Math.min(2.1, src.height / dst.height));
+      if (Math.abs(dx) < 2 && Math.abs(dy) < 2 && Math.abs(sx - 1) < 0.02 && Math.abs(sy - 1) < 0.02) return;
+      target.animate([
+        {{ transform: 'translate3d(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px,0) scale(' + sx.toFixed(3) + ',' + sy.toFixed(3) + ')', opacity: gentle ? 0.88 : 0.78 }},
+        {{ transform: 'translate3d(0,0,0) scale(1,1)', opacity: 1 }}
+      ], {{
+        duration: durationMs || 480,
+        easing: gentle ? SPRING_SMOOTH_EASING : SPRING_OVERSHOOT_EASING,
+        fill: 'backwards'
       }});
-    }});
+    }};
+    requestAnimationFrame(function() {{ runFlip(0); }});
   }};
 
   window.__saveroBurstSnowAtRect = function(left, top, width) {{
@@ -1412,6 +1448,8 @@ fn main() {
         .with_windows_browser_args(
             "--autoplay-policy=no-user-gesture-required \
              --enable-quic \
+             --enable-preconnect \
+             --ignore-gpu-blocklist \
              --enable-features=HardwareMediaKeyHandling \
              --disable-features=CalculateNativeWinOcclusion,InterestFeedContentSuggestions,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication \
              --disable-component-update \
@@ -1448,16 +1486,16 @@ pub fn apply_os_fullscreen_on_window(win: &dioxus_desktop::tao::window::Window, 
     }
 
     if enable {
-        if win.is_maximized() {
-            PRE_FS_MAXIMIZED.store(true, Ordering::SeqCst);
-            win.set_maximized(false);
-        }
+        // Record maximized state WITHOUT calling `set_maximized(false)` first — un-maximizing on
+        // Windows causes a visible 2-frame shrink-to-1280x800 DWM flash before borderless fullscreen!
+        PRE_FS_MAXIMIZED.store(win.is_maximized(), Ordering::SeqCst);
         let monitor = win.current_monitor();
         win.set_fullscreen(Some(Fullscreen::Borderless(monitor)));
         win.set_focus();
     } else {
+        let was_max = PRE_FS_MAXIMIZED.swap(false, Ordering::SeqCst);
         win.set_fullscreen(None);
-        if PRE_FS_MAXIMIZED.swap(false, Ordering::SeqCst) {
+        if was_max && !win.is_maximized() {
             win.set_maximized(true);
         }
     }
@@ -1508,6 +1546,46 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
   var seenSubUrls = {};
   var seenHlsUrls = {};
   var activeRecorder = null;
+  // Auto quality cap: on <=1080p screens, avoid stalled 4K (2160p) variants over offshore proxies when 1080p/720p exists
+  var preferredMaxHeight = (Math.max(window.screen ? window.screen.width : 1920, window.screen ? window.screen.height : 1080) <= 1920) ? 1080 : 0;
+
+  function optimizeMasterM3u8(txt, maxH) {
+    try {
+      if (!maxH || maxH <= 0 || !txt || txt.indexOf('#EXT-X-STREAM-INF') === -1) return null;
+      var lines = txt.split(/\r?\n/);
+      var header = [];
+      var variants = [];
+      var i = 0;
+      while (i < lines.length) {
+        var ln = lines[i];
+        if (ln.indexOf('#EXT-X-STREAM-INF') === 0 && i + 1 < lines.length) {
+          var uri = lines[i + 1];
+          var m = ln.match(/RESOLUTION=\d+x(\d+)/i);
+          var h = m ? parseInt(m[1], 10) : 0;
+          var bm = ln.match(/BANDWIDTH=(\d+)/i);
+          var bw = bm ? parseInt(bm[1], 10) : 0;
+          variants.push({ inf: ln, uri: uri, h: h, bw: bw });
+          i += 2;
+        } else {
+          header.push(ln);
+          i += 1;
+        }
+      }
+      if (variants.length < 2) return null;
+      var within = variants.filter(function(v) { return v.h > 0 && v.h <= maxH; });
+      if (!within.length || within.length === variants.length) return null;
+      // Order fast-start friendly: highest allowed <= maxH alongside lower adaptive fallback
+      within.sort(function(a, b) { return a.bw - b.bw; });
+      var out = header.slice();
+      for (var k = 0; k < within.length; k++) {
+        out.push(within[k].inf);
+        out.push(within[k].uri);
+      }
+      return out.join('\n');
+    } catch (e) {
+      return null;
+    }
+  }
 
   function maybeReportCapturedHls(url, body) {
     try {
@@ -1621,19 +1699,36 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
         var reqUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
         var p = origFetch.apply(this, arguments);
         if (looksLikeSubUrl(reqUrl) || looksLikeHlsUrl(reqUrl)) {
-          p.then(function(res) {
+          return p.then(function(res) {
             try {
-              if (res && res.ok) {
-                res.clone().text().then(function(txt) {
-                  if (looksLikeHlsUrl(reqUrl) || (txt && txt.trim().indexOf('#EXTM3U') === 0)) {
+              if (!res || !res.ok) return res;
+              var isHls = looksLikeHlsUrl(reqUrl);
+              if (isHls && preferredMaxHeight > 0) {
+                return res.clone().text().then(function(txt) {
+                  if (txt && txt.trim().indexOf('#EXTM3U') === 0) {
                     maybeReportCapturedHls(reqUrl, txt);
-                  } else {
-                    maybeReportCapturedSubtitle(reqUrl, txt);
+                    var opt = optimizeMasterM3u8(txt, preferredMaxHeight);
+                    if (opt) {
+                      return new Response(opt, {
+                        status: res.status,
+                        statusText: res.statusText,
+                        headers: res.headers
+                      });
+                    }
                   }
-                }).catch(function(){});
+                  return res;
+                }).catch(function() { return res; });
               }
+              res.clone().text().then(function(txt) {
+                if (isHls || (txt && txt.trim().indexOf('#EXTM3U') === 0)) {
+                  maybeReportCapturedHls(reqUrl, txt);
+                } else {
+                  maybeReportCapturedSubtitle(reqUrl, txt);
+                }
+              }).catch(function(){});
             } catch (e) {}
-          }).catch(function(){});
+            return res;
+          });
         }
         return p;
       };
@@ -1703,6 +1798,8 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
     st.id = 'savero-pro-bridge-css';
     st.textContent = [
       'html.savero-pro-hud, html.savero-pro-hud body { overflow: hidden !important; background: #000 !important; }',
+      'html.savero-early-black, html.savero-early-black body { background: #000 !important; }',
+      'html.savero-early-black body > *:not(iframe):not(:has(iframe)) { opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }',
       'html.savero-pro-hud video::-webkit-media-controls, html.savero-pro-hud video::-webkit-media-controls-enclosure { display: none !important; opacity: 0 !important; }',
       // CRITICAL: VidFast nests `.vf-subtitles` INSIDE `.vf-controls`!
       // Use `visibility: hidden` (NEVER `opacity: 0`) on container wrappers so descendant `.vf-subtitles`
@@ -1711,10 +1808,10 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       '  visibility: hidden !important; pointer-events: none !important; background: transparent !important;',
       '}',
       'html.savero-pro-hud .vf-bottom-controls, html.savero-pro-hud .vf-top-controls, html.savero-pro-hud .vf-header, html.savero-pro-hud .vf-title,',
-      'html.savero-pro-hud .vf-server-button, html.savero-pro-hud .vf-server-selector, html.savero-pro-hud .vf-play-button,',
+      'html.savero-pro-hud .vf-server-button, html.savero-pro-hud .vf-server-selector, html.savero-pro-hud .vf-server-menu, html.savero-pro-hud .vf-server-list, html.savero-pro-hud .vf-play-button,',
       'html.savero-pro-hud .vf-progress-bar, html.savero-pro-hud .vf-overlay-play, html.savero-pro-hud .vf-settings-button,',
-      'html.savero-pro-hud .vf-subtitles-button, html.savero-pro-hud .vf-button, html.savero-pro-hud .vf-loading, html.savero-pro-hud .vf-watermark, html.savero-pro-hud .vf-logo,',
-      'html.savero-pro-hud [class*="MuiPopover"], html.savero-pro-hud [class*="MuiMenu"],',
+      'html.savero-pro-hud .vf-subtitles-button, html.savero-pro-hud .vf-button, html.savero-pro-hud .vf-loading, html.savero-pro-hud .vf-loader, html.savero-pro-hud .vf-watermark, html.savero-pro-hud .vf-logo,',
+      'html.savero-pro-hud [class*="MuiPopover"], html.savero-pro-hud [class*="MuiMenu"], html.savero-pro-hud [class*="server-list" i], html.savero-pro-hud [class*="server-menu" i], html.savero-pro-hud [class*="ServerSelector" i], html.savero-pro-hud [role="menu"], html.savero-pro-hud [role="listbox"],',
       'html.savero-pro-hud .art-bottom, html.savero-pro-hud .art-controls, html.savero-pro-hud .art-mask, html.savero-pro-hud .art-layer-top, html.savero-pro-hud .art-loading, html.savero-pro-hud .art-state,',
       'html.savero-pro-hud .jw-controls, html.savero-pro-hud .jw-controls-backdrop, html.savero-pro-hud .jw-display, html.savero-pro-hud .jw-title, html.savero-pro-hud .jw-logo,',
       'html.savero-pro-hud .vjs-control-bar, html.savero-pro-hud .vjs-big-play-button, html.savero-pro-hud .vjs-loading-spinner, html.savero-pro-hud .vjs-title-bar,',
@@ -1839,6 +1936,18 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
         var nr = n.getBoundingClientRect();
         if (nr.height > 0 && nr.height < vh * 0.25 && (nr.top < vh * 0.25 || nr.bottom > vh * 0.72)) {
           n.setAttribute('data-savero-hidden-ui', '1');
+        }
+      }
+      // Hide provider loading splashes ("FETCHING, ONE MOMENT...", "LOADING, ONE MOMENT...")
+      // and internal server popups ("vRapid", "vBlaze", "Select Server") even when rendered with generic Tailwind divs
+      var genericNodes = document.querySelectorAll('div:not([data-savero-hidden-ui]), span:not([data-savero-hidden-ui]), p:not([data-savero-hidden-ui])');
+      for (var g = 0; g < genericNodes.length; g++) {
+        var gn = genericNodes[g];
+        if (!gn || isSubNode(gn) || gn.querySelector('video, .vf-subtitles, .jw-captions, .art-subtitle')) continue;
+        if (gn.closest && (gn.closest('.vf-subtitles') || gn.closest('.jw-captions') || gn.closest('.art-subtitle'))) continue;
+        var rawTxt = (gn.textContent || '').trim();
+        if (rawTxt.length >= 4 && rawTxt.length <= 72 && /^(fetching|loading|one moment|please wait|initializing|resolving|vrapid|vblaze|vfast|vcloud|autoembed|select server|switch server)/i.test(rawTxt)) {
+          gn.setAttribute('data-savero-hidden-ui', '1');
         }
       }
     } catch (e) {}
@@ -2474,6 +2583,9 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       ensureStyle();
       var firstAttach = !document.documentElement.classList.contains('savero-pro-hud');
       document.documentElement.classList.add('savero-pro-hud');
+      if ((v.readyState >= 2 && (v.videoWidth || 0) > 0) || bridgeEverReady) {
+        document.documentElement.classList.remove('savero-early-black');
+      }
       v.controls = false;
       tagProviderChrome(firstAttach);
       if (ready && !readyInitDone) {
@@ -2490,10 +2602,17 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
       }
     } else if (blocked) {
       document.documentElement.classList.remove('savero-pro-hud');
+      document.documentElement.classList.remove('savero-early-black');
     }
+    var frameReady = (!v.paused && v.readyState >= 3 && v.currentTime >= 0.08)
+      || (bridgeEverReady && v.readyState >= 2 && v.currentTime >= 0.2);
+    var needsUserPlay = ready && v.paused && v.currentTime < 0.25 && autoPlayAttempted;
+
     var payload = {
       __saveroBridge: true,
       ready: ready,
+      frameReady: frameReady && !blocked,
+      needsUserPlay: needsUserPlay && !blocked,
       providerBlocked: blocked,
       t: isFinite(v.currentTime) ? v.currentTime : 0,
       d: isFinite(v.duration) ? v.duration : 0,
@@ -2529,9 +2648,33 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
   var lastScanPaused = null;
   var lastMutScanMs = 0;
 
+  // Apply clean provider chrome shield IMMEDIATELY on known embed hosts so "FETCHING, ONE MOMENT..."
+  // and provider internal server popups never flash before <video> finishes loading!
+  (function applyEarlyShield() {
+    try {
+      var host = (location.hostname || '').toLowerCase();
+      if (host.indexOf('vidfast') !== -1 || host.indexOf('vidcore') !== -1 || host.indexOf('vidlink') !== -1
+          || host.indexOf('vidsrc') !== -1 || host.indexOf('embedwave') !== -1 || host.indexOf('multiembed') !== -1
+          || host.indexOf('2embed') !== -1) {
+        if (!hasProviderErrorOverlay() && !nativeChromeForced) {
+          ensureStyle();
+          document.documentElement.classList.add('savero-pro-hud');
+          document.documentElement.classList.add('savero-early-black');
+          // Failsafe: never leave a non-video error/challenge page blacked out indefinitely
+          setTimeout(function() {
+            if (!attachedVideo || hasProviderErrorOverlay()) {
+              document.documentElement.classList.remove('savero-early-black');
+            }
+          }, 12000);
+        }
+      }
+    } catch (e) {}
+  })();
+
   function bindVideo(v) {
     if (!v || attachedVideo === v) return;
     attachedVideo = v;
+    try { v.preload = 'auto'; } catch (e) {}
     v.addEventListener('timeupdate', function() {
       if (document.hidden) return;
       var now = Date.now();
@@ -2586,6 +2729,9 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
     if (d.action === 'toggleNativeChrome') {
       nativeChromeForced = !!d.value;
       document.documentElement.classList.toggle('savero-pro-hud', !nativeChromeForced && !!attachedVideo);
+      if (nativeChromeForced) {
+        document.documentElement.classList.remove('savero-early-black');
+      }
       document.documentElement.classList.toggle('savero-wrapper-quiet', !nativeChromeForced && !attachedVideo && !!document.querySelector('.emb-btn'));
       return;
     }
@@ -2618,6 +2764,15 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
     }
 
     var v = attachedVideo || findVideo(document);
+    if (d.action === 'triggerPlay') {
+      tryClickWrapperSplash(true);
+      if (v) {
+        bindVideo(v);
+        v.play().catch(function(){});
+        postTelemetry(v);
+      }
+      return;
+    }
     if (!v) return;
     bindVideo(v);
 
@@ -2673,23 +2828,34 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
           selectProviderAudioSource(v, d.value);
         } catch (e) {}
         break;
+      case 'setQuality':
+        try {
+          var qh = Number(d.value) || 0;
+          if (qh > 0) {
+            preferredMaxHeight = qh;
+          } else {
+            var sw = Math.max(window.screen ? window.screen.width : 1920, window.screen ? window.screen.height : 1080);
+            preferredMaxHeight = sw <= 1920 ? 1080 : 0;
+          }
+        } catch (e) {}
+        break;
     }
     postTelemetry(v);
   });
 
   // Hide floating outer-wrapper server bar on EmbedWave (`embedwave.cc`) when child iframe is playing
   var wrapperAutoPlayTried = false;
-  function tryClickWrapperSplash() {
-    if (wrapperAutoPlayTried || attachedVideo) return;
+  function tryClickWrapperSplash(force) {
+    if ((!force && wrapperAutoPlayTried) || (attachedVideo && !attachedVideo.paused)) return;
     // Auto-advance safe single-click splash gates on VidSrc.sh / VidSrc.mov / 2Embed / MultiEmbed
     // ONLY when there is no Turnstile/CAPTCHA visible!
     if (document.querySelector('iframe[src*="challenges.cloudflare.com"]')) return;
-    var splash = document.querySelector('#bigPlay.jw-bigplay, .playbtnx, .play-button');
+    var splash = document.querySelector('#bigPlay.jw-bigplay, .playbtnx, .play-button, .vjs-big-play-button, .cinematic-play-button, .vf-overlay-play');
     if (splash) {
       wrapperAutoPlayTried = true;
       setTimeout(function() {
         try { splash.click(); } catch (e) {}
-      }, 450);
+      }, force ? 40 : 420);
     }
   }
 
@@ -2744,9 +2910,10 @@ const SAVERO_SUBFRAME_VIDEO_BRIDGE_JS: &str = r#"
 "#;
 
 /// Clean YouTube Trailer Subframe Cleaner injected via WebView2 `ICoreWebView2Frame2::ExecuteScript`.
-/// Strips 100% of YouTube overlays (title, channel, pause overlay, watermark, watch-on-YT, endscreen,
-/// spinner) and notifies parent ONLY when `<video>` is genuinely playing (`readyState >= 3 && currentTime >= 0.18`),
-/// eliminating black-screen loading flashes and leaked YouTube UI on Hover Step 2 & Preview Modal!
+/// 1) Fixes `.html5-video-container` `height: 0px` collapse by locking BOTH container and `<video>` to `100vw×100vh` `object-fit: cover`.
+/// 2) Strips 100% of YouTube overlays (desktop AND 2026 compact/touch embed UI: title, HBO Max channel badge,
+///    |< || >| controls, More videos drawer, YouTube watermark, pause overlay, endscreen, spinner) via universal sibling hide.
+/// 3) Notifies parent ONLY when `<video>` is genuinely playing (`readyState >= 3 && currentTime >= 0.14`) so poster fades out cleanly!
 #[cfg(target_os = "windows")]
 const SAVERO_YT_TRAILER_CLEANER_JS: &str = r#"
 (function() {
@@ -2761,23 +2928,35 @@ const SAVERO_YT_TRAILER_CLEANER_JS: &str = r#"
   window.__saveroYtCleanerInstalled = true;
 
   function injectCleanCss() {
-    if (document.getElementById('savero-yt-clean-css')) return;
-    var st = document.createElement('style');
-    st.id = 'savero-yt-clean-css';
-    st.textContent = [
-      'html, body, #player, .html5-video-player, .html5-video-container { background: transparent !important; overflow: hidden !important; }',
-      'video.html5-main-video { object-fit: cover !important; width: 100% !important; height: 100% !important; left: 0 !important; top: 0 !important; }',
-      '.ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom,',
-      '.ytp-watermark, .ytp-youtube-button, .ytp-pause-overlay, .ytp-pause-overlay-container,',
-      '.ytp-ce-element, .ytp-endscreen-content, .ytp-spinner, .ytp-bezel, .ytp-bezel-text-wrapper,',
-      '.ytp-title, .ytp-title-channel, .ytp-show-cards-title, .ytp-cued-thumbnail-overlay,',
-      '.ytp-large-play-button, .iv-branding, .annotation, .ytp-impression-link,',
-      '.ytp-cards-teaser, .ytp-paid-content-overlay, .ytp-suggested-action, .ytp-watch-later-button,',
-      '.ytp-share-button, .ytp-overflow-button, .ytp-copylink-button, .ytp-contextmenu {',
-      '  display: none !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important;',
-      '}'
-    ].join('\n');
-    (document.head || document.documentElement).appendChild(st);
+    var st = document.getElementById('savero-yt-clean-css');
+    if (!st) {
+      st = document.createElement('style');
+      st.id = 'savero-yt-clean-css';
+      st.textContent = [
+        'html, body, #player, #player-container, .html5-video-player, .html5-video-container {',
+        '  position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important;',
+        '  margin: 0 !important; padding: 0 !important; overflow: hidden !important; background: transparent !important;',
+        '}',
+        '.html5-video-player > :not(.html5-video-container) {',
+        '  display: none !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important;',
+        '}',
+        'video.html5-main-video {',
+        '  position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important;',
+        '  object-fit: cover !important; left: 0 !important; top: 0 !important; opacity: 1 !important; visibility: visible !important;',
+        '}',
+        '.ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom,',
+        '.ytp-watermark, .ytp-youtube-button, .ytp-pause-overlay, .ytp-pause-overlay-container,',
+        '.ytp-ce-element, .ytp-endscreen-content, .ytp-spinner, .ytp-bezel, .ytp-bezel-text-wrapper,',
+        '.ytp-title, .ytp-title-channel, .ytp-show-cards-title, .ytp-cued-thumbnail-overlay,',
+        '.ytp-large-play-button, .iv-branding, .annotation, .ytp-impression-link,',
+        '.ytp-cards-teaser, .ytp-paid-content-overlay, .ytp-suggested-action, .ytp-watch-later-button,',
+        '.ytp-share-button, .ytp-overflow-button, .ytp-copylink-button, .ytp-contextmenu,',
+        '.ytp-fullscreen-grid, .ytp-unmute, .ytp-player-content {',
+        '  display: none !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important;',
+        '}'
+      ].join('\n');
+      (document.head || document.documentElement).appendChild(st);
+    }
   }
   injectCleanCss();
 
@@ -2788,21 +2967,21 @@ const SAVERO_YT_TRAILER_CLEANER_JS: &str = r#"
     injectCleanCss();
     var v = document.querySelector('video');
     if (v) {
-      if (v.paused && tries < 18) {
+      if (v.paused && tries < 22) {
         try { v.play().catch(function(){}); } catch (e) {}
       }
-      if (!reported && v.readyState >= 3 && !v.paused && v.currentTime >= 0.16) {
+      if (!reported && v.readyState >= 3 && !v.paused && v.currentTime >= 0.14) {
         reported = true;
         try { window.parent.postMessage({ __saveroYtPlaying: true, t: v.currentTime }, '*'); } catch (e) {}
         return;
       }
     }
     tries++;
-    if (!reported && tries < 60) {
-      setTimeout(checkPlaying, 120);
+    if (!reported && tries < 75) {
+      setTimeout(checkPlaying, 110);
     }
   }
-  setTimeout(checkPlaying, 120);
+  setTimeout(checkPlaying, 90);
 
   window.addEventListener('message', function(ev) {
     var d = ev.data;
@@ -2824,14 +3003,17 @@ const SAVERO_YT_TRAILER_CLEANER_JS: &str = r#"
 "#;
 
 /// Recursively attaches our subframe video bridge & YouTube trailer cleaner to a WebView2 iframe
-/// and any nested child iframes.
+/// and any nested child iframes (on creation, DOMContentLoaded, AND NavigationCompleted!).
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
 unsafe fn attach_subframe_video_bridge(
     frame: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Frame,
 ) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Frame2, ICoreWebView2Frame7};
-    use webview2_com::{FrameChildFrameCreatedEventHandler, FrameDOMContentLoadedEventHandler};
+    use webview2_com::{
+        FrameChildFrameCreatedEventHandler, FrameDOMContentLoadedEventHandler,
+        FrameNavigationCompletedEventHandler,
+    };
     use windows_core::{HSTRING, Interface};
 
     if let Ok(frame2) = frame.cast::<ICoreWebView2Frame2>() {
@@ -2850,9 +3032,26 @@ unsafe fn attach_subframe_video_bridge(
             }
             Ok(())
         }));
+        let mut nav_tok: i64 = 0;
+        let nav_handler =
+            FrameNavigationCompletedEventHandler::create(Box::new(move |sender, _| {
+                if let Some(f) = sender
+                    && let Ok(f2) = f.cast::<ICoreWebView2Frame2>()
+                {
+                    let js = HSTRING::from(SAVERO_SUBFRAME_VIDEO_BRIDGE_JS);
+                    let yt_js = HSTRING::from(SAVERO_YT_TRAILER_CLEANER_JS);
+                    // SAFETY: `f2` is a live WebView2 subframe on the UI thread.
+                    unsafe {
+                        let _ = f2.ExecuteScript(&js, None);
+                        let _ = f2.ExecuteScript(&yt_js, None);
+                    }
+                }
+                Ok(())
+            }));
         // SAFETY: `frame2` is a live WebView2 subframe on the UI thread.
         unsafe {
             let _ = frame2.add_DOMContentLoaded(&dom_handler, &mut dom_tok);
+            let _ = frame2.add_NavigationCompleted(&nav_handler, &mut nav_tok);
             let js = HSTRING::from(SAVERO_SUBFRAME_VIDEO_BRIDGE_JS);
             let yt_js = HSTRING::from(SAVERO_YT_TRAILER_CLEANER_JS);
             let _ = frame2.ExecuteScript(&js, None);
