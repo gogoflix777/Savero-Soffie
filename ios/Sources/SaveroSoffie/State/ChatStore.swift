@@ -1117,6 +1117,30 @@ final class ChatStore {
         try? await SupabaseService.shared.updateMessageDeletedFor(messageId: message.id, deletedFor: updated)
     }
 
+    func clearThreadForMe(_ thread: ChatThreadKind) async {
+        let tid = thread.dbThreadId(for: session.activeProfile)
+        let me = session.activeProfile.rawValue
+        let existing = chatMessages[tid] ?? []
+        var updates: [(id: String, deletedFor: [String])] = []
+
+        for msg in existing where !(msg.deletedFor ?? []).contains(me) {
+            var list = Set(msg.deletedFor ?? [])
+            list.insert(me)
+            let updated = Array(list)
+            updates.append((id: msg.id, deletedFor: updated))
+            mutateLocalMessage(threadId: tid, messageId: msg.id) { m in
+                m.deletedFor = updated
+            }
+        }
+        Haptics.warning()
+        let label = thread == .mimo ? "Mimo" : session.activeProfile.partner.rawValue
+        session.showBanner(AppStrings.t("Riwayat chat \(label) dihapus", en: "\(label) chat cleared"))
+
+        for entry in updates {
+            try? await SupabaseService.shared.updateMessageDeletedFor(messageId: entry.id, deletedFor: entry.deletedFor)
+        }
+    }
+
     func deleteMessageForEveryone(_ message: ChatMessageRecord) async {
         let oldPath = message.attachmentPath
         let oldThumbPath = message.thumbPath

@@ -50,11 +50,7 @@ struct SettingsSheetView: View {
                     if let onOpenTheme {
                         Button {
                             Haptics.tap()
-                            dismiss()
-                            Task { @MainActor in
-                                try? await Task.sleep(for: .milliseconds(160))
-                                onOpenTheme()
-                            }
+                            onOpenTheme()
                         } label: {
                             Label(AppStrings.t("Studio Warna & Wallpaper", en: "Color Studio & Wallpaper"), systemImage: "paintpalette")
                         }
@@ -75,11 +71,7 @@ struct SettingsSheetView: View {
                     if let onOpenMimoBrain {
                         Button {
                             Haptics.tap()
-                            dismiss()
-                            Task { @MainActor in
-                                try? await Task.sleep(for: .milliseconds(160))
-                                onOpenMimoBrain()
-                            }
+                            onOpenMimoBrain()
                         } label: {
                             HStack {
                                 Label(AppStrings.t("Otak Mimo & Token AI", en: "Mimo Brain & AI Tokens"), systemImage: "cpu")

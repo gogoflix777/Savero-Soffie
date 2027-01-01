@@ -7,18 +7,24 @@ export interface CycleStats {
   lastPeriodStart: string | null;
   nextPredictedPeriod: string | null;
   nextPredictedOvulation: string | null;
+  periodWindowStart?: string | null;
+  periodWindowEnd?: string | null;
+  stdDevDays?: number;
   daysUntilNextPeriod: number | null;
   isPeriodDelayed?: boolean;
   daysDelayed?: number;
+  isLikelySkippedLog?: boolean;
+  skippedHistoryGapsCount?: number;
+  confidencePercent?: number;
 }
 
 export interface DayStatus {
   dateStr: string; // YYYY-MM-DD
-  isRecordedPeriod: boolean; // 🔴 Solid red/coral-pink
-  isPredictedPeriod: boolean; // 🔴 Dotted red/coral-pink
-  isFertile: boolean; // 🔵 Teal text
-  isOvulation: boolean; // ⭕ Dotted teal circle around teal text
-  isDelayed?: boolean; // ⚪ Dotted gray circle or Delay
+  isRecordedPeriod: boolean; // Solid coral-pink
+  isPredictedPeriod: boolean; // Dotted coral-pink
+  isFertile: boolean; // Teal text
+  isOvulation: boolean; // Dotted teal circle around teal text
+  isDelayed?: boolean; // Dotted gray circle or Delay
   delayDaysCount?: number;
   intimateLogs: IntimateLog[];
   cycleDayNumber?: number;
@@ -48,49 +54,111 @@ export function getDaysDiff(d1: Date, d2: Date): number {
   return Math.round(diffTime / (1000 * 60 * 60 * 24));
 }
 
+// Clinical Bayesian Priors (Bull et al., 2019 npj Digital Medicine + Li et al., 2022 JAMIA)
+const PRIOR_MEAN = 29.3;
+const PRIOR_STD = 3.2;
+const PRIOR_WEIGHT = 1.8;
+const EMPIRICAL_LUTEAL_DAYS = 13;
+
 export function calculateCycleStats(cycles: CycleRecord[]): CycleStats {
   if (cycles.length === 0) {
     return {
-      averageCycleLength: 26,
+      averageCycleLength: 29,
       averagePeriodLength: 5,
       totalCyclesTracked: 0,
       lastPeriodStart: null,
       nextPredictedPeriod: null,
       nextPredictedOvulation: null,
+      periodWindowStart: null,
+      periodWindowEnd: null,
+      stdDevDays: PRIOR_STD,
       daysUntilNextPeriod: null,
       isPeriodDelayed: false,
-      daysDelayed: 0
+      daysDelayed: 0,
+      isLikelySkippedLog: false,
+      skippedHistoryGapsCount: 0,
+      confidencePercent: 0
     };
   }
 
   const sorted = [...cycles].sort((a, b) => a.startDate.localeCompare(b.startDate));
-  const totalPeriodDays = sorted.reduce((acc, c) => acc + (c.periodLength || 5), 0);
-  const avgPeriod = Math.round(totalPeriodDays / sorted.length) || 5;
+  const totalPeriodDays = sorted.slice(-6).reduce((acc, c) => acc + (c.periodLength || 5), 0);
+  const avgPeriod = Math.round(totalPeriodDays / Math.min(6, sorted.length)) || 5;
 
-  let totalCycleDays = 0;
-  let cycleIntervalCount = 0;
+  // 1. Chronological real cycle gaps + Li et al. (2022) Skipped-Tracking Guard
+  const rawGaps: number[] = [];
   for (let i = 1; i < sorted.length; i++) {
-    const prev = parseDate(sorted[i - 1].startDate);
-    const curr = parseDate(sorted[i].startDate);
-    const diff = getDaysDiff(prev, curr);
-    if (diff >= 18 && diff <= 50) {
-      totalCycleDays += diff;
-      cycleIntervalCount++;
+    const diff = getDaysDiff(parseDate(sorted[i - 1].startDate), parseDate(sorted[i].startDate));
+    if (diff >= 18) rawGaps.push(diff);
+  }
+  const normalCandidates = rawGaps.filter((g) => g >= 20 && g <= 45).sort((a, b) => a - b);
+  const roughMedian = normalCandidates.length > 0
+    ? normalCandidates[Math.floor(normalCandidates.length / 2)]
+    : PRIOR_MEAN;
+
+  const validGaps: number[] = [];
+  let skippedGaps = 0;
+  for (const g of rawGaps) {
+    if (g >= 20 && g <= 45) {
+      validGaps.push(g);
+    } else if (g >= roughMedian * 1.65 && g <= roughMedian * 2.45) {
+      skippedGaps += 1;
     }
   }
 
-  const avgCycle = cycleIntervalCount > 0 ? Math.round(totalCycleDays / cycleIntervalCount) : (sorted[sorted.length - 1].cycleLength || 26);
+  // 2. Hierarchical Bayesian Shrinkage + Exponential Recency Decay
+  const recent = validGaps.slice(-9);
+  let weightedSum = PRIOR_MEAN * PRIOR_WEIGHT;
+  let weightTotal = PRIOR_WEIGHT;
+  for (let idx = 0; idx < recent.length; idx++) {
+    const w = Math.pow(0.84, recent.length - 1 - idx);
+    weightedSum += recent[idx] * w;
+    weightTotal += w;
+  }
+
   const lastCycle = sorted[sorted.length - 1];
+  if (recent.length === 0 && lastCycle.cycleLength >= 21 && lastCycle.cycleLength <= 45) {
+    weightedSum += lastCycle.cycleLength * 0.9;
+    weightTotal += 0.9;
+  }
+
+  const posteriorMean = Math.max(21, Math.min(42, weightedSum / weightTotal));
+  let posteriorStd = PRIOR_STD;
+  if (recent.length > 0) {
+    let sqSum = 0;
+    let wSum = 0;
+    for (let idx = 0; idx < recent.length; idx++) {
+      const w = Math.pow(0.84, recent.length - 1 - idx);
+      sqSum += w * Math.pow(recent[idx] - posteriorMean, 2);
+      wSum += w;
+    }
+    const obsVar = sqSum / Math.max(0.001, wSum);
+    const blendedVar = (PRIOR_WEIGHT * PRIOR_STD * PRIOR_STD + wSum * obsVar) / (PRIOR_WEIGHT + wSum);
+    posteriorStd = Math.max(1.2, Math.min(6.5, Math.sqrt(blendedVar)));
+  }
+
+  const avgCycle = Math.round(posteriorMean);
   const lastStart = parseDate(lastCycle.startDate);
   const nextPeriod = addDays(lastStart, avgCycle);
-  // In Flo algorithm: ovulation is 15 days before next expected period (e.g. 26 - 15 = day 11/12)
-  const nextOvulation = addDays(nextPeriod, -15);
+  const nextOvulation = addDays(nextPeriod, -EMPIRICAL_LUTEAL_DAYS);
+  const windowHalf = Math.max(1, Math.round(posteriorStd * 1.15));
+  const periodWindowStart = formatDateKey(addDays(nextPeriod, -windowHalf));
+  const periodWindowEnd = formatDateKey(addDays(nextPeriod, windowHalf));
+
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
+  const currentCycleDay = getDaysDiff(lastStart, today) + 1;
+  const isLikelySkippedLog = currentCycleDay > 55;
   const daysUntilNext = getDaysDiff(today, nextPeriod);
-  const isDelayed = today > nextPeriod && !sorted.some(c => c.startDate >= formatDateKey(nextPeriod));
+  const isDelayed = !isLikelySkippedLog && today > nextPeriod && !sorted.some((c) => c.startDate >= formatDateKey(nextPeriod));
   const daysDelayed = isDelayed ? getDaysDiff(nextPeriod, today) : 0;
+
+  const confidencePercent = recent.length === 0
+    ? 64
+    : recent.length === 1
+      ? 72
+      : Math.max(58, Math.min(94, Math.round(86 + Math.min(10, recent.length * 1.8) - posteriorStd * 4.8)));
 
   return {
     averageCycleLength: avgCycle,
@@ -99,9 +167,15 @@ export function calculateCycleStats(cycles: CycleRecord[]): CycleStats {
     lastPeriodStart: lastCycle.startDate,
     nextPredictedPeriod: formatDateKey(nextPeriod),
     nextPredictedOvulation: formatDateKey(nextOvulation),
+    periodWindowStart,
+    periodWindowEnd,
+    stdDevDays: Number(posteriorStd.toFixed(1)),
     daysUntilNextPeriod: daysUntilNext,
     isPeriodDelayed: isDelayed,
-    daysDelayed
+    daysDelayed,
+    isLikelySkippedLog,
+    skippedHistoryGapsCount: skippedGaps,
+    confidencePercent
   };
 }
 
@@ -124,90 +198,67 @@ export function getDayStatus(
   let isDelayed = false;
   let delayDaysCount = 0;
 
-  // 1. Check recorded cycles
+  // 1. Recorded periods only (never overwrite with stale manual ovulation dates unless explicitly logged)
   for (const c of cycles) {
     const start = parseDate(c.startDate);
     const periodDays = c.periodLength || stats.averagePeriodLength || 5;
-    const periodEnd = c.endDate ? parseDate(c.endDate) : addDays(start, periodDays - 1);
+    const periodEnd = c.recordedPeriodEndDate
+      ? parseDate(c.recordedPeriodEndDate)
+      : addDays(start, periodDays - 1);
 
-    if (c.recordedPeriodEndDate) {
-      const confirmedEnd = parseDate(c.recordedPeriodEndDate);
-      if (dateObj >= start && dateObj <= confirmedEnd) {
-        isRecordedPeriod = true;
-      } else if (dateObj > confirmedEnd && dateObj <= periodEnd) {
-        isPredictedPeriod = true;
-      }
-    } else {
-      if (dateObj >= start && dateObj <= periodEnd) {
-        if (dateObj <= today) {
-          isRecordedPeriod = true;
-        } else {
-          isPredictedPeriod = true;
-        }
-      }
-    }
-
-    // Fertile window & Ovulation for recorded cycle
-    if (c.ovulationDate && c.fertileStartDate && c.fertileEndDate) {
-      if (dateStr === c.ovulationDate) {
-        isOvulation = true;
-        isFertile = true;
-      } else if (dateObj >= parseDate(c.fertileStartDate) && dateObj <= parseDate(c.fertileEndDate)) {
-        isFertile = true;
-      }
-    } else {
-      const cLen = c.cycleLength || stats.averageCycleLength || 26;
-      const cNextPeriod = addDays(start, cLen);
-      const cOvulation = addDays(cNextPeriod, -15);
-      const cFertileStart = addDays(cOvulation, -4);
-      const cFertileEnd = addDays(cOvulation, 2);
-
-      if (formatDateKey(cOvulation) === dateStr) {
-        isOvulation = true;
-        isFertile = true;
-      } else if (dateObj >= cFertileStart && dateObj <= cFertileEnd) {
-        isFertile = true;
-      }
+    if (dateObj >= start && dateObj <= periodEnd) {
+      isRecordedPeriod = true;
     }
   }
 
-  // 2. Check predicted future cycles (projecting forward)
-  if (stats.lastPeriodStart) {
+  // 2. Calibrated Bayesian Projection (no blind forward skipping when likely skipped!)
+  if (stats.lastPeriodStart && !stats.isLikelySkippedLog) {
     const lastStart = parseDate(stats.lastPeriodStart);
-    const avgCycle = stats.averageCycleLength || 26;
+    const avgCycle = stats.averageCycleLength || 29;
     const avgPeriod = stats.averagePeriodLength || 5;
+    const sd = stats.stdDevDays ?? PRIOR_STD;
+    const preBuffer = 5 + Math.ceil(Math.min(4, sd * 0.7));
+    const postBuffer = 1 + Math.ceil(Math.min(2, sd * 0.4));
 
-    for (let i = 1; i <= 12; i++) {
-      const predPeriodStart = addDays(lastStart, avgCycle * i);
+    const anchorBase = stats.isPeriodDelayed ? addDays(today, 2) : addDays(lastStart, avgCycle);
+
+    // Current cycle fertile window
+    const currOv = addDays(addDays(lastStart, avgCycle), -EMPIRICAL_LUTEAL_DAYS);
+    const currFertStart = addDays(currOv, -preBuffer);
+    const currFertEnd = addDays(currOv, postBuffer);
+    if (formatDateKey(currOv) === dateStr) {
+      isOvulation = true;
+      isFertile = true;
+    } else if (dateObj >= currFertStart && dateObj <= currFertEnd) {
+      isFertile = true;
+    }
+
+    // Future 4 projected cycles
+    for (let i = 0; i <= 3; i++) {
+      const predPeriodStart = addDays(anchorBase, avgCycle * i);
       const predPeriodEnd = addDays(predPeriodStart, avgPeriod - 1);
-      const nextCycleStart = addDays(lastStart, avgCycle * (i + 1));
-      const predOvulation = addDays(nextCycleStart, -15);
-      const fertileStart = addDays(predOvulation, -4);
-      const fertileEnd = addDays(predOvulation, 2);
-
-      if (dateObj >= predPeriodStart && dateObj <= predPeriodEnd) {
-        if (!isRecordedPeriod) isPredictedPeriod = true;
+      if (dateObj >= predPeriodStart && dateObj <= predPeriodEnd && !isRecordedPeriod) {
+        isPredictedPeriod = true;
       }
-
-      if (formatDateKey(predOvulation) === dateStr) {
-        isOvulation = true;
-        isFertile = true;
-      } else if (dateObj >= fertileStart && dateObj <= fertileEnd) {
-        isFertile = true;
+      if (i >= 1) {
+        const predOv = addDays(predPeriodStart, -EMPIRICAL_LUTEAL_DAYS);
+        const fStart = addDays(predOv, -5);
+        const fEnd = addDays(predOv, 1);
+        if (formatDateKey(predOv) === dateStr) {
+          isOvulation = true;
+          isFertile = true;
+        } else if (dateObj >= fStart && dateObj <= fEnd) {
+          isFertile = true;
+        }
       }
     }
 
-    // 3. Check for Delay (Keterlambatan Haid)
-    if (stats.nextPredictedPeriod) {
+    // 3. Period Delay indicator (honest delay shading, never faking a new period!)
+    if (stats.isPeriodDelayed && stats.nextPredictedPeriod) {
       const nextPeriodDate = parseDate(stats.nextPredictedPeriod);
-      if (today > nextPeriodDate) {
-        const hasLoggedNewCycle = cycles.some(c => c.startDate >= stats.nextPredictedPeriod!);
-        if (!hasLoggedNewCycle && dateObj >= nextPeriodDate && dateObj <= today) {
-          if (!isRecordedPeriod && !isPredictedPeriod) {
-            isDelayed = true;
-            delayDaysCount = getDaysDiff(nextPeriodDate, dateObj) + 1;
-          }
-        }
+      if (dateObj >= nextPeriodDate && dateObj <= today && !isRecordedPeriod && !isPredictedPeriod) {
+        isDelayed = true;
+        delayDaysCount = getDaysDiff(nextPeriodDate, dateObj) + 1;
       }
     }
   }
@@ -251,20 +302,20 @@ export function checkIntimateHealthRisk(
         alerts.push({
           log,
           reason: 'fertile_window_unprotected',
-          message: 'Hubungan intim tercatat tanpa pengaman di dalam perkiraan masa subur.'
+          message: `Terdeteksi aktivitas intim tanpa pengaman pada ${log.date} di ${status.isOvulation ? 'puncak ovulasi' : 'masa subur'}.`
         });
       } else if (isCondomBroke) {
         alerts.push({
           log,
           reason: 'condom_issue_fertile',
-          message: 'Tercatat kendala pengaman (kondom robek/lepas/bocor) di masa subur.'
+          message: `Terdeteksi kendala pengaman pada ${log.date} di ${status.isOvulation ? 'puncak ovulasi' : 'masa subur'}. Pertimbangkan konsultasi dokter dalam 72 jam.`
         });
       }
     } else if (isUnprotected) {
       alerts.push({
         log,
         reason: 'unprotected_general',
-        message: 'Hubungan intim tercatat tanpa pengaman.'
+        message: `Catatan intim tanpa pengaman pada ${log.date}. Ingat bahwa kalender bukan alat kontrasepsi medis.`
       });
     }
   });
@@ -274,21 +325,7 @@ export function checkIntimateHealthRisk(
 
 export function getIntimateStats(logs: IntimateLog[]) {
   const total = logs.length;
-  if (total === 0) return { total: 0, protectedRate: 100, condomCount: 0, unprotectedCount: 0, issuesCount: 0 };
-
-  const condomCount = logs.filter((l) => l.protection === 'kondom').length;
-  const otherCount = logs.filter((l) => l.protection === 'metode_lain').length;
-  const unprotectedCount = logs.filter((l) => l.protection === 'tanpa_pengaman').length;
-  const issuesCount = logs.filter((l) => l.protectionIssue).length;
-
-  const protectedLogs = condomCount + otherCount;
-  const protectedRate = Math.round((protectedLogs / total) * 100);
-
-  return {
-    total,
-    protectedRate,
-    condomCount,
-    unprotectedCount,
-    issuesCount
-  };
+  const protectedCount = logs.filter((l) => l.protection !== 'tanpa_pengaman' && !l.protectionIssue).length;
+  const protectionRate = total > 0 ? Math.round((protectedCount / total) * 100) : 100;
+  return { total, protectedCount, protectionRate };
 }

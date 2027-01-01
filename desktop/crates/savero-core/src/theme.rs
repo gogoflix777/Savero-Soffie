@@ -121,8 +121,8 @@ pub struct ThemePreset {
     pub secondary: RgbColor,
 }
 
-/// Exact 6 curated presets from `ThemeEngine.swift`.
-pub const CURATED_PRESETS: [ThemePreset; 6] = [
+/// 8 curated presets (6 iOS-synced palettes + authentic Netflix & Spotify themes).
+pub const CURATED_PRESETS: [ThemePreset; 8] = [
     ThemePreset {
         id: "warm-charcoal",
         name: "Charcoal",
@@ -150,6 +150,20 @@ pub const CURATED_PRESETS: [ThemePreset; 6] = [
         primary: RgbColor::new(255, 255, 255),
         accent: RgbColor::new(0, 122, 255),
         secondary: RgbColor::new(88, 86, 214),
+    },
+    ThemePreset {
+        id: "netflix",
+        name: "Netflix",
+        primary: RgbColor::new(20, 20, 20),
+        accent: RgbColor::new(229, 9, 20),
+        secondary: RgbColor::new(184, 29, 36),
+    },
+    ThemePreset {
+        id: "spotify",
+        name: "Spotify",
+        primary: RgbColor::new(18, 18, 18),
+        accent: RgbColor::new(29, 185, 84),
+        secondary: RgbColor::new(30, 215, 96),
     },
     ThemePreset {
         id: "forest",
@@ -203,8 +217,8 @@ impl DerivedPalette {
     ) -> Self {
         let is_light = primary.relative_luminance() >= 0.34;
         let (ph, ps, pl) = primary.hsl();
-        let accent_ink = if accent.relative_luminance() > 0.48 {
-            RgbColor::new(15, 16, 20)
+        let accent_ink = if accent.relative_luminance() > 0.32 {
+            RgbColor::new(11, 11, 13)
         } else {
             RgbColor::new(255, 255, 255)
         };
@@ -218,8 +232,8 @@ impl DerivedPalette {
             };
             RgbColor::from_hsl(ah + 32.0, (asat * 0.82).max(0.32), l)
         });
-        let secondary_accent_ink = if resolved_secondary.relative_luminance() > 0.48 {
-            RgbColor::new(15, 16, 20)
+        let secondary_accent_ink = if resolved_secondary.relative_luminance() > 0.36 {
+            RgbColor::new(11, 11, 13)
         } else {
             RgbColor::new(255, 255, 255)
         };
@@ -308,10 +322,10 @@ impl DerivedPalette {
     /// Generates an inline CSS custom-property block applied to `.app-root`.
     #[must_use]
     pub fn to_inline_style(self) -> String {
-        let sep_alpha = if self.is_light { 0.09 } else { 0.085 };
-        let hover_alpha = if self.is_light { 0.045 } else { 0.06 };
-        let active_alpha = if self.is_light { 0.085 } else { 0.115 };
-        let glass_alpha = if self.is_light { 0.78 } else { 0.74 };
+        let sep_alpha = if self.is_light { 0.06 } else { 0.045 };
+        let hover_alpha = if self.is_light { 0.045 } else { 0.065 };
+        let active_alpha = if self.is_light { 0.085 } else { 0.12 };
+        let glass_alpha = if self.is_light { 0.84 } else { 0.86 };
         let (ch, cs, cl) = self.canvas.hsl();
         let canvas_deep = if self.is_light {
             RgbColor::from_hsl(ch, (cs * 0.85).min(0.32), (cl - 0.045).max(0.84))
@@ -319,15 +333,11 @@ impl DerivedPalette {
             RgbColor::from_hsl(ch, (cs * 0.80).min(0.36), (cl - 0.032).max(0.025))
         };
         let sidebar_glass = if self.is_light {
-            self.surface.rgba_css(0.72)
+            self.surface.rgba_css(0.82)
         } else {
-            self.surface.rgba_css(0.68)
+            self.surface.rgba_css(0.84)
         };
-        let glass_highlight = if self.is_light {
-            "rgba(255, 255, 255, 0.72)"
-        } else {
-            "rgba(255, 255, 255, 0.09)"
-        };
+        let glass_highlight = "transparent";
         let card_shadow = if self.is_light {
             "0 2px 10px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04)"
         } else {
@@ -339,7 +349,7 @@ impl DerivedPalette {
             "0 28px 72px rgba(0, 0, 0, 0.62)"
         };
         format!(
-            "--canvas:{};--canvas-deep:{};--surface:{};--surface2:{};--ink:{};--secondary-ink:{};--muted-ink:{};--accent:{};--accent-ink:{};--secondary-accent:{};--secondary-accent-ink:{};--incoming-bubble:{};--incoming-ink:{};--separator:{};--hover-bg:{};--active-bg:{};--glass-bg:{};--sidebar-glass:{};--glass-border:{};--glass-highlight:{};--card-shadow:{};--modal-shadow:{};--mimo-body:{};--mimo-eye:{};",
+            "--canvas:{};--canvas-deep:{};--surface:{};--surface2:{};--ink:{};--secondary-ink:{};--muted-ink:{};--accent:{};--accent-ink:{};--secondary-accent:{};--secondary-accent-ink:{};--incoming-bubble:{};--incoming-ink:{};--separator:{};--hover-bg:{};--active-bg:{};--glass-bg:{};--sidebar-glass:{};--glass-border:transparent;--glass-highlight:{};--card-shadow:{};--modal-shadow:{};--mimo-body:{};--mimo-eye:{};",
             self.canvas.hex_string(),
             canvas_deep.hex_string(),
             self.surface.hex_string(),
@@ -358,7 +368,6 @@ impl DerivedPalette {
             self.ink.rgba_css(active_alpha),
             self.surface.rgba_css(glass_alpha),
             sidebar_glass,
-            self.ink.rgba_css(sep_alpha + 0.03),
             glass_highlight,
             card_shadow,
             modal_shadow,
@@ -577,6 +586,18 @@ mod tests {
         assert_eq!(light.canvas.hex_string(), "#FAF7F2");
         assert_eq!(light.accent.hex_string(), "#D64860");
         assert!(light.ink.relative_luminance() < 0.05);
+
+        let netflix = DerivedPalette::from_preset_id("netflix");
+        assert!(!netflix.is_light);
+        assert_eq!(netflix.canvas.hex_string(), "#141414");
+        assert_eq!(netflix.accent.hex_string(), "#E50914");
+        assert_eq!(netflix.accent_ink.hex_string(), "#FFFFFF");
+
+        let spotify = DerivedPalette::from_preset_id("spotify");
+        assert!(!spotify.is_light);
+        assert_eq!(spotify.canvas.hex_string(), "#121212");
+        assert_eq!(spotify.accent.hex_string(), "#1DB954");
+        assert_eq!(spotify.accent_ink.hex_string(), "#0B0B0D");
     }
 
     #[test]

@@ -239,29 +239,29 @@ struct MapLayerPickerSheet: View {
                                     .foregroundStyle(theme.accent)
                             }
 
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    ForEach(SolarPreviewMode.allCases) { mode in
-                                        let sel = weatherStore.solarOverride == mode
-                                        Button {
-                                            Haptics.selection()
-                                            withAnimation(.easeOut(duration: 0.2)) {
-                                                weatherStore.solarOverride = mode
-                                            }
-                                        } label: {
-                                            HStack(spacing: 4) {
-                                                Image(systemName: mode.systemImage)
-                                                    .font(.system(size: 11, weight: .semibold))
-                                                Text(mode.title)
-                                                    .font(.system(size: 12, weight: .semibold))
-                                            }
-                                            .foregroundStyle(sel ? theme.accentInk : theme.ink)
-                                            .padding(.horizontal, 11)
-                                            .padding(.vertical, 7)
-                                            .background(sel ? theme.accent : theme.surface2, in: Capsule())
+                            HStack(spacing: 6) {
+                                ForEach(SolarPreviewMode.allCases) { mode in
+                                    let sel = weatherStore.solarOverride == mode
+                                    Button {
+                                        Haptics.selection()
+                                        withAnimation(.easeOut(duration: 0.2)) {
+                                            weatherStore.solarOverride = mode
                                         }
-                                        .buttonStyle(.plain)
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: mode.systemImage)
+                                                .font(.system(size: 11, weight: .semibold))
+                                            Text(mode.title)
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                                .lineLimit(1)
+                                                .minimumScaleFactor(0.82)
+                                        }
+                                        .foregroundStyle(sel ? theme.accentInk : theme.ink)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 7)
+                                        .background(sel ? theme.accent : theme.surface2, in: Capsule())
                                     }
+                                    .buttonStyle(.plain)
                                 }
                             }
                         }

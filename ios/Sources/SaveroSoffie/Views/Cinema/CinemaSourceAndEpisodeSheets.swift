@@ -93,22 +93,18 @@ struct CinemaSourcePickerSheet: View {
             if isSupported && provider == .vidsrcSh && isSelected { vidSrcMirrorSelector }
         }
         .padding(12)
-        .background(theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(isSelected ? theme.accent : theme.separator.opacity(0.6), lineWidth: isSelected ? 1.0 : 0.5)
-        )
+        .background(isSelected ? theme.accent.opacity(0.10) : theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var embedWaveSelector: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(AppStrings.t("Backend EmbedWave", en: "EmbedWave Backend"))
+            Text(AppStrings.t("Jalur Server 4", en: "Server 4 Route"))
                 .font(.system(size: 11.5, weight: .medium)).foregroundStyle(theme.secondaryInk)
             HStack(spacing: 8) {
-                ForEach(EmbedWaveServer.allCases) { srv in
+                ForEach(Array(EmbedWaveServer.allCases.enumerated()), id: \.element.id) { idx, srv in
                     let active = cinema.embedWaveServer == srv
                     Button { Haptics.selection(); cinema.switchProvider(.embedwave, waveServer: srv); dismiss() } label: {
-                        Text(srv.label).font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                        Text("Jalur \(idx + 1)").font(.system(size: 11.5, weight: active ? .semibold : .medium))
                             .foregroundStyle(active ? theme.accentInk : theme.ink)
                             .padding(.horizontal, 10).frame(height: 28)
                             .background(active ? theme.accent : theme.surface2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -121,14 +117,14 @@ struct CinemaSourcePickerSheet: View {
 
     private var vidSrcMirrorSelector: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(AppStrings.t("Mirror Resmi VidSrc.sh", en: "Official VidSrc.sh Mirrors"))
+            Text(AppStrings.t("Mirror Server 6", en: "Server 6 Mirrors"))
                 .font(.system(size: 11.5, weight: .medium)).foregroundStyle(theme.secondaryInk)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach(Array(EmbedProviderRegistry.vidSrcShHosts.enumerated()), id: \.offset) { idx, host in
+                    ForEach(Array(EmbedProviderRegistry.vidSrcShHosts.enumerated()), id: \.offset) { idx, _ in
                         let active = cinema.vidSrcMirrorIndex == idx
                         Button { Haptics.selection(); cinema.switchProvider(.vidsrcSh, mirrorIndex: idx); dismiss() } label: {
-                            Text("#\(idx + 1) \(host)").font(.system(size: 11.5, weight: active ? .semibold : .medium).monospacedDigit())
+                            Text("Mirror #\(idx + 1)").font(.system(size: 11.5, weight: active ? .semibold : .medium).monospacedDigit())
                                 .foregroundStyle(active ? theme.accentInk : theme.ink)
                                 .padding(.horizontal, 10).frame(height: 28)
                                 .background(active ? theme.accent : theme.surface2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))

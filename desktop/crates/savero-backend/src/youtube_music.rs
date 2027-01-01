@@ -293,6 +293,7 @@ impl YouTubeMusicClient {
 /// Spawns the local loopback HTTP server serving:
 /// - `GET /audio/{video_id}`: CORS-free proxied YouTube Music audio with Range seeking
 /// - `GET /asset/{path}`: Local bundled chibis, platform logos, and `livekit-client.umd.min.js`
+/// - `POST/GET /hls/*`: Tier 3 canary-verified parallel HLS segment prefetcher & RAM cache
 pub async fn spawn_local_media_server(
     ytm: YouTubeMusicClient,
     assets_root: PathBuf,
@@ -302,6 +303,7 @@ pub async fn spawn_local_media_server(
     let http = crate::http_pool::shared_http_client();
     let asset_cache: Arc<RwLock<HashMap<String, Arc<[u8]>>>> =
         Arc::new(RwLock::new(HashMap::new()));
+    let hls_prefetch = crate::hls_prefetch::HlsPrefetcher::new();
 
     tokio::spawn(async move {
         loop {
@@ -313,13 +315,126 @@ pub async fn spawn_local_media_server(
             let http = http.clone();
             let assets = assets_root.clone();
             let cache = asset_cache.clone();
+            let hls = hls_prefetch.clone();
             tokio::spawn(async move {
-                let _ = handle_local_http(&mut stream, &ytm, &http, &assets, &cache).await;
+                let _ = handle_local_http(&mut stream, &ytm, &http, &assets, &cache, &hls).await;
             });
         }
     });
 
     Ok(port)
+}
+
+struct ParsedLocalHttpRequest {
+    method: String,
+    path_raw: String,
+    range_header: Option<String>,
+    req_headers_header: Option<String>,
+    body: Vec<u8>,
+}
+
+async fn read_local_http_request(
+    stream: &mut tokio::net::TcpStream,
+) -> BackendResult<Option<ParsedLocalHttpRequest>> {
+    const MAX_HEADER_BYTES: usize = 16 * 1024;
+    const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+
+    let mut raw = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 4096];
+    let header_end = loop {
+        let n = stream.read(&mut chunk).await?;
+        if n == 0 {
+            if raw.is_empty() {
+                return Ok(None);
+            }
+            break raw.len();
+        }
+        raw.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+        if raw.len() >= MAX_HEADER_BYTES {
+            break raw.len();
+        }
+    };
+
+    let header_text = String::from_utf8_lossy(&raw[..header_end]);
+    let mut lines = header_text.lines();
+    let first = lines.next().unwrap_or_default();
+    let mut parts = first.split_whitespace();
+    let method = parts.next().unwrap_or("GET").to_ascii_uppercase();
+    let path_raw = parts.next().unwrap_or("/").to_owned();
+
+    let mut range_header: Option<String> = None;
+    let mut req_headers_header: Option<String> = None;
+    let mut content_length: usize = 0;
+
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim();
+            let val = v.trim();
+            if key.eq_ignore_ascii_case("range") {
+                range_header = Some(val.to_owned());
+            } else if key.eq_ignore_ascii_case("access-control-request-headers") {
+                req_headers_header = Some(val.to_owned());
+            } else if key.eq_ignore_ascii_case("content-length")
+                && let Ok(cl) = val.parse::<usize>()
+            {
+                content_length = cl.min(MAX_BODY_BYTES);
+            }
+        }
+    }
+
+    let mut body = if header_end < raw.len() {
+        raw[header_end..].to_vec()
+    } else {
+        Vec::new()
+    };
+
+    while body.len() < content_length {
+        let remaining = content_length - body.len();
+        let to_read = remaining.min(chunk.len());
+        let n = stream.read(&mut chunk[..to_read]).await?;
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&chunk[..n]);
+    }
+    if body.len() > content_length && content_length > 0 {
+        body.truncate(content_length);
+    }
+
+    Ok(Some(ParsedLocalHttpRequest {
+        method,
+        path_raw,
+        range_header,
+        req_headers_header,
+        body,
+    }))
+}
+
+fn parse_query_u64(query: &str, key: &str) -> Option<u64> {
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=')
+            && k == key
+        {
+            return v.parse::<u64>().ok();
+        }
+    }
+    None
+}
+
+async fn write_local_json(
+    stream: &mut tokio::net::TcpStream,
+    status: &str,
+    json: &str,
+) {
+    let hdr = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Expose-Headers: X-Savero-Cache, X-Savero-Fallback\r\nConnection: close\r\n\r\n",
+        json.len()
+    );
+    let _ = stream.write_all(hdr.as_bytes()).await;
+    let _ = stream.write_all(json.as_bytes()).await;
 }
 
 async fn handle_local_http(
@@ -328,25 +443,228 @@ async fn handle_local_http(
     http: &Client,
     assets_root: &Path,
     asset_cache: &RwLock<HashMap<String, Arc<[u8]>>>,
+    hls_prefetch: &crate::hls_prefetch::HlsPrefetcher,
 ) -> BackendResult<()> {
-    let mut buf = vec![0u8; 4096];
-    let n = stream.read(&mut buf).await?;
-    if n == 0 {
+    let Some(req) = read_local_http_request(stream).await? else {
+        return Ok(());
+    };
+    let path_raw = req.path_raw.as_str();
+    let (path_only, query_str) = path_raw.split_once('?').unwrap_or((path_raw, ""));
+    let range_header = req.range_header;
+
+    if req.method == "OPTIONS" {
+        let allow_hdrs = req
+            .req_headers_header
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Content-Type, Range");
+        let resp = format!(
+            "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: {allow_hdrs}\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 86400\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        let _ = stream.write_all(resp.as_bytes()).await;
         return Ok(());
     }
-    let req_text = String::from_utf8_lossy(&buf[..n]);
-    let mut lines = req_text.lines();
-    let first = lines.next().unwrap_or_default();
-    let path_raw = first.split_whitespace().nth(1).unwrap_or("/");
-    let path_only = path_raw.split('?').next().unwrap_or("/");
 
-    let mut range_header: Option<String> = None;
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':')
-            && k.trim().eq_ignore_ascii_case("range")
-        {
-            range_header = Some(v.trim().to_owned());
+    if path_only == "/hls/register" && req.method == "POST" {
+        match serde_json::from_slice::<crate::hls_prefetch::RegisterPlaylistRequest>(&req.body) {
+            Ok(payload) => match hls_prefetch.register_playlist(payload).await {
+                Ok(res) => {
+                    let body = serde_json::to_string(&res).unwrap_or_else(|_| "{}".to_owned());
+                    write_local_json(stream, "200 OK", &body).await;
+                }
+                Err(msg) => {
+                    let body = serde_json::json!({ "error": msg }).to_string();
+                    write_local_json(stream, "400 Bad Request", &body).await;
+                }
+            },
+            Err(_) => {
+                write_local_json(stream, "400 Bad Request", r#"{"error":"invalid json"}"#).await;
+            }
         }
+        return Ok(());
+    }
+
+    if path_only == "/hls/status" && req.method == "GET" {
+        let sid = parse_query_u64(query_str, "sid").unwrap_or(0);
+        let st = hls_prefetch.session_status(sid).await;
+        let body = serde_json::to_string(&st).unwrap_or_else(|_| "{}".to_owned());
+        write_local_json(stream, "200 OK", &body).await;
+        return Ok(());
+    }
+
+    if path_only == "/hls/seg" && req.method == "GET" {
+        let sid = parse_query_u64(query_str, "sid").unwrap_or(0);
+        let idx = parse_query_u64(query_str, "idx").unwrap_or(u64::MAX) as usize;
+        match hls_prefetch.get_segment(sid, idx).await {
+            Ok(seg) => {
+                let hdr = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: private, max-age=120\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Expose-Headers: Content-Length, X-Savero-Cache\r\nX-Savero-Cache: {}\r\nConnection: close\r\n\r\n",
+                    seg.content_type,
+                    seg.bytes.len(),
+                    seg.cache_state
+                );
+                let _ = stream.write_all(hdr.as_bytes()).await;
+                let _ = stream.write_all(&seg.bytes).await;
+            }
+            Err(_) => {
+                let hdr = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Private-Network: true\r\nAccess-Control-Expose-Headers: X-Savero-Fallback\r\nX-Savero-Fallback: 1\r\nConnection: close\r\n\r\n";
+                let _ = stream.write_all(hdr.as_bytes()).await;
+            }
+        }
+        return Ok(());
+    }
+
+    if path_only == "/hls/prewarm" && req.method == "POST" {
+        match serde_json::from_slice::<crate::hls_prefetch::PrewarmRequest>(&req.body) {
+            Ok(payload) => {
+                let scheduled = hls_prefetch.prewarm_segments(payload).await;
+                let body = serde_json::json!({ "scheduled": scheduled }).to_string();
+                write_local_json(stream, "200 OK", &body).await;
+            }
+            Err(_) => {
+                write_local_json(stream, "400 Bad Request", r#"{"error":"invalid json"}"#).await;
+            }
+        }
+        return Ok(());
+    }
+
+    if path_only == "/hls/clear" && req.method == "POST" {
+        hls_prefetch.clear().await;
+        write_local_json(stream, "200 OK", r#"{"cleared":true}"#).await;
+        return Ok(());
+    }
+
+    if path_only == "/yt-trailer-pool" {
+        let html = r#"<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="preconnect" href="https://www.youtube-nocookie.com" crossorigin>
+<link rel="preconnect" href="https://www.youtube.com" crossorigin>
+<link rel="preconnect" href="https://i.ytimg.com" crossorigin>
+<link rel="preconnect" href="https://s.ytimg.com" crossorigin>
+<style>
+html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent;}
+#yt-wrap,#yt-fallback{position:fixed;inset:0;width:100%;height:100%;border:0;pointer-events:none;opacity:0;transition:opacity 320ms cubic-bezier(0.22,1,0.36,1);}
+#yt-wrap.ready,#yt-fallback.ready{opacity:1;}
+#yt-wrap iframe{width:100%;height:100%;border:0;pointer-events:none;}
+</style></head><body>
+<div id="yt-wrap"><div id="yt-player"></div></div>
+<iframe id="yt-fallback" style="display:none;" referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media"></iframe>
+<script>
+var player=null,apiReady=false,currentVid='',pendingLoad=null,revealedVid='',fbTimer=null,usingFallback=false;
+var wrap=document.getElementById('yt-wrap'),fb=document.getElementById('yt-fallback');
+function notifyReady(vid){
+  if(!vid||vid!==currentVid||revealedVid===vid)return;
+  revealedVid=vid;
+  if(fbTimer){clearTimeout(fbTimer);fbTimer=null;}
+  if(usingFallback){fb.classList.add('ready');}else{wrap.classList.add('ready');}
+  try{window.parent.postMessage({__saveroTrailerReady:true,vid:vid},'*');}catch(_){}
+}
+function hideStage(){
+  revealedVid='';
+  wrap.classList.remove('ready');
+  fb.classList.remove('ready');
+}
+function armFallback(vid,muted,start){
+  if(fbTimer){clearTimeout(fbTimer);fbTimer=null;}
+  fbTimer=setTimeout(function(){
+    if(!vid||vid!==currentVid||revealedVid===vid)return;
+    usingFallback=true;
+    wrap.style.display='none';
+    fb.style.display='block';
+    fb.classList.remove('ready');
+    var m=muted?1:0,s=Math.max(0,start|0);
+    fb.src='https://www.youtube-nocookie.com/embed/'+encodeURIComponent(vid)+'?autoplay=1&mute='+m+'&controls=0&modestbranding=1&rel=0&iv_load_policy=3&loop=1&playlist='+encodeURIComponent(vid)+'&playsinline=1&disablekb=1&fs=0&cc_load_policy=0&enablejsapi=1&start='+s;
+  },1850);
+}
+function loadNow(req){
+  if(!req||!req.vid)return;
+  var vid=String(req.vid).replace(/[^A-Za-z0-9_-]/g,'').slice(0,20);
+  if(!vid)return;
+  var muted=req.muted!==false;
+  var start=Math.max(0,req.start|0);
+  if(currentVid===vid&&revealedVid===vid&&!usingFallback){
+    try{
+      if(player){
+        if(muted)player.mute();else player.unMute();
+        player.playVideo();
+      }
+    }catch(_){}
+    try{window.parent.postMessage({__saveroTrailerReady:true,vid:vid},'*');}catch(_){}
+    return;
+  }
+  currentVid=vid;
+  hideStage();
+  if(player&&apiReady){
+    usingFallback=false;
+    fb.style.display='none';
+    fb.src='about:blank';
+    wrap.style.display='block';
+    try{
+      if(muted)player.mute();else player.unMute();
+      player.loadVideoById({videoId:vid,startSeconds:start});
+      armFallback(vid,muted,start);
+      return;
+    }catch(_){}
+  }
+  pendingLoad={vid:vid,muted:muted,start:start};
+  armFallback(vid,muted,start);
+}
+window.onYouTubeIframeAPIReady=function(){
+  try{
+    player=new YT.Player('yt-player',{
+      host:'https://www.youtube-nocookie.com',
+      width:'100%',
+      height:'100%',
+      playerVars:{autoplay:0,mute:1,controls:0,modestbranding:1,rel:0,iv_load_policy:3,playsinline:1,disablekb:1,fs:0,cc_load_policy:0,enablejsapi:1,origin:location.origin},
+      events:{
+        onReady:function(){
+          apiReady=true;
+          if(pendingLoad){var r=pendingLoad;pendingLoad=null;loadNow(r);}
+        },
+        onStateChange:function(ev){
+          if(ev.data===1&&currentVid){notifyReady(currentVid);}
+          else if(ev.data===0&&currentVid&&player){try{player.seekTo(0,true);player.playVideo();}catch(_){}}
+        },
+        onError:function(){
+          if(currentVid&&!usingFallback){armFallback(currentVid,true,0);}
+        }
+      }
+    });
+  }catch(_){}
+};
+(function(){var s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';s.async=true;document.head.appendChild(s);})();
+window.addEventListener('message',function(e){
+  var d=e.data;if(!d)return;
+  if(d.__saveroYtPlaying){if(currentVid)notifyReady(currentVid);return;}
+  if(d.saveroYtLoad){loadNow(d.saveroYtLoad);return;}
+  if(d.saveroYt==='stopVideo'){
+    currentVid='';pendingLoad=null;if(fbTimer){clearTimeout(fbTimer);fbTimer=null;}
+    hideStage();
+    try{if(player&&apiReady){player.mute();player.stopVideo();}}catch(_){}
+    if(usingFallback){fb.src='about:blank';fb.style.display='none';wrap.style.display='block';usingFallback=false;}
+    return;
+  }
+  if(d.saveroYt==='mute'||d.saveroYt==='unMute'||d.saveroYt==='pauseVideo'||d.saveroYt==='playVideo'){
+    if(usingFallback&&fb.contentWindow){
+      try{fb.contentWindow.postMessage(JSON.stringify({event:'command',func:d.saveroYt,args:[]}),'*');}catch(_){}
+      try{fb.contentWindow.postMessage({__saveroYtCmd:d.saveroYt},'*');}catch(_){}
+    }else if(player&&apiReady){
+      try{
+        if(d.saveroYt==='mute')player.mute();
+        else if(d.saveroYt==='unMute'){player.unMute();player.setVolume(85);}
+        else if(d.saveroYt==='pauseVideo')player.pauseVideo();
+        else if(d.saveroYt==='playVideo')player.playVideo();
+      }catch(_){}
+    }
+  }
+});
+</script></body></html>"#;
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+            html.len()
+        );
+        let _ = stream.write_all(header.as_bytes()).await;
+        let _ = stream.write_all(html.as_bytes()).await;
+        return Ok(());
     }
 
     if let Some(vid_raw) = path_only.strip_prefix("/yt-trailer/") {
@@ -375,7 +693,7 @@ async fn handle_local_http(
             }
         }
         let html = format!(
-            "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"strict-origin-when-cross-origin\"><style>html,body{{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent;}}#yt{{position:fixed;inset:0;width:100%;height:100%;border:0;pointer-events:none;opacity:0;transition:opacity 380ms cubic-bezier(0.22,1,0.36,1);}}#yt.ready{{opacity:1;}}</style></head><body><iframe id=\"yt\" src=\"https://www.youtube.com/embed/{vid}?autoplay=1&mute={muted}&controls=0&modestbranding=1&rel=0&iv_load_policy=3&loop=1&playlist={vid}&playsinline=1&disablekb=1&fs=0&cc_load_policy=0&enablejsapi=1&start={start}\" referrerpolicy=\"strict-origin-when-cross-origin\" allow=\"autoplay; encrypted-media\"></iframe><script>var f=document.getElementById('yt'),revealed=false;function reveal(){{if(revealed)return;revealed=true;f.classList.add('ready');try{{window.parent.postMessage({{__saveroTrailerReady:true,vid:'{vid}'}},'*');}}catch(_){{}}}}window.addEventListener('message',function(e){{var d=e.data;if(!d)return;if(d.__saveroYtPlaying){{reveal();return;}}if(!f.contentWindow)return;if(d.saveroYt==='mute'||d.saveroYt==='unMute'||d.saveroYt==='pauseVideo'||d.saveroYt==='playVideo'){{try{{f.contentWindow.postMessage(JSON.stringify({{event:'command',func:d.saveroYt,args:[]}}),'*');}}catch(_){{}}try{{f.contentWindow.postMessage({{__saveroYtCmd:d.saveroYt}},'*');}}catch(_){{}}}}}});f.addEventListener('load',function(){{setTimeout(function(){{if(!revealed)reveal();}},2600);}});</script></body></html>"
+            "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"strict-origin-when-cross-origin\"><link rel=\"preconnect\" href=\"https://www.youtube-nocookie.com\" crossorigin><link rel=\"preconnect\" href=\"https://i.ytimg.com\" crossorigin><style>html,body{{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent;}}#yt{{position:fixed;inset:0;width:100%;height:100%;border:0;pointer-events:none;opacity:0;transition:opacity 360ms cubic-bezier(0.22,1,0.36,1);}}#yt.ready{{opacity:1;}}</style></head><body><iframe id=\"yt\" src=\"https://www.youtube-nocookie.com/embed/{vid}?autoplay=1&mute={muted}&controls=0&modestbranding=1&rel=0&iv_load_policy=3&loop=1&playlist={vid}&playsinline=1&disablekb=1&fs=0&cc_load_policy=0&enablejsapi=1&start={start}\" referrerpolicy=\"strict-origin-when-cross-origin\" allow=\"autoplay; encrypted-media\"></iframe><script>var f=document.getElementById('yt'),revealed=false;function reveal(){{if(revealed)return;revealed=true;f.classList.add('ready');try{{window.parent.postMessage({{__saveroTrailerReady:true,vid:'{vid}'}},'*');}}catch(_){{}}}}window.addEventListener('message',function(e){{var d=e.data;if(!d)return;if(d.__saveroYtPlaying){{reveal();return;}}if(!f.contentWindow)return;if(d.saveroYt==='mute'||d.saveroYt==='unMute'||d.saveroYt==='pauseVideo'||d.saveroYt==='playVideo'){{try{{f.contentWindow.postMessage(JSON.stringify({{event:'command',func:d.saveroYt,args:[]}}),'*');}}catch(_){{}}try{{f.contentWindow.postMessage({{__saveroYtCmd:d.saveroYt}},'*');}}catch(_){{}}}}}});</script></body></html>"
         );
         let header = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
@@ -411,7 +729,7 @@ async fn handle_local_http(
                     }
                     Some(arc)
                 }
-                Err(_) => None,
+                Err(_) => embedded_platform_asset(clean_rel).map(Arc::from),
             }
         };
         if let Some(bytes) = bytes_opt {
@@ -493,6 +811,51 @@ async fn handle_local_http(
         .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
         .await;
     Ok(())
+}
+
+fn embedded_platform_asset(rel: &str) -> Option<&'static [u8]> {
+    match rel {
+        "platforms/platform-netflix.svg" => Some(include_bytes!(
+            "../../../assets/platforms/platform-netflix.svg"
+        )),
+        "platforms/platform-crunchyroll.svg" => Some(include_bytes!(
+            "../../../assets/platforms/platform-crunchyroll.svg"
+        )),
+        "platforms/platform-prime.png" => Some(include_bytes!(
+            "../../../assets/platforms/platform-prime.png"
+        )),
+        "platforms/platform-disney-dark.png" => Some(include_bytes!(
+            "../../../assets/platforms/platform-disney-dark.png"
+        )),
+        "platforms/platform-disney-light.png" => Some(include_bytes!(
+            "../../../assets/platforms/platform-disney-light.png"
+        )),
+        "platforms/platform-appletv-tpl.png" => Some(include_bytes!(
+            "../../../assets/platforms/platform-appletv-tpl.png"
+        )),
+        "platforms/platform-max-tpl.png" => Some(include_bytes!(
+            "../../../assets/platforms/platform-max-tpl.png"
+        )),
+        "platforms/platform-viu.png" => {
+            Some(include_bytes!("../../../assets/platforms/platform-viu.png"))
+        }
+        "themes/hogwarts/classic.svg" => Some(include_bytes!(
+            "../../../assets/themes/hogwarts/classic.svg"
+        )),
+        "themes/hogwarts/gryffindor.svg" => Some(include_bytes!(
+            "../../../assets/themes/hogwarts/gryffindor.svg"
+        )),
+        "themes/hogwarts/slytherin.svg" => Some(include_bytes!(
+            "../../../assets/themes/hogwarts/slytherin.svg"
+        )),
+        "themes/hogwarts/ravenclaw.svg" => Some(include_bytes!(
+            "../../../assets/themes/hogwarts/ravenclaw.svg"
+        )),
+        "themes/hogwarts/hufflepuff.svg" => Some(include_bytes!(
+            "../../../assets/themes/hogwarts/hufflepuff.svg"
+        )),
+        _ => None,
+    }
 }
 
 fn guess_mime(path: &str) -> &'static str {

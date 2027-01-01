@@ -4,6 +4,7 @@
 //! Strictly zero emoji icons in UI chrome (`unslop` + `impeccable` craft floor + Apple HIG).
 
 use dioxus::prelude::*;
+use savero_core::show_theme::HogwartsHouse;
 
 #[component]
 pub fn SvgIcon(
@@ -20,7 +21,7 @@ pub fn SvgIcon(
             view_box: "0 0 24 24",
             fill: "{fill}",
             stroke: "{color}",
-            stroke_width: "1.6",
+            stroke_width: "1.5",
             stroke_linecap: "round",
             stroke_linejoin: "round",
             style: "flex-shrink:0;",
@@ -84,11 +85,12 @@ pub const ICON_HOME: &str = r#"<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 
 pub const ICON_CLOCK: &str =
     r#"<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>"#;
 pub const ICON_LIST: &str = r#"<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>"#;
+pub const ICON_BOOKMARK: &str =
+    r#"<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>"#;
 pub const ICON_LYRICS: &str = r#"<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/>"#;
 pub const ICON_INFO: &str = r#"<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>"#;
 pub const ICON_SLASH: &str =
     r#"<rect x="3" y="3" width="18" height="18" rx="3"/><line x1="15" y1="8" x2="9" y2="16"/>"#;
-pub const ICON_SERVER: &str = r#"<rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/>"#;
 pub const ICON_STAR: &str = r#"<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>"#;
 pub const ICON_CLOUD_CHECK: &str = r#"<path d="M20 16.58A5 5 0 0 0 18 7h-1.26A8 8 0 1 0 4 15.25"/><polyline points="9 15 11.5 17.5 16 12.5"/>"#;
 pub const ICON_PALETTE: &str = r#"<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>"#;
@@ -106,8 +108,6 @@ pub const ICON_COMPRESS: &str = r#"<polyline points="4 14 10 14 10 20"/><polylin
 pub const ICON_SEEK_BACK_10: &str = r#"<path d="M4.5 11.5A8 8 0 1 0 7 5.7L4 8.5"/><polyline points="4 4 4 8.5 8.5 8.5"/><text x="12" y="15.2" text-anchor="middle" fill="currentColor" stroke="none" font-size="7.4" font-weight="700" font-family="Segoe UI, sans-serif">10</text>"#;
 pub const ICON_SEEK_FWD_10: &str = r#"<path d="M19.5 11.5A8 8 0 1 1 17 5.7L20 8.5"/><polyline points="20 4 20 8.5 15.5 8.5"/><text x="12" y="15.2" text-anchor="middle" fill="currentColor" stroke="none" font-size="7.4" font-weight="700" font-family="Segoe UI, sans-serif">10</text>"#;
 pub const ICON_SPEED: &str = r#"<path d="M12 21a9 9 0 1 0-9-9"/><path d="M12 12l4-4"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><path d="M5.6 18.4l2.1-2.1"/>"#;
-pub const ICON_FIT_CONTAIN: &str = r#"<rect x="3" y="5" width="18" height="14" rx="2"/><rect x="7" y="8.5" width="10" height="7" rx="1" stroke-dasharray="2 1.5"/>"#;
-pub const ICON_FIT_COVER: &str = r#"<rect x="2.5" y="4.5" width="19" height="15" rx="2"/><polyline points="7 9 7 7 9 7"/><polyline points="17 9 17 7 15 7"/><polyline points="7 15 7 17 9 17"/><polyline points="17 15 17 17 15 17"/>"#;
 pub const ICON_SLIDERS: &str = r#"<line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2" fill="currentColor"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2" fill="currentColor"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="11" cy="18" r="2" fill="currentColor"/>"#;
 pub const ICON_SMILE: &str = r#"<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/>"#;
 pub const ICON_AUDIO_SYNC: &str = r#"<line x1="4" y1="10" x2="4" y2="14"/><line x1="8" y1="6" x2="8" y2="18"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="16" y1="7" x2="16" y2="17"/><line x1="20" y1="10" x2="20" y2="14"/>"#;
@@ -120,44 +120,38 @@ pub const ICON_NETWORK: &str =
     r#"<rect x="2" y="7" width="20" height="14" rx="2"/><polyline points="17 2 12 7 7 2"/>"#;
 pub const ICON_PERSON: &str =
     r#"<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>"#;
-
-/// Morphing Fit (contain) ↔ Fill (cover) icon with crisp Gravi spring transition.
-#[component]
-pub fn MorphFitModeSvg(is_cover: bool, #[props(default = 16)] size: u32) -> Element {
-    let cls = if is_cover {
-        "morph-pp is-playing"
-    } else {
-        "morph-pp"
-    };
-    rsx! {
-        span { class: "{cls}", style: "width:{size}px;height:{size}px;",
-            svg {
-                class: "morph-pp-play",
-                width: "{size}",
-                height: "{size}",
-                view_box: "0 0 24 24",
-                fill: "none",
-                stroke: "currentColor",
-                stroke_width: "1.65",
-                stroke_linecap: "round",
-                stroke_linejoin: "round",
-                dangerous_inner_html: "{ICON_FIT_CONTAIN}",
-            }
-            svg {
-                class: "morph-pp-pause",
-                width: "{size}",
-                height: "{size}",
-                view_box: "0 0 24 24",
-                fill: "none",
-                stroke: "currentColor",
-                stroke_width: "1.65",
-                stroke_linecap: "round",
-                stroke_linejoin: "round",
-                dangerous_inner_html: "{ICON_FIT_COVER}",
-            }
-        }
-    }
-}
+pub const ICON_TICKET: &str = r#"<path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2M13 17v2M13 11v2"/>"#;
+pub const ICON_MAP_PIN: &str =
+    r#"<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>"#;
+pub const ICON_EXTERNAL: &str = r#"<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>"#;
+pub const ICON_ARROW_DOWN: &str =
+    r#"<line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>"#;
+pub const ICON_STETHOSCOPE: &str = r#"<path d="M4.8 2.3A.3.3 0 1 0 5 2H4a2 2 0 0 0-2 2v5a6 6 0 0 0 6 6 6 6 0 0 0 6-6V4a2 2 0 0 0-2-2h-1a.2.2 0 1 0 .3.3"/><path d="M8 15v1a6 6 0 0 0 6 6 6 6 0 0 0 6-6v-4"/><circle cx="20" cy="10" r="2"/>"#;
+pub const ICON_COFFEE: &str = r#"<path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/>"#;
+pub const ICON_TAG: &str = r#"<path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"/><path d="M7 7h.01"/>"#;
+pub const ICON_LOCK: &str =
+    r#"<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>"#;
+pub const ICON_EDIT: &str = r#"<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>"#;
+pub const ICON_BED: &str = r#"<path d="M2 4v16"/><path d="M2 8h18a2 2 0 0 1 2 2v10"/><path d="M2 17h20"/><path d="M6 8v9"/>"#;
+pub const ICON_MORE_VERT: &str = r#"<circle cx="12" cy="5" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.4" fill="currentColor" stroke="none"/>"#;
+pub const ICON_PIN: &str = r#"<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>"#;
+pub const ICON_COPY: &str = r#"<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>"#;
+pub const ICON_GRIP: &str = r#"<circle cx="9" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.2" fill="currentColor" stroke="none"/>"#;
+pub const ICON_COMPASS: &str = r#"<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>"#;
+pub const ICON_TUNE: &str = r#"<path d="M12 3v18"/><path d="M5 8v13"/><path d="M19 6v15"/><circle cx="5" cy="6" r="2"/><circle cx="12" cy="14" r="2"/><circle cx="19" cy="10" r="2"/>"#;
+pub const ICON_FILTER: &str = r#"<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>"#;
+pub const ICON_KEYBOARD: &str = r#"<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M8 16h8"/>"#;
+pub const ICON_DATABASE: &str = r#"<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>"#;
+pub const ICON_CROWN: &str = r#"<path d="m2 18 2-11 5 5 3-7 3 7 5-5 2 11Z"/><path d="M4 21h16"/>"#;
+pub const ICON_AWARD: &str = r#"<circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/>"#;
+pub const ICON_SETTINGS_GEAR: &str = r#"<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>"#;
+pub const ICON_CHECK_CIRCLE: &str = r#"<circle cx="12" cy="12" r="9"/><polyline points="9 12 11 14 15 10"/>"#;
+pub const ICON_ALERT_CIRCLE: &str = r#"<circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>"#;
+pub const ICON_LAYERS: &str = r#"<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>"#;
+/// Authentic Netflix-style stacked Episodes icon (front episode frame + layered stack behind).
+pub const ICON_EPISODES_STACK: &str = r#"<rect x="2.5" y="7.5" width="14.5" height="12" rx="2"/><path d="M6.5 4.5h12.5a2 2 0 0 1 2 2v9"/><path d="M9.5 1.8h10a2 2 0 0 1 2 2v7.5"/><polygon points="8.2 11.1 12.6 13.5 8.2 15.9 8.2 11.1" fill="currentColor" stroke="none"/>"#;
+/// Crisp Server Switcher icon for top-right player corner (dual server nodes + switch indicator).
+pub const ICON_SERVER_NODES: &str = r#"<rect x="3" y="4" width="18" height="6" rx="1.8"/><rect x="3" y="14" width="18" height="6" rx="1.8"/><circle cx="7" cy="7" r="1" fill="currentColor" stroke="none"/><circle cx="7" cy="17" r="1" fill="currentColor" stroke="none"/><line x1="11.5" y1="7" x2="17" y2="7"/><line x1="11.5" y1="17" x2="17" y2="17"/>"#;
 
 /// Morphing Fullscreen ↔ Exit-Fullscreen icon with smooth Gravi spring transition.
 #[component]
@@ -176,7 +170,7 @@ pub fn MorphFullscreenSvg(is_fullscreen: bool, #[props(default = 15)] size: u32)
                 view_box: "0 0 24 24",
                 fill: "none",
                 stroke: "currentColor",
-                stroke_width: "1.8",
+                stroke_width: "1.5",
                 stroke_linecap: "round",
                 stroke_linejoin: "round",
                 dangerous_inner_html: "{ICON_FULLSCREEN}",
@@ -188,7 +182,7 @@ pub fn MorphFullscreenSvg(is_fullscreen: bool, #[props(default = 15)] size: u32)
                 view_box: "0 0 24 24",
                 fill: "none",
                 stroke: "currentColor",
-                stroke_width: "1.8",
+                stroke_width: "1.5",
                 stroke_linecap: "round",
                 stroke_linejoin: "round",
                 dangerous_inner_html: "{ICON_EXIT_FULLSCREEN}",
@@ -245,7 +239,7 @@ pub fn MorphPlusCheckSvg(checked: bool, #[props(default = 15)] size: u32) -> Ele
                 view_box: "0 0 24 24",
                 fill: "none",
                 stroke: "currentColor",
-                stroke_width: "2.0",
+                stroke_width: "1.5",
                 stroke_linecap: "round",
                 stroke_linejoin: "round",
                 dangerous_inner_html: "{ICON_PLUS}",
@@ -257,7 +251,7 @@ pub fn MorphPlusCheckSvg(checked: bool, #[props(default = 15)] size: u32) -> Ele
                 view_box: "0 0 24 24",
                 fill: "none",
                 stroke: "currentColor",
-                stroke_width: "2.2",
+                stroke_width: "1.5",
                 stroke_linecap: "round",
                 stroke_linejoin: "round",
                 dangerous_inner_html: "{ICON_CHECK}",
@@ -283,7 +277,7 @@ pub fn MorphVolumeSvg(muted: bool, #[props(default = 15)] size: u32) -> Element 
                 view_box: "0 0 24 24",
                 fill: "none",
                 stroke: "currentColor",
-                stroke_width: "1.8",
+                stroke_width: "1.5",
                 stroke_linecap: "round",
                 stroke_linejoin: "round",
                 dangerous_inner_html: "{ICON_VOLUME}",
@@ -295,7 +289,7 @@ pub fn MorphVolumeSvg(muted: bool, #[props(default = 15)] size: u32) -> Element 
                 view_box: "0 0 24 24",
                 fill: "none",
                 stroke: "currentColor",
-                stroke_width: "1.8",
+                stroke_width: "1.5",
                 stroke_linecap: "round",
                 stroke_linejoin: "round",
                 dangerous_inner_html: "{ICON_VOLUME_MUTE}",
@@ -321,7 +315,7 @@ pub fn MorphThemeSvg(is_light: bool, #[props(default = 16)] size: u32) -> Elemen
                 view_box: "0 0 24 24",
                 fill: "none",
                 stroke: "currentColor",
-                stroke_width: "1.7",
+                stroke_width: "1.5",
                 stroke_linecap: "round",
                 stroke_linejoin: "round",
                 dangerous_inner_html: "{ICON_SUN}",
@@ -333,7 +327,7 @@ pub fn MorphThemeSvg(is_light: bool, #[props(default = 16)] size: u32) -> Elemen
                 view_box: "0 0 24 24",
                 fill: "none",
                 stroke: "currentColor",
-                stroke_width: "1.7",
+                stroke_width: "1.5",
                 stroke_linecap: "round",
                 stroke_linejoin: "round",
                 dangerous_inner_html: "{ICON_MOON}",
@@ -544,7 +538,7 @@ pub fn MorphTheaterSvg(is_theater: bool, #[props(default = 17)] size: u32) -> El
                 view_box: "0 0 24 24",
                 fill: "none",
                 stroke: "currentColor",
-                stroke_width: "1.75",
+                stroke_width: "1.5",
                 stroke_linecap: "round",
                 stroke_linejoin: "round",
                 dangerous_inner_html: "{ICON_THEATER_WIDE}",
@@ -556,98 +550,10 @@ pub fn MorphTheaterSvg(is_theater: bool, #[props(default = 17)] size: u32) -> El
                 view_box: "0 0 24 24",
                 fill: "none",
                 stroke: "currentColor",
-                stroke_width: "1.75",
+                stroke_width: "1.5",
                 stroke_linecap: "round",
                 stroke_linejoin: "round",
                 dangerous_inner_html: "{ICON_THEATER_DEFAULT}",
-            }
-        }
-    }
-}
-
-/// Compact Animated In-HUD AI Sync Ring (live % arc -> morphing animated SVG Checkmark ✓!).
-#[component]
-pub fn AiSyncRingIcon(
-    busy: bool,
-    locked: bool,
-    mismatch: bool,
-    pct: u8,
-    #[props(default = 16)] size: u32,
-) -> Element {
-    let clamped = pct.min(100);
-    let circ = 50.265_f64; // 2 * pi * 8
-    let offset = circ * (1.0 - f64::from(clamped) / 100.0);
-    if locked && !busy && !mismatch {
-        return rsx! {
-            svg {
-                class: "ai-sync-check-svg",
-                width: "{size}",
-                height: "{size}",
-                view_box: "0 0 22 22",
-                fill: "none",
-                circle {
-                    cx: "11",
-                    cy: "11",
-                    r: "8.5",
-                    stroke: "#34C770",
-                    stroke_width: "1.8",
-                    opacity: "0.9",
-                }
-                path {
-                    class: "ai-sync-check-path",
-                    d: "M7.2 11.4 L9.9 14.1 L15.2 8.4",
-                    stroke: "#34C770",
-                    stroke_width: "2.1",
-                    stroke_linecap: "round",
-                    stroke_linejoin: "round",
-                }
-            }
-        };
-    }
-    if mismatch && !busy {
-        return rsx! {
-            svg {
-                width: "{size}",
-                height: "{size}",
-                view_box: "0 0 22 22",
-                fill: "none",
-                circle {
-                    cx: "11",
-                    cy: "11",
-                    r: "8.5",
-                    stroke: "#FFB340",
-                    stroke_width: "1.8",
-                }
-                line { x1: "11", y1: "6.8", x2: "11", y2: "12.2", stroke: "#FFB340", stroke_width: "2.0", stroke_linecap: "round" }
-                circle { cx: "11", cy: "15.2", r: "1.1", fill: "#FFB340" }
-            }
-        };
-    }
-    rsx! {
-        svg {
-            class: if busy { "ai-sync-ring-svg spinning" } else { "ai-sync-ring-svg" },
-            width: "{size}",
-            height: "{size}",
-            view_box: "0 0 22 22",
-            fill: "none",
-            circle {
-                cx: "11",
-                cy: "11",
-                r: "8",
-                stroke: "rgba(255,255,255,0.22)",
-                stroke_width: "2",
-            }
-            circle {
-                class: "ai-sync-ring-arc",
-                cx: "11",
-                cy: "11",
-                r: "8",
-                stroke: "var(--accent)",
-                stroke_width: "2.2",
-                stroke_linecap: "round",
-                stroke_dasharray: "{circ:.2}",
-                stroke_dashoffset: "{offset:.2}",
-                transform: "rotate(-90 11 11)",
             }
         }
     }
@@ -717,6 +623,293 @@ pub fn ChristmasNeonGarlandSvg() -> Element {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Delicate Wizarding Wand icon for toggling the exclusive Harry Potter player theme.
+pub const ICON_WAND: &str = r#"<path d="M15 4V2"/><path d="M15 16v-2"/><path d="M8 9h2"/><path d="M20 9h2"/><path d="M17.8 11.8 19 13"/><path d="M15 9h.01"/><path d="M17.8 6.2 19 5"/><path d="m3 21 9-9"/><path d="M12.2 6.2 11 5"/>"#;
+
+/// Official-style full-color heraldic Hogwarts & 4 Houses vector SVG crests
+/// (bundled locally via `themes/hogwarts/*.svg` + `include_bytes!` fallback -> 0ms offline load!).
+#[component]
+pub fn HogwartsCrestSvg(house: HogwartsHouse, #[props(default = 16)] size: u32) -> Element {
+    let state = use_context::<crate::state::AppState>();
+    let src = state.asset_url(&format!("themes/hogwarts/{}.svg", house.slug()));
+    rsx! {
+        img {
+            class: "hp-crest-img",
+            src: "{src}",
+            alt: "{house.label()}",
+            width: "{size}",
+            height: "{size}",
+            decoding: "async",
+            style: "width:{size}px;height:{size}px;object-fit:contain;flex-shrink:0;display:block;",
+        }
+    }
+}
+
+/// Official-style Rotten Tomatoes Tomatometer SVG badge:
+/// - Certified Fresh (`certified && pct >= 75`): Gold seal ring + vivid red tomato + green leaf + ribbon
+/// - Fresh (`pct >= 60`): Crisp bright red tomato + 5-point green leafy calyx
+/// - Rotten (`pct < 60`): Bright green tomato splat
+#[component]
+pub fn RottenTomatoesSvg(
+    pct: u8,
+    #[props(default = false)] certified: bool,
+    #[props(default = 16)] size: u32,
+) -> Element {
+    let title_txt = if certified && pct >= 75 {
+        format!("Rotten Tomatoes Certified Fresh ({pct}%)")
+    } else if pct >= 60 {
+        format!("Rotten Tomatoes Fresh ({pct}%)")
+    } else {
+        format!("Rotten Tomatoes Rotten ({pct}%)")
+    };
+    if certified && pct >= 75 {
+        rsx! {
+            svg {
+                class: "brand-score-svg rt-svg is-certified",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 32 32",
+                role: "img",
+                "aria-label": "{title_txt}",
+                // Gold Certified Seal Ring
+                circle { cx: "16", cy: "15.5", r: "13.5", fill: "#F9C80E", stroke: "#E14B1A", stroke_width: "1.4" }
+                circle { cx: "16", cy: "15.5", r: "10.3", fill: "#FA320A" }
+                // Tomato sheen highlight
+                ellipse { cx: "12.5", cy: "12.5", rx: "2.3", ry: "1.3", transform: "rotate(-28 12.5 12.5)", fill: "rgba(255,255,255,0.34)" }
+                // Leafy green calyx
+                path {
+                    d: "M16 4.6c-.7 2.2-2.6 2.8-4.5 2.5 1.4 1.3 2.5 1.8 3.6 1.5-1.1 1-2.1 2-2.3 3.2 1.6-.7 2.6-1.5 3.2-2.3.6.8 1.6 1.6 3.2 2.3-.2-1.2-1.2-2.2-2.3-3.2 1.1.3 2.2-.2 3.6-1.5-1.9.3-3.8-.3-4.5-2.5z",
+                    fill: "#009E49",
+                }
+                // Crisp center Certified Fresh band + green bottom ribbon
+                rect { x: "6.4", y: "13.1", width: "19.2", height: "5.2", rx: "2.2", fill: "#FA320A", stroke: "#FFFFFF", stroke_width: "1.05" }
+                path { d: "M4.8 23.4 9 21.8h14l4.2 1.6-2.4 3.4-3.4-1.1H10.6l-3.4 1.1z", fill: "#00A34D" }
+                rect { x: "10.2", y: "14.8", width: "11.6", height: "1.8", rx: "0.9", fill: "#FFFFFF" }
+            }
+        }
+    } else if pct >= 60 {
+        rsx! {
+            svg {
+                class: "brand-score-svg rt-svg is-fresh",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 32 32",
+                role: "img",
+                "aria-label": "{title_txt}",
+                path {
+                    d: "M16 7.5c-7.2 0-12.5 4.9-12.5 11.4C3.5 25.4 9.1 29.8 16 29.8s12.5-4.4 12.5-10.9C28.5 12.4 23.2 7.5 16 7.5z",
+                    fill: "#FA320A",
+                }
+                ellipse { cx: "11.2", cy: "14.6", rx: "3.1", ry: "1.7", transform: "rotate(-26 11.2 14.6)", fill: "rgba(255,255,255,0.28)" }
+                path {
+                    d: "M16.2 2.4c-.9 2.8-2.3 4.3-4.2 4.7-1.7-.9-3.9-1.1-5.8-.1 2.1 1.1 3.7 2.2 4.2 3.3-2.1.7-3.8 2-4.6 3.5 2.7-.8 5.2-1.1 7.2-.2-.5 1.8-.3 3.5.7 4.7.8-1.8 2-3.2 3.6-4.1 1.5 1.2 3.2 1.7 5.2 1.2-1.2-1.3-1.8-2.6-1.7-3.9 2-.3 3.9-.1 5.6.9-.9-1.8-2.8-3.4-5.4-4 1-1.3 1.4-2.8.8-4.5-1.4 1.3-2.7 2.1-4.1 2.1-.3-1.4-.7-2.6-1.5-3.6z",
+                    fill: "#009E49",
+                }
+            }
+        }
+    } else {
+        rsx! {
+            svg {
+                class: "brand-score-svg rt-svg is-rotten",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 32 32",
+                role: "img",
+                "aria-label": "{title_txt}",
+                // Iconic 6-lobed bright green Rotten splat
+                path {
+                    d: "M16 3.2c2.1 0 3.2 1.9 2.8 4.4-.2 1.5.5 2.5 1.6 2.1 1.8-.7 3.8-2.6 5.6-1.6 1.9 1 1.6 3.8-.4 5.2-1.4 1-1.6 2.1-.3 2.9 2 1.2 4.1 2.2 3.5 4.5-.6 2.2-3.5 2.5-5.6 1.2-1.4-.8-2.4-.4-2.4 1.2 0 2.5-.8 5.7-3.4 5.7-2.5 0-3.1-2.8-3.2-5.1 0-1.5-1-2.1-2.5-1.2-2.2 1.3-5.3 1.8-6.4-.5-1.1-2.2.8-4.2 3.1-5.1 1.5-.6 1.6-1.7.1-2.5-2.1-1.2-4.2-2.9-3.1-5.2 1.1-2.1 4-1.3 5.9.2 1.3 1 2.4.5 2.4-1.1 0-2.5.4-5.1 2.3-5.1z",
+                    fill: "#0AC855",
+                    stroke: "#078E3D",
+                    stroke_width: "1.1",
+                }
+                circle { cx: "13.2", cy: "13.8", r: "1.7", fill: "rgba(255,255,255,0.28)" }
+            }
+        }
+    }
+}
+
+/// Official-style Rotten Tomatoes Popcornmeter (Audience Score) SVG badge:
+/// - Verified Hot (`certified && pct >= 60`): Teal shield + golden popcorn + red-striped bucket + gold ribbon
+/// - Hot (`pct >= 60`): Upright red-and-white striped bucket overflowing with golden popcorn
+/// - Stale (`pct < 60`): Tipped-over green-and-white striped bucket with spilled golden popcorn
+#[component]
+pub fn PopcornmeterSvg(
+    pct: u8,
+    #[props(default = false)] certified: bool,
+    #[props(default = 16)] size: u32,
+) -> Element {
+    let title_txt = if certified && pct >= 60 {
+        format!("Popcornmeter Verified Hot ({pct}%)")
+    } else if pct >= 60 {
+        format!("Popcornmeter Hot ({pct}%)")
+    } else {
+        format!("Popcornmeter Stale ({pct}%)")
+    };
+    if certified && pct >= 60 {
+        rsx! {
+            svg {
+                class: "brand-score-svg pop-svg is-verified",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 32 32",
+                role: "img",
+                "aria-label": "{title_txt}",
+                // Teal Verified Hot shield
+                path {
+                    d: "M16 2.4 27 6.8v11.5c0 4.6-4.2 8.2-11 10.6C9.2 26.5 5 22.9 5 18.3V6.8z",
+                    fill: "#28A7A1",
+                    stroke: "#1B6B68",
+                    stroke_width: "1.2",
+                }
+                // Overflowing golden popcorn crown
+                path {
+                    d: "M9.8 12.6c-.4-1.5.9-2.8 2.4-2.5.6-1.4 2.4-2 3.8-1.2 1.4-.8 3.2-.2 3.8 1.2 1.5-.3 2.8 1 2.4 2.5z",
+                    fill: "#FFD426",
+                }
+                // Red-and-white striped bucket
+                path { d: "M9.5 12.5h13l-1.8 10.6h-9.4z", fill: "#FFFFFF", stroke: "#FA320A", stroke_width: "1.2" }
+                path { d: "M13 12.7 13.7 23M16 12.7V23M19 12.7 18.3 23", stroke: "#FA320A", stroke_width: "1.8" }
+                // Gold Verified bottom ribbon
+                path { d: "M5 24.4 9.5 22.8h13l4.5 1.6-2 3.4-3.5-1.1h-11L7 27.8z", fill: "#F9C80E" }
+            }
+        }
+    } else if pct >= 60 {
+        rsx! {
+            svg {
+                class: "brand-score-svg pop-svg is-hot",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 32 32",
+                role: "img",
+                "aria-label": "{title_txt}",
+                // Fluffy golden popcorn mound
+                path {
+                    d: "M7.6 12.2c-.8-1.9.7-3.9 2.7-3.7.4-2.1 2.6-3.3 4.5-2.3.8-1.5 2.9-1.5 3.7 0 1.9-1 4.1.2 4.5 2.3 2-.2 3.5 1.8 2.7 3.7z",
+                    fill: "#FFD426",
+                }
+                // Upright red & white striped popcorn bucket
+                path {
+                    d: "M7.4 11.8h17.2l-2.6 16.4c-.2 1.1-1.1 1.8-2.2 1.8h-7.6c-1.1 0-2-.7-2.2-1.8z",
+                    fill: "#FFFFFF",
+                    stroke: "#FA320A",
+                    stroke_width: "1.6",
+                    stroke_linejoin: "round",
+                }
+                path {
+                    d: "M12.2 12.4 13.3 29.5M16 12.4V29.5M19.8 12.4 18.7 29.5",
+                    stroke: "#FA320A",
+                    stroke_width: "2.3",
+                }
+            }
+        }
+    } else {
+        rsx! {
+            svg {
+                class: "brand-score-svg pop-svg is-stale",
+                width: "{size}",
+                height: "{size}",
+                view_box: "0 0 32 32",
+                role: "img",
+                "aria-label": "{title_txt}",
+                // Tipped-over green & white bucket
+                path {
+                    d: "M4.5 10.6 20.5 8.5c1.1-.1 2 .8 2 2v11.6c0 1.2-.9 2.1-2 2L4.5 22.1c-1-.1-1.7-1-1.7-2v-7.5c0-1 .7-1.9 1.7-2z",
+                    fill: "#FFFFFF",
+                    stroke: "#0E9F4A",
+                    stroke_width: "1.5",
+                }
+                path { d: "M4 13.8h16.5M4 18.4h16.5", stroke: "#0E9F4A", stroke_width: "2.1" }
+                ellipse { cx: "20.5", cy: "16.3", rx: "2.8", ry: "7.3", fill: "#0B7D3A" }
+                // Spilled golden popcorn pile on right
+                path {
+                    d: "M19.4 24.4c-.3-1.4 1-2.6 2.4-2.2.8-1.4 2.8-1.6 3.9-.3 1.4-.5 3 .5 2.9 2 1 .8.8 2.4-.5 2.9h-8.1c-1.1-.4-1.3-1.6-.6-2.4z",
+                    fill: "#FFD426",
+                }
+            }
+        }
+    }
+}
+
+/// Official-style Metacritic circular logo SVG (dark charcoal emblem + score-tiered ring + tilted `m`).
+#[component]
+pub fn MetacriticSvg(score: u8, #[props(default = 16)] size: u32) -> Element {
+    let ring_color = if score >= 61 {
+        "#00CE7A"
+    } else if score >= 40 {
+        "#FFBD3F"
+    } else {
+        "#FF6874"
+    };
+    rsx! {
+        svg {
+            class: "brand-score-svg mc-svg",
+            width: "{size}",
+            height: "{size}",
+            view_box: "0 0 32 32",
+            role: "img",
+            "aria-label": "Metacritic {score}",
+            circle { cx: "16", cy: "16", r: "14.5", fill: "#0E1015", stroke: "{ring_color}", stroke_width: "2.8" }
+            g { transform: "rotate(-28 16 16)",
+                path {
+                    d: "M8.8 21.5V11.2h3.1v1.7c.7-1.2 1.8-1.9 3.3-1.9 1.4 0 2.5.6 3.1 1.9.8-1.2 2-1.9 3.6-1.9 2.3 0 3.7 1.5 3.7 4.1v6.4h-3.2v-5.7c0-1.3-.6-2-1.6-2-1.1 0-1.8.8-1.8 2.1v5.6h-3.2v-5.7c0-1.3-.6-2-1.6-2-1.1 0-1.8.8-1.8 2.1v5.6z",
+                    fill: "#FFFFFF",
+                }
+            }
+        }
+    }
+}
+
+/// Official-palette TIX ID geometric logo SVG (`#001A3A` midnight navy + `#F9CD8A` warm gold wordmark).
+/// - `compact: false`: Standalone CTA button logo (Detail Modal / CAM modal booking button)
+/// - `compact: true`: Mini badge logo for poster cards & Bioskop pill
+#[component]
+pub fn TixIdLogoSvg(#[props(default = false)] compact: bool) -> Element {
+    if compact {
+        rsx! {
+            svg {
+                class: "tix-id-svg is-compact",
+                width: "36",
+                height: "13",
+                view_box: "0 0 74 26",
+                role: "img",
+                "aria-label": "TIX ID",
+                // Crisp TIX geometric wordmark in warm TIX gold
+                path { d: "M3 5h14v3.4h-5.1V21H8.1V8.4H3z", fill: "#F9CD8A" }
+                rect { x: "19.5", y: "5", width: "3.8", height: "16", rx: "0.6", fill: "#F9CD8A" }
+                path { d: "M26.2 5h4.5l3.7 5.6L38.1 5h4.4l-5.7 8 6 8h-4.6l-3.8-5.7L30.5 21h-4.4l5.9-8z", fill: "#F9CD8A" }
+                // Subtle gold corner wing accent on X
+                polygon { points: "38.2,4.2 43.2,4.2 43.2,8.5", fill: "#FFFFFF", opacity: "0.9" }
+                // Crisp white ID mark
+                rect { x: "48.2", y: "5", width: "3.6", height: "16", rx: "0.6", fill: "#FFFFFF" }
+                path { d: "M54.8 5h6.6c4.6 0 7.6 3.1 7.6 8s-3 8-7.6 8h-6.6zm3.6 3.2v9.6h2.9c2.5 0 4-1.8 4-4.8s-1.5-4.8-4-4.8z", fill: "#FFFFFF" }
+            }
+        }
+    } else {
+        rsx! {
+            svg {
+                class: "tix-id-svg is-button",
+                width: "62",
+                height: "20",
+                view_box: "0 0 96 30",
+                role: "img",
+                "aria-label": "TIX ID",
+                // Iconic TIX (gold) + ID (crisp white) geometric ticket emblem
+                path { d: "M4 5.5h17v4.1h-6.3V24.5h-4.5V9.6H4z", fill: "#F9CD8A" }
+                rect { x: "24", y: "5.5", width: "4.6", height: "19", rx: "0.8", fill: "#F9CD8A" }
+                path { d: "M32 5.5h5.5l4.4 6.7 4.4-6.7h5.3l-6.9 9.5 7.2 9.5h-5.5l-4.6-6.8-4.6 6.8h-5.3l7.1-9.5z", fill: "#F9CD8A" }
+                // Subtle diagonal highlight accent on upper-right of X
+                polygon { points: "47.2,4.6 52.8,4.6 52.8,9.8", fill: "#FFFFFF", opacity: "0.88" }
+                // Vertical subtle divider
+                rect { x: "57.2", y: "7", width: "1.4", height: "16", rx: "0.7", fill: "rgba(249,205,138,0.38)" }
+                // Crisp ID wordmark
+                rect { x: "63.5", y: "5.5", width: "4.4", height: "19", rx: "0.8", fill: "#FFFFFF" }
+                path { d: "M71.8 5.5h8.2c5.8 0 9.6 3.8 9.6 9.5s-3.8 9.5-9.6 9.5h-8.2zm4.4 3.9v11.2h3.6c3.2 0 5.1-2.1 5.1-5.6s-1.9-5.6-5.1-5.6z", fill: "#FFFFFF" }
             }
         }
     }

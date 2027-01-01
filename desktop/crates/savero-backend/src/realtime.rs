@@ -12,6 +12,17 @@ use tokio_tungstenite::tungstenite::Message;
 
 const EPHEMERAL_TOPIC: &str = "realtime:couple-ephemeral-chat";
 const DB_CHANGES_TOPIC: &str = "realtime:savero-desktop-sync";
+const REALTIME_TABLES: [&str; 9] = [
+    "chat_messages",
+    "call_sessions",
+    "cinema_watch_progress",
+    "cinema_watch_sessions",
+    "cinema_comments",
+    "cinema_danmaku_messages",
+    "music_listening_state",
+    "daily_checkins",
+    "profile_theme_preferences",
+];
 
 #[derive(Debug, Clone)]
 pub enum RealtimeEvent {
@@ -84,17 +95,7 @@ pub fn spawn_realtime(config: AppConfig, access_token: String) -> RealtimeHandle
                     let _ = write.send(Message::Text(join_broadcast.into())).await;
 
                     // Join 2: Postgres changes across all couple domains
-                    let tables = [
-                        "chat_messages",
-                        "call_sessions",
-                        "cinema_watch_progress",
-                        "cinema_comments",
-                        "cinema_danmaku_messages",
-                        "music_listening_state",
-                        "daily_checkins",
-                        "profile_theme_preferences",
-                    ];
-                    let pg_filters: Vec<serde_json::Value> = tables
+                    let pg_filters: Vec<serde_json::Value> = REALTIME_TABLES
                         .iter()
                         .map(|t| {
                             serde_json::json!({
@@ -261,6 +262,13 @@ mod tests {
             parse_incoming_phoenix(bc),
             Some(RealtimeEvent::Broadcast { ref event, ref payload })
                 if event == "music_jam" && payload["action"] == "play"
+        ));
+
+        assert!(REALTIME_TABLES.contains(&"cinema_watch_sessions"));
+        let wp = r#"{"topic":"realtime:savero-desktop-sync","event":"postgres_changes","payload":{"data":{"table":"cinema_watch_sessions","type":"UPDATE"}},"ref":null}"#;
+        assert!(matches!(
+            parse_incoming_phoenix(wp),
+            Some(RealtimeEvent::TableChanged { ref table }) if table == "cinema_watch_sessions"
         ));
     }
 }

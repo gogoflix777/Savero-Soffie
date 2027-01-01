@@ -502,7 +502,9 @@ struct InteractiveLiquidHeartView: View {
                                 .font(.system(size: 28, weight: .bold, design: .rounded).monospacedDigit())
                                 .foregroundStyle(.white)
                                 .shadow(color: .black.opacity(0.28), radius: 3, y: 1)
-                            Text(engine.leakTarget == .meeting ? "Bocor emas..." : "Reset hati...")
+                            Text(engine.leakTarget == .meeting
+                                 ? AppStrings.t("Membatalkan...", en: "Clearing...")
+                                 : AppStrings.t("Mereset hati...", en: "Resetting..."))
                                 .font(.system(size: 11, weight: .semibold, design: .rounded))
                                 .foregroundStyle(.white.opacity(0.94))
                         } else if isMutualMeeting {
@@ -510,31 +512,51 @@ struct InteractiveLiquidHeartView: View {
                                 .font(.title3.weight(.bold))
                                 .foregroundStyle(.white)
                                 .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
-                            Text("100% Bertemu")
+                            Text(AppStrings.t("100% Bertemu", en: "100% Together"))
                                 .font(.system(size: 12, weight: .bold, design: .rounded))
                                 .foregroundStyle(.white)
                                 .shadow(color: .black.opacity(0.26), radius: 2, y: 1)
                         } else if dPct >= 99.5 {
-                            Text("\(Int(round(mPct)))%")
-                                .font(.system(size: 28, weight: .bold, design: .rounded).monospacedDigit())
-                                .foregroundStyle(.white)
-                                .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
-                            Text(isMeetingLocked ? "Tunggu \(profile.partner.rawValue)" : "Tahan bertemu")
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.white.opacity(0.95))
+                            if isMeetingLocked {
+                                Text("100%")
+                                    .font(.system(size: 28, weight: .bold, design: .rounded).monospacedDigit())
+                                    .foregroundStyle(.white)
+                                    .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                                Text(AppStrings.t("Tunggu \(profile.partner.rawValue)", en: "Waiting \(profile.partner.rawValue)"))
+                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(.white.opacity(0.95))
+                            } else if mPct > 0.5 || engine.isHolding {
+                                Text("\(Int(round(mPct)))%")
+                                    .font(.system(size: 28, weight: .bold, design: .rounded).monospacedDigit())
+                                    .foregroundStyle(.white)
+                                    .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                                Text(AppStrings.t("Mengisi bertemu...", en: "Filling meetup..."))
+                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(.white.opacity(0.95))
+                            } else {
+                                Text("100%")
+                                    .font(.system(size: 28, weight: .bold, design: .rounded).monospacedDigit())
+                                    .foregroundStyle(.white)
+                                    .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                                Text(AppStrings.t("Tahan bertemu", en: "Hold to meet"))
+                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(.white.opacity(0.95))
+                            }
                         } else {
                             let isFilledMid = dPct > 45
                             Text("\(Int(round(dPct)))%")
                                 .font(.system(size: 30, weight: .bold, design: .rounded).monospacedDigit())
                                 .foregroundStyle(isFilledMid ? .white : ThemeEngine.shared.accent)
                                 .shadow(color: .black.opacity(isFilledMid ? 0.22 : 0), radius: 3, y: 1)
-                            Text(engine.isHolding ? "Mengisi..." : "Hati \(profile.rawValue)")
+                            Text(engine.isHolding
+                                 ? AppStrings.t("Mengisi...", en: "Filling...")
+                                 : AppStrings.t("Hati \(profile.rawValue)", en: "\(profile.rawValue)'s Heart"))
                                 .font(.system(size: 11, weight: .semibold, design: .rounded))
                                 .foregroundStyle(isFilledMid ? .white.opacity(0.92) : ThemeEngine.shared.secondaryInk)
                         }
                     }
                     .scaleEffect(x: engine.scaleX, y: engine.scaleY)
-                    .offset(y: -22 + floatY)
+                    .offset(y: -10 + floatY)
                     .allowsHitTesting(false)
                 }
             }
@@ -604,7 +626,9 @@ struct InteractiveLiquidHeartView: View {
                         .rotationEffect(.degrees(hammerGoldMorphSpin))
                 }
                 .buttonStyle(GelatinousPressStyle(scale: 0.90))
-                .accessibilityLabel(stage == .meeting ? "Batalkan konfirmasi bertemu" : "Reset hati harian")
+                .accessibilityLabel(stage == .meeting
+                    ? AppStrings.t("Batalkan konfirmasi bertemu", en: "Cancel meetup confirmation")
+                    : AppStrings.t("Reset hati harian", en: "Reset daily heart"))
                 .offset(x: 68, y: 54)
                 .transition(.scale.combined(with: .opacity))
             }
@@ -651,16 +675,16 @@ struct InteractiveLiquidHeartView: View {
             now: now,
             isMutualMeeting: isMutualMeeting,
             onProgressPush: { pct, force in
-                DispatchQueue.main.async { onProgressUpdate(pct, force) }
+                Task { @MainActor in onProgressUpdate(pct, force) }
             },
             onMeetingPush: { pct, force in
-                DispatchQueue.main.async { onMeetingUpdate(pct, force) }
+                Task { @MainActor in onMeetingUpdate(pct, force) }
             },
             onHit100: {
-                DispatchQueue.main.async { triggerDaily100Celebration() }
+                Task { @MainActor in triggerDaily100Celebration() }
             },
             onLeakComplete: { finishedTarget in
-                DispatchQueue.main.async {
+                Task { @MainActor in
                     leakPhaseUI = nil
                     leakTargetUI = nil
                     if finishedTarget == .meeting {

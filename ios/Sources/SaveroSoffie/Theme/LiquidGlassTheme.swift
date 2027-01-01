@@ -54,149 +54,32 @@ struct LiquidGlassCardModifier: ViewModifier {
     let cornerRadius: CGFloat
     let tint: Color?
     let interactive: Bool
-    @Environment(\.colorScheme) private var scheme
+    var emphasis: AppChromeEmphasis = .regular
 
     func body(content: Content) -> some View {
-        let _ = ThemeEngine.shared.palette
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            content
-                .glassEffect(resolvedGlass, in: .rect(cornerRadius: cornerRadius))
-        } else {
-            crystalOpticalGlass(content)
-        }
-        #else
-        crystalOpticalGlass(content)
-        #endif
-    }
-
-    #if compiler(>=6.2)
-    @available(iOS 26.0, *)
-    private var resolvedGlass: Glass {
-        var glass = Glass.regular
-        if let tint { glass = glass.tint(tint) }
-        if interactive { glass = glass.interactive() }
-        return glass
-    }
-    #endif
-
-    @ViewBuilder
-    private func crystalOpticalGlass(_ content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let theme = ThemeEngine.shared
         content
-            .background {
-                ZStack {
-                    shape.fill(.ultraThinMaterial)
-                    shape.fill(theme.glassFill)
-
-                    if let tint {
-                        shape.fill(tint.opacity(theme.isLight ? 0.11 : 0.18))
-                    }
-
-                    shape
-                        .fill(
-                            LinearGradient(
-                                colors: [Color.white.opacity(theme.isLight ? 0.42 : 0.12), .clear],
-                                startPoint: .top,
-                                endPoint: .center
-                            )
-                        )
-                        .padding(1)
-
-                    shape.strokeBorder(
-                        LinearGradient(
-                            colors: theme.isLight
-                                ? [Color.white.opacity(0.96), Color.white.opacity(0.45), theme.separator, Color.white.opacity(0.88)]
-                                : [Color.white.opacity(0.30), Color.white.opacity(0.10), Color.white.opacity(0.05), Color.white.opacity(0.20)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.9
-                    )
-                }
-                .clipShape(shape)
-                .shadow(
-                    color: Color.black.opacity(theme.isLight ? 0.08 : 0.36),
-                    radius: 14,
-                    x: 0,
-                    y: 6
-                )
-            }
+            .adaptiveAppChrome(
+                shape: .roundedRect(cornerRadius),
+                tint: tint,
+                interactive: interactive,
+                emphasis: emphasis
+            )
     }
 }
 
 struct LiquidGlassPillModifier: ViewModifier {
     let tint: Color?
     let interactive: Bool
-    @Environment(\.colorScheme) private var scheme
+    var emphasis: AppChromeEmphasis = .regular
 
     func body(content: Content) -> some View {
-        let _ = ThemeEngine.shared.palette
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            content
-                .glassEffect(resolvedGlass, in: .capsule)
-        } else {
-            crystalOpticalPill(content)
-        }
-        #else
-        crystalOpticalPill(content)
-        #endif
-    }
-
-    #if compiler(>=6.2)
-    @available(iOS 26.0, *)
-    private var resolvedGlass: Glass {
-        var glass = Glass.regular
-        if let tint { glass = glass.tint(tint) }
-        if interactive { glass = glass.interactive() }
-        return glass
-    }
-    #endif
-
-    @ViewBuilder
-    private func crystalOpticalPill(_ content: Content) -> some View {
-        let theme = ThemeEngine.shared
         content
-            .background {
-                ZStack {
-                    Capsule().fill(.ultraThinMaterial)
-                    Capsule().fill(theme.glassFill)
-
-                    if let tint {
-                        Capsule().fill(tint.opacity(theme.isLight ? 0.14 : 0.22))
-                    }
-
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [Color.white.opacity(theme.isLight ? 0.48 : 0.12), .clear],
-                                startPoint: .top,
-                                endPoint: .center
-                            )
-                        )
-                        .padding(1)
-
-                    Capsule().strokeBorder(
-                        LinearGradient(
-                            colors: theme.isLight
-                                ? [Color.white.opacity(0.96), Color.white.opacity(0.45), theme.separator, Color.white.opacity(0.88)]
-                                : [Color.white.opacity(0.30), Color.white.opacity(0.09), Color.white.opacity(0.05), Color.white.opacity(0.20)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.9
-                    )
-                }
-                .clipShape(Capsule())
-                .shadow(
-                    color: Color.black.opacity(theme.isLight ? 0.08 : 0.34),
-                    radius: 12,
-                    x: 0,
-                    y: 5
-                )
-            }
+            .adaptiveAppChrome(
+                shape: .capsule,
+                tint: tint,
+                interactive: interactive,
+                emphasis: emphasis
+            )
     }
 }
 
@@ -419,16 +302,19 @@ struct SoftScrollEdgeModifier: ViewModifier {
 }
 
 struct TabContentBottomPaddingModifier: ViewModifier {
+    private var music: MusicPlayerEngine { MusicPlayerEngine.shared }
+
     func body(content: Content) -> some View {
+        let miniPlayerExtra: CGFloat = music.hasActiveTrack ? 72 : 0
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            // Native iOS 26 TabView manages its own safe area inset automatically!
-            content.padding(.bottom, 20)
+            // Native iOS 26 TabView manages its own safe area inset; add clearance when floating mini-player is active.
+            content.padding(.bottom, 20 + miniPlayerExtra)
         } else {
-            content.padding(.bottom, 114)
+            content.padding(.bottom, 108 + miniPlayerExtra)
         }
         #else
-        content.padding(.bottom, 114)
+        content.padding(.bottom, 108 + miniPlayerExtra)
         #endif
     }
 }

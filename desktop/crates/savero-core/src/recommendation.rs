@@ -403,6 +403,9 @@ mod tests {
             titled_backdrop_url: None,
             logo_url: None,
             trailer_youtube_key: None,
+            quality_label: None,
+            latest_season: None,
+            latest_episode: None,
         }
     }
 

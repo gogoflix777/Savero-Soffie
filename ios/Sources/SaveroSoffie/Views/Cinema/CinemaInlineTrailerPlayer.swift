@@ -18,6 +18,10 @@ private final class WeakTrailerScriptHandler: NSObject, WKScriptMessageHandler {
 struct CinemaInlineTrailerPlayer: UIViewRepresentable {
     let youtubeKey: String
     let isMuted: Bool
+    var startSeconds: Double = 0
+    var isPlaying: Bool = true
+    var seekSeconds: Double? = nil
+    var seekToken: Int = 0
     var onPlaybackStateChange: ((Bool) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(onPlaybackStateChange: onPlaybackStateChange) }
@@ -53,8 +57,10 @@ struct CinemaInlineTrailerPlayer: UIViewRepresentable {
 
         context.coordinator.loadedKey = youtubeKey
         context.coordinator.lastMuted = isMuted
+        context.coordinator.lastPlaying = isPlaying
+        context.coordinator.lastSeekToken = seekToken
         context.coordinator.onPlaybackStateChange = onPlaybackStateChange
-        loadTrailer(in: webView, key: youtubeKey, muted: isMuted)
+        loadTrailer(in: webView, key: youtubeKey, muted: isMuted, startSeconds: startSeconds)
         return webView
     }
 
@@ -63,8 +69,10 @@ struct CinemaInlineTrailerPlayer: UIViewRepresentable {
         if context.coordinator.loadedKey != youtubeKey {
             context.coordinator.loadedKey = youtubeKey
             context.coordinator.lastMuted = isMuted
+            context.coordinator.lastPlaying = isPlaying
+            context.coordinator.lastSeekToken = seekToken
             context.coordinator.didReportPlaying = false
-            loadTrailer(in: webView, key: youtubeKey, muted: isMuted)
+            loadTrailer(in: webView, key: youtubeKey, muted: isMuted, startSeconds: startSeconds)
             return
         }
         if context.coordinator.lastMuted != isMuted {
@@ -82,6 +90,35 @@ struct CinemaInlineTrailerPlayer: UIViewRepresentable {
             """
             webView.evaluateJavaScript(js, completionHandler: nil)
         }
+        if context.coordinator.lastPlaying != isPlaying {
+            context.coordinator.lastPlaying = isPlaying
+            let flag = isPlaying ? "true" : "false"
+            let ytCmd = isPlaying ? "playVideo" : "pauseVideo"
+            let js = """
+            try{
+              var f=document.getElementById('yt');
+              if(f&&f.contentWindow){
+                f.contentWindow.postMessage({__savero_yt_play:\(flag)},'*');
+                f.contentWindow.postMessage(JSON.stringify({event:'command',func:'\(ytCmd)',args:[]}),'*');
+              }
+            }catch(e){}
+            """
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+        if context.coordinator.lastSeekToken != seekToken, let target = seekSeconds, target.isFinite {
+            context.coordinator.lastSeekToken = seekToken
+            let sec = max(0, target)
+            let js = """
+            try{
+              var f=document.getElementById('yt');
+              if(f&&f.contentWindow){
+                f.contentWindow.postMessage({__savero_yt_seek:\(sec)},'*');
+                f.contentWindow.postMessage(JSON.stringify({event:'command',func:'seekTo',args:[\(sec),true]}),'*');
+              }
+            }catch(e){}
+            """
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        }
     }
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
@@ -92,12 +129,14 @@ struct CinemaInlineTrailerPlayer: UIViewRepresentable {
         webView.loadHTMLString("", baseURL: nil)
     }
 
-    private func loadTrailer(in webView: WKWebView, key: String, muted: Bool) {
+    private func loadTrailer(in webView: WKWebView, key: String, muted: Bool, startSeconds: Double) {
         let cleanKey = key.filter { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }
         guard !cleanKey.isEmpty else { return }
         let origin = "https://savero-soffie.app"
         let muteParam = muted ? "1" : "0"
-        let embedURL = "https://www.youtube-nocookie.com/embed/\(cleanKey)?playsinline=1&autoplay=1&mute=\(muteParam)&controls=0&rel=0&modestbranding=1&fs=0&disablekb=1&iv_load_policy=3&loop=1&playlist=\(cleanKey)&enablejsapi=1&origin=\(origin)"
+        let startInt = max(0, Int(startSeconds.rounded()))
+        let startQuery = startInt > 0 ? "&start=\(startInt)" : ""
+        let embedURL = "https://www.youtube-nocookie.com/embed/\(cleanKey)?playsinline=1&autoplay=1&mute=\(muteParam)\(startQuery)&controls=0&rel=0&modestbranding=1&fs=0&disablekb=1&iv_load_policy=3&loop=1&playlist=\(cleanKey)&enablejsapi=1&origin=\(origin)"
         let html = """
         <!doctype html>
         <html>
@@ -121,6 +160,8 @@ struct CinemaInlineTrailerPlayer: UIViewRepresentable {
       window.__saveroTrailerPure = true;
       var reportedPlaying = false;
       var desiredMuted = true;
+      var desiredPlaying = true;
+      var pendingSeekSec = null;
       var activeVideo = null;
 
       function postNative(payload) {
@@ -174,6 +215,27 @@ struct CinemaInlineTrailerPlayer: UIViewRepresentable {
         }
       }
 
+      function applyDesiredPlayback(v) {
+        if (!v) return;
+        if (typeof pendingSeekSec === 'number' && isFinite(pendingSeekSec) && v.readyState >= 1) {
+          try {
+            if (Math.abs((v.currentTime || 0) - pendingSeekSec) > 0.6) {
+              v.currentTime = pendingSeekSec;
+            }
+            pendingSeekSec = null;
+          } catch(e) {}
+        }
+        if (desiredPlaying) {
+          if (v.paused) {
+            try { var pr = v.play(); if (pr && pr.catch) pr.catch(function(){}); } catch(e) {}
+          }
+        } else {
+          if (!v.paused) {
+            try { v.pause(); } catch(e) {}
+          }
+        }
+      }
+
       function bindVideo(v) {
         if (!v || v.__ssYtBound) return;
         v.__ssYtBound = true;
@@ -181,7 +243,8 @@ struct CinemaInlineTrailerPlayer: UIViewRepresentable {
         v.muted = desiredMuted;
         v.controls = false;
         v.loop = true;
-        v.addEventListener('playing', function() { markPlaying(v); }, true);
+        v.addEventListener('loadedmetadata', function() { applyDesiredPlayback(v); }, true);
+        v.addEventListener('playing', function() { applyDesiredPlayback(v); markPlaying(v); }, true);
         v.addEventListener('timeupdate', function() {
           if (v.readyState >= 2 && v.currentTime > 0.08 && !v.paused) markPlaying(v);
         }, true);
@@ -189,9 +252,10 @@ struct CinemaInlineTrailerPlayer: UIViewRepresentable {
           postNative({ event: 'error' });
         }, true);
         if (v.readyState >= 2 && !v.paused && v.currentTime > 0.05) {
+          applyDesiredPlayback(v);
           markPlaying(v);
         } else {
-          try { var pr = v.play(); if (pr && pr.catch) pr.catch(function(){}); } catch(e) {}
+          applyDesiredPlayback(v);
         }
       }
 
@@ -203,13 +267,21 @@ struct CinemaInlineTrailerPlayer: UIViewRepresentable {
 
       window.addEventListener('message', function(ev) {
         if (!ev.data || typeof ev.data !== 'object') return;
+        var v = activeVideo || document.querySelector('video');
         if (typeof ev.data.__savero_yt_mute === 'boolean') {
           desiredMuted = ev.data.__savero_yt_mute;
-          var v = activeVideo || document.querySelector('video');
           if (v) {
             v.muted = desiredMuted;
             if (!desiredMuted) v.volume = 1.0;
           }
+        }
+        if (typeof ev.data.__savero_yt_play === 'boolean') {
+          desiredPlaying = ev.data.__savero_yt_play;
+          applyDesiredPlayback(v);
+        }
+        if (typeof ev.data.__savero_yt_seek === 'number' && isFinite(ev.data.__savero_yt_seek)) {
+          pendingSeekSec = Math.max(0, ev.data.__savero_yt_seek);
+          applyDesiredPlayback(v);
         }
       }, true);
 
@@ -231,6 +303,8 @@ struct CinemaInlineTrailerPlayer: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate {
         var loadedKey: String = ""
         var lastMuted: Bool = true
+        var lastPlaying: Bool = true
+        var lastSeekToken: Int = 0
         var didReportPlaying: Bool = false
         var onPlaybackStateChange: ((Bool) -> Void)?
 

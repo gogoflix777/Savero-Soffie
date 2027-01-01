@@ -1,18 +1,34 @@
 import SwiftUI
 
 private enum WishlistSubTab: String, CaseIterable, Identifiable {
-    case tempat = "Tempat"
-    case eksplor = "Eksplor"
-    case minuman = "Minuman"
-    case acak = "Acak"
+    case tempat
+    case eksplor
+    case minuman
+    case acak
 
     var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .tempat: return AppStrings.t("Tempat", en: "Places")
+        case .eksplor: return AppStrings.t("Eksplor", en: "Explore")
+        case .minuman: return AppStrings.t("Minuman", en: "Drinks")
+        case .acak: return AppStrings.t("Acak", en: "Pick")
+        }
+    }
 }
 
 private enum WishlistSortMode: String, CaseIterable {
-    case belumPergi = "Belum pergi"
-    case prioritas = "Prioritas"
-    case terbaru = "Terbaru"
+    case belumPergi
+    case prioritas
+    case terbaru
+
+    var label: String {
+        switch self {
+        case .belumPergi: return AppStrings.t("Belum pergi", en: "Not visited")
+        case .prioritas: return AppStrings.t("Prioritas", en: "Priority")
+        case .terbaru: return AppStrings.t("Terbaru", en: "Newest")
+        }
+    }
 }
 
 private struct CuratedSemarangSpot: Identifiable {
@@ -77,54 +93,47 @@ struct WishlistView: View {
     var body: some View {
         let _ = ThemeEngine.shared.palette
         ScrollView {
-            VStack(spacing: 14) {
-                // Compact Calm Inline Bar (Zero Double-Header Clutter inside Agenda!)
-                HStack(alignment: .center, spacing: 10) {
-                    Text("\(visitedCount)/\(store.wishlistPlaces.count) \(AppStrings.t("tercapai", en: "visited"))")
-                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(theme.secondaryInk)
-                    Spacer()
+            VStack(spacing: AppSpacing.md) {
+                // Single Combined Sub-Filter + Add Row (Eliminates 5-Layer Chrome Stack Under Agenda!)
+                HStack(spacing: AppSpacing.sm) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(WishlistSubTab.allCases) { tab in
+                                let sel = subTab == tab
+                                Button {
+                                    Haptics.selection()
+                                    withAnimation(.easeOut(duration: 0.18)) { subTab = tab }
+                                } label: {
+                                    Text(tab.label)
+                                        .font(.footnote.weight(sel ? .semibold : .medium))
+                                        .foregroundStyle(sel ? theme.accentInk : theme.secondaryInk)
+                                        .padding(.horizontal, 13)
+                                        .frame(height: 34)
+                                        .background(sel ? theme.accent : theme.surface, in: Capsule())
+                                        .overlay(Capsule().strokeBorder(sel ? Color.clear : theme.separator.opacity(0.65), lineWidth: 0.55))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
                     Menu {
                         Button { showAddPlace = true } label: {
-                            Label("Tempat baru", systemImage: "mappin")
+                            Label(AppStrings.t("Tempat baru", en: "New place"), systemImage: "mappin")
                         }
                         Button { showAddDrink = true } label: {
-                            Label("Review minuman", systemImage: "cup.and.saucer")
+                            Label(AppStrings.t("Review minuman", en: "Drink review"), systemImage: "cup.and.saucer")
                         }
                     } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 12, weight: .bold))
-                            Text(AppStrings.t("Tambah", en: "Add"))
-                                .font(.system(size: 12.5, weight: .semibold))
-                        }
-                        .foregroundStyle(theme.accentInk)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6.5)
-                        .background(theme.accent, in: Capsule())
+                        Image(systemName: "plus")
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(theme.accentInk)
+                            .frame(width: 34, height: 34)
+                            .background(theme.accent, in: Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
-                }
-
-                // Quiet Sub-Filter Pills (Avoids Stacked Double Segmented Bars under Agenda!)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 7) {
-                        ForEach(WishlistSubTab.allCases) { tab in
-                            let sel = subTab == tab
-                            Button {
-                                Haptics.selection()
-                                withAnimation(.easeOut(duration: 0.18)) { subTab = tab }
-                            } label: {
-                                Text(tab.rawValue)
-                                    .font(.system(size: 12.5, weight: sel ? .semibold : .medium))
-                                    .foregroundStyle(sel ? theme.accentInk : theme.secondaryInk)
-                                    .padding(.horizontal, 13)
-                                    .padding(.vertical, 6.5)
-                                    .background(sel ? theme.accent : theme.surface, in: Capsule())
-                                    .overlay(Capsule().strokeBorder(sel ? Color.clear : theme.separator.opacity(0.65), lineWidth: 0.6))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+                    .accessibilityLabel(AppStrings.t("Tambah wishlist", en: "Add to wishlist"))
                 }
 
                 switch subTab {
@@ -138,8 +147,8 @@ struct WishlistView: View {
                     rouletteSection
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
+            .padding(.horizontal, AppSpacing.screenHorizontal)
+            .padding(.top, AppSpacing.xs)
             .tabContentBottomInset()
         }
         .scrollIndicators(.hidden)
@@ -158,113 +167,148 @@ struct WishlistView: View {
         }
     }
 
-    // MARK: - 1. Tempat
+    // MARK: - 1. Places
 
     private var placesSection: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: AppSpacing.md) {
+            HStack(spacing: AppSpacing.sm) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 14))
+                        .font(.footnote)
                         .foregroundStyle(theme.mutedInk)
-                    TextField("Cari tempat", text: $searchText)
-                        .font(.system(size: 15))
+                    TextField(AppStrings.t("Cari tempat", en: "Search places"), text: $searchText)
+                        .font(.subheadline)
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .appleContentCard(cornerRadius: 12)
+                .frame(height: 40)
+                .appQuietCard(cornerRadius: AppRadius.compact)
                 .keyboardProtectedZone("wishlist-search")
 
                 Menu {
                     ForEach(WishlistSortMode.allCases, id: \.self) { mode in
                         Button { sortMode = mode } label: {
-                            Label(mode.rawValue, systemImage: sortMode == mode ? "checkmark" : "")
+                            Label(mode.label, systemImage: sortMode == mode ? "checkmark" : "")
                         }
                     }
                 } label: {
                     Image(systemName: "arrow.up.arrow.down")
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.footnote.weight(.medium))
                         .foregroundStyle(theme.secondaryInk)
-                        .frame(width: 42, height: 42)
-                        .appleContentCard(cornerRadius: 12)
+                        .frame(width: 40, height: 40)
+                        .appQuietCard(cornerRadius: AppRadius.compact)
                 }
+                .accessibilityLabel(AppStrings.t("Urutkan tempat", en: "Sort places"))
             }
 
+            HStack {
+                Text(AppStrings.t("\(visitedCount) dari \(store.wishlistPlaces.count) tercapai", en: "\(visitedCount) of \(store.wishlistPlaces.count) visited"))
+                    .font(.caption.weight(.medium).monospacedDigit())
+                    .foregroundStyle(theme.secondaryInk)
+                Spacer()
+                Text(AppStrings.t("Tahan baris untuk hapus", en: "Hold row to delete"))
+                    .font(.caption2)
+                    .foregroundStyle(theme.mutedInk)
+            }
+            .padding(.horizontal, 4)
+
             if filteredPlaces.isEmpty {
-                Text("Belum ada tempat.")
-                    .font(.system(size: 14))
+                Text(AppStrings.t("Belum ada tempat.", en: "No places yet."))
+                    .font(.subheadline)
                     .foregroundStyle(theme.secondaryInk)
                     .padding(20)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .appleContentCard(cornerRadius: 18)
+                    .appQuietCard(cornerRadius: AppRadius.card)
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(filteredPlaces.enumerated()), id: \.element.id) { idx, place in
                         let visited = place.isVisited ?? false
-                        HStack(spacing: 12) {
+                        HStack(spacing: 10) {
                             Button {
+                                Haptics.selection()
                                 Task { await store.toggleWishlistVisited(place) }
                             } label: {
                                 Image(systemName: visited ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 20))
+                                    .font(.title3)
                                     .foregroundStyle(visited ? SemanticPalette.success : theme.mutedInk)
+                                    .frame(width: 40, height: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(visited ? AppStrings.t("Tandai belum dikunjungi", en: "Mark unvisited") : AppStrings.t("Tandai sudah dikunjungi", en: "Mark visited"))
 
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
                                     Text(place.name)
-                                        .font(.system(size: 15, weight: .medium))
-                                        .foregroundStyle(theme.ink)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(visited ? theme.secondaryInk : theme.ink)
                                         .strikethrough(visited, color: theme.mutedInk)
+                                        .lineLimit(1)
                                     Circle()
                                         .fill(priorityColor(place.priority))
                                         .frame(width: 6, height: 6)
                                 }
                                 Text("\(place.area) · \(place.budgetEstimate)")
-                                    .font(.system(size: 12))
+                                    .font(.caption)
                                     .foregroundStyle(theme.secondaryInk)
+                                    .lineLimit(1)
                             }
 
-                            Spacer()
+                            Spacer(minLength: 6)
 
                             Button {
                                 Haptics.tap()
                                 store.openMapForWishlistPlace(place)
                             } label: {
                                 Image(systemName: "map.fill")
-                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .font(.caption.weight(.semibold))
                                     .foregroundStyle(theme.accent)
-                                    .frame(width: 30, height: 30)
+                                    .frame(width: 36, height: 36)
                                     .background(theme.accent.opacity(0.12), in: Circle())
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(AppStrings.t("Lihat di Peta", en: "Show on Map"))
-
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                        .contextMenu {
+                            Button {
+                                store.openMapForWishlistPlace(place)
+                            } label: {
+                                Label(AppStrings.t("Lihat di Peta", en: "Show on Map"), systemImage: "map")
+                            }
+                            Button {
+                                Task { await store.toggleWishlistVisited(place) }
+                            } label: {
+                                Label(
+                                    visited ? AppStrings.t("Tandai Belum Pergi", en: "Mark Unvisited") : AppStrings.t("Tandai Sudah Pergi", en: "Mark Visited"),
+                                    systemImage: visited ? "circle" : "checkmark.circle"
+                                )
+                            }
+                            Divider()
                             Button(role: .destructive) {
                                 Task { await store.deleteWishlistPlace(place) }
                             } label: {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(theme.mutedInk)
-                                    .padding(6)
+                                Label(AppStrings.t("Hapus Tempat", en: "Delete Place"), systemImage: "trash")
                             }
-                            .buttonStyle(.plain)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
 
                         if idx < filteredPlaces.count - 1 {
-                            Divider().padding(.leading, 48)
+                            Rectangle()
+                                .fill(theme.separator.opacity(0.6))
+                                .frame(height: 0.5)
+                                .padding(.leading, 56)
                         }
                     }
                 }
-                .appleContentCard(cornerRadius: 18)
+                .appQuietCard(cornerRadius: AppRadius.card)
             }
         }
     }
 
-    // MARK: - 2. Eksplor
+    // MARK: - 2. Explore
 
     private var exploreSection: some View {
         VStack(spacing: 0) {
@@ -273,15 +317,16 @@ struct WishlistView: View {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(spot.name)
-                            .font(.system(size: 15, weight: .medium))
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(theme.ink)
                         Text("\(spot.area) · \(spot.budget)")
-                            .font(.system(size: 12))
+                            .font(.caption)
                             .foregroundStyle(theme.secondaryInk)
                     }
                     Spacer()
                     Button {
                         guard !saved else { return }
+                        Haptics.tap()
                         let item = WishlistPlace(
                             id: "wish-\(UUID().uuidString.lowercased().prefix(8))",
                             name: spot.name,
@@ -298,72 +343,98 @@ struct WishlistView: View {
                         )
                         Task { await store.addWishlistPlace(item) }
                     } label: {
-                        Text(saved ? "Tersimpan" : "Tambah")
-                            .font(.system(size: 13, weight: .medium))
+                        Text(saved ? AppStrings.t("Tersimpan", en: "Saved") : AppStrings.t("Tambah", en: "Add"))
+                            .font(.footnote.weight(.semibold))
                             .foregroundStyle(saved ? theme.mutedInk : theme.accent)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 36)
+                            .background(saved ? Color.clear : theme.accent.opacity(0.12), in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .disabled(saved)
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 13)
+                .padding(.vertical, 12)
 
-                if idx < curatedSpots.count - 1 { Divider().padding(.leading, 16) }
+                if idx < curatedSpots.count - 1 {
+                    Rectangle()
+                        .fill(theme.separator.opacity(0.6))
+                        .frame(height: 0.5)
+                        .padding(.leading, 16)
+                }
             }
         }
-        .appleContentCard(cornerRadius: 18)
+        .appQuietCard(cornerRadius: AppRadius.card)
     }
 
-    // MARK: - 3. Minuman
+    // MARK: - 3. Drinks
 
     private var drinksSection: some View {
         let list = store.drinks
             .filter { drinkFilter == "semua" || $0.type == drinkFilter }
             .sorted { $0.rating > $1.rating }
 
-        return VStack(spacing: 12) {
-            HStack(spacing: 8) {
-                drinkChip("semua", "Semua")
-                drinkChip("matcha", "Matcha Soffie")
-                drinkChip("kopi", "Kopi Savero")
+        return VStack(spacing: AppSpacing.md) {
+            HStack(spacing: AppSpacing.sm) {
+                drinkChip("semua", AppStrings.t("Semua", en: "All"))
+                drinkChip("matcha", AppStrings.t("Matcha Soffie", en: "Soffie's Matcha"))
+                drinkChip("kopi", AppStrings.t("Kopi Savero", en: "Savero's Coffee"))
                 Spacer()
             }
 
-            VStack(spacing: 0) {
-                ForEach(Array(list.enumerated()), id: \.element.id) { idx, drink in
-                    HStack(spacing: 12) {
-                        Text("\(idx + 1)")
-                            .font(.system(size: 14, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(theme.mutedInk)
-                            .frame(width: 22)
+            if list.isEmpty {
+                Text(AppStrings.t("Belum ada review minuman.", en: "No drink reviews yet."))
+                    .font(.subheadline)
+                    .foregroundStyle(theme.secondaryInk)
+                    .padding(20)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .appQuietCard(cornerRadius: AppRadius.card)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(list.enumerated()), id: \.element.id) { idx, drink in
+                        HStack(spacing: 12) {
+                            Text("\(idx + 1)")
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(theme.mutedInk)
+                                .frame(width: 22)
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(drink.name)
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(theme.ink)
-                            Text("\(drink.venueName) · \(drink.forWhom)")
-                                .font(.system(size: 12))
-                                .foregroundStyle(theme.secondaryInk)
-                        }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(drink.name)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(theme.ink)
+                                Text("\(drink.venueName) · \(drink.forWhom)")
+                                    .font(.caption)
+                                    .foregroundStyle(theme.secondaryInk)
+                            }
 
-                        Spacer()
+                            Spacer()
 
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text("Rp \(drink.price / 1000)k")
-                                .font(.system(size: 13, weight: .medium).monospacedDigit())
-                                .foregroundStyle(theme.ink)
-                            Text("\(drink.rating)/5")
-                                .font(.system(size: 12).monospacedDigit())
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text("Rp \(drink.price / 1000)k")
+                                    .font(.footnote.weight(.medium).monospacedDigit())
+                                    .foregroundStyle(theme.ink)
+                                HStack(spacing: 2) {
+                                    Image(systemName: "star.fill")
+                                        .font(.system(size: 10))
+                                    Text("\(drink.rating)/5")
+                                        .font(.caption.monospacedDigit())
+                                }
                                 .foregroundStyle(SemanticPalette.gold(isLight: theme.isLight))
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+
+                        if idx < list.count - 1 {
+                            Rectangle()
+                                .fill(theme.separator.opacity(0.6))
+                                .frame(height: 0.5)
+                                .padding(.leading, 50)
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-
-                    if idx < list.count - 1 { Divider().padding(.leading, 50) }
                 }
+                .appQuietCard(cornerRadius: AppRadius.card)
             }
-            .appleContentCard(cornerRadius: 18)
         }
     }
 
@@ -374,79 +445,110 @@ struct WishlistView: View {
             drinkFilter = id
         } label: {
             Text(label)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(active ? .white : theme.secondaryInk)
+                .font(.footnote.weight(active ? .semibold : .medium))
+                .foregroundStyle(active ? theme.accentInk : theme.secondaryInk)
                 .padding(.horizontal, 12)
-                .padding(.vertical, 7)
+                .frame(height: 34)
                 .background(active ? theme.accent : theme.surface, in: Capsule())
-                .overlay(Capsule().strokeBorder(active ? .clear : theme.separator, lineWidth: 0.75))
+                .overlay(Capsule().strokeBorder(active ? Color.clear : theme.separator.opacity(0.65), lineWidth: 0.55))
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: - 4. Date Roulette
+    // MARK: - 4. Date Roulette (Expressive Native Stage)
 
     private var rouletteSection: some View {
-        VStack(spacing: 16) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(theme.surface2)
-                    .frame(height: 112)
+        VStack(spacing: AppSpacing.lg) {
+            VStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .fill(theme.accent.opacity(0.14))
+                        .frame(width: 52, height: 52)
+                    Image(systemName: rouletteWinner != nil ? "mappin.and.ellipse" : "dice.fill")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(theme.accent)
+                }
 
                 if let current = rouletteWinner ?? rouletteCandidate {
-                    VStack(spacing: 4) {
-                        Text(current.name)
-                            .font(.system(size: 19, weight: .semibold))
-                            .foregroundStyle(theme.ink)
-                            .multilineTextAlignment(.center)
-                        Text("\(current.area) · \(current.budgetEstimate)")
-                            .font(.system(size: 13))
-                            .foregroundStyle(theme.secondaryInk)
-                    }
-                    .padding(.horizontal, 16)
-                } else {
-                    Text("\(unvisitedPlaces.count) tempat belum dikunjungi")
-                        .font(.system(size: 14))
+                    Text(current.name)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(theme.ink)
+                        .multilineTextAlignment(.center)
+                    Text("\(current.area) · \(current.budgetEstimate)")
+                        .font(.footnote)
                         .foregroundStyle(theme.secondaryInk)
+                } else {
+                    Text(AppStrings.t("Bingung mau ke mana?", en: "Not sure where to go?"))
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(theme.ink)
+                    Text(AppStrings.t(
+                        "\(unvisitedPlaces.count) tempat siap diacak dari daftar kalian",
+                        en: "\(unvisitedPlaces.count) unvisited spots ready to spin"
+                    ))
+                    .font(.footnote)
+                    .foregroundStyle(theme.secondaryInk)
+                    .multilineTextAlignment(.center)
                 }
             }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 24)
+            .padding(.horizontal, 16)
+            .background(theme.surface2, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
             Button {
                 spinRoulette()
             } label: {
-                Text(isSpinning ? "Mengacak" : "Acak tujuan")
-                    .font(.system(size: 15, weight: .medium))
-                    .frame(maxWidth: .infinity)
+                HStack(spacing: 8) {
+                    Image(systemName: "shuffle")
+                        .font(.footnote.weight(.semibold))
+                    Text(isSpinning
+                         ? AppStrings.t("Mengacak...", en: "Spinning...")
+                         : AppStrings.t("Acak Tujuan", en: "Pick a Spot"))
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(theme.accentInk)
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
+                .background(theme.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            .liquidPrimaryButton()
+            .buttonStyle(GelatinousPressStyle(scale: 0.97))
             .disabled(isSpinning || unvisitedPlaces.isEmpty)
 
             if let winner = rouletteWinner {
                 HStack(spacing: 10) {
-                    Button("Buka Maps") {
-                        let q = "\(winner.name) Semarang".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-                        if let url = URL(string: "http://maps.apple.com/?q=\(q)") {
-                            UIApplication.shared.open(url)
-                        }
+                    Button {
+                        Haptics.tap()
+                        store.openMapForWishlistPlace(winner)
+                    } label: {
+                        Label(AppStrings.t("Buka Peta", en: "Show on Map"), systemImage: "map")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(theme.ink)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 42)
+                            .background(theme.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                    .font(.system(size: 14, weight: .medium))
-                    .frame(maxWidth: .infinity)
-                    .liquidSecondaryButton()
+                    .buttonStyle(GelatinousPressStyle(scale: 0.97))
 
-                    Button("Tandai pergi") {
+                    Button {
+                        Haptics.success()
                         Task {
                             await store.toggleWishlistVisited(winner)
                             rouletteWinner = nil
                         }
+                    } label: {
+                        Label(AppStrings.t("Tandai Pergi", en: "Mark Visited"), systemImage: "checkmark.circle")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(theme.accent)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 42)
+                            .background(theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                    .font(.system(size: 14, weight: .medium))
-                    .frame(maxWidth: .infinity)
-                    .liquidSecondaryButton()
+                    .buttonStyle(GelatinousPressStyle(scale: 0.97))
                 }
             }
         }
-        .padding(18)
-        .appleContentCard(cornerRadius: 18)
+        .padding(AppSpacing.lg)
+        .appQuietCard(cornerRadius: AppRadius.card)
     }
 
     private func spinRoulette() {
@@ -498,27 +600,27 @@ private struct AddWishlistPlaceSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Tempat") {
-                    TextField("Nama tempat", text: $name)
-                    TextField("Area", text: $area)
-                    Picker("Kategori", selection: $category) {
+                Section(AppStrings.t("Tempat", en: "Place")) {
+                    TextField(AppStrings.t("Nama tempat", en: "Place name"), text: $name)
+                    TextField(AppStrings.t("Area", en: "Area"), text: $area)
+                    Picker(AppStrings.t("Kategori", en: "Category"), selection: $category) {
                         ForEach(PinCategory.allCases) { Text($0.label).tag($0) }
                     }
-                    TextField("Budget", text: $budget)
-                    Picker("Prioritas", selection: $priority) {
-                        Text("Tinggi").tag("Tinggi")
-                        Text("Sedang").tag("Sedang")
-                        Text("Santai").tag("Santai")
+                    TextField(AppStrings.t("Budget", en: "Budget"), text: $budget)
+                    Picker(AppStrings.t("Prioritas", en: "Priority"), selection: $priority) {
+                        Text(AppStrings.t("Tinggi", en: "High")).tag("Tinggi")
+                        Text(AppStrings.t("Sedang", en: "Medium")).tag("Sedang")
+                        Text(AppStrings.t("Santai", en: "Low")).tag("Santai")
                     }
                     .pickerStyle(.segmented)
                 }
             }
-            .navigationTitle("Tempat baru")
+            .navigationTitle(AppStrings.t("Tempat Baru", en: "New Place"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Batal") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(AppStrings.cancel) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Simpan") {
+                    Button(AppStrings.save) {
                         let place = WishlistPlace(
                             id: "wish-\(UUID().uuidString.lowercased().prefix(8))",
                             name: name.trimmingCharacters(in: .whitespaces),
@@ -560,30 +662,30 @@ private struct AddDrinkReviewSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Minuman") {
-                    TextField("Nama menu", text: $name)
-                    Picker("Jenis", selection: $type) {
+                Section(AppStrings.t("Minuman", en: "Drink")) {
+                    TextField(AppStrings.t("Nama menu", en: "Drink name"), text: $name)
+                    Picker(AppStrings.t("Jenis", en: "Type"), selection: $type) {
                         Text("Matcha").tag("matcha")
-                        Text("Kopi").tag("kopi")
-                        Text("Non-kopi").tag("non-kopi")
+                        Text(AppStrings.t("Kopi", en: "Coffee")).tag("kopi")
+                        Text(AppStrings.t("Non-kopi", en: "Non-coffee")).tag("non-kopi")
                     }
                     .pickerStyle(.segmented)
-                    TextField("Kafe", text: $venue)
-                    Picker("Untuk", selection: $forWhom) {
+                    TextField(AppStrings.t("Kafe", en: "Cafe"), text: $venue)
+                    Picker(AppStrings.t("Untuk", en: "For"), selection: $forWhom) {
                         Text("Soffie").tag("Soffie")
                         Text("Savero").tag("Savero")
-                        Text("Berdua").tag("Berdua")
+                        Text(AppStrings.t("Berdua", en: "Both")).tag("Berdua")
                     }
-                    Stepper("Harga: Rp \(price / 1000)k", value: $price, in: 10000...150000, step: 2000)
+                    Stepper("\(AppStrings.t("Harga", en: "Price")): Rp \(price / 1000)k", value: $price, in: 10000...150000, step: 2000)
                     Stepper("Rating: \(rating)/5", value: $rating, in: 1...5)
                 }
             }
-            .navigationTitle("Review minuman")
+            .navigationTitle(AppStrings.t("Review Minuman", en: "Drink Review"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Batal") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(AppStrings.cancel) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Simpan") {
+                    Button(AppStrings.save) {
                         let drink = DrinkReviewItem(
                             id: "drk-\(UUID().uuidString.lowercased().prefix(8))",
                             name: name.trimmingCharacters(in: .whitespaces),

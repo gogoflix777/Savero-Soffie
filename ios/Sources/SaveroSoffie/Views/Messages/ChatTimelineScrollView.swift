@@ -319,9 +319,22 @@ struct ChatTimelineScrollView<RowContent: View, TypingContent: View>: View {
                             partnerMood: store.latestMood(for: store.activeProfile.partner)
                         )
                         VStack(alignment: .leading, spacing: 1) {
-                            HStack(spacing: 3) {
-                                Text(recipientName).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(theme.ink).lineLimit(1)
-                                Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(theme.mutedInk)
+                            HStack(spacing: 5) {
+                                Text(recipientName)
+                                    .font(.system(size: 14.5, weight: .semibold))
+                                    .foregroundStyle(theme.ink)
+                                    .lineLimit(1)
+                                if thread == .partner && store.streakDays > 0 {
+                                    StreakFlameBadgePill(
+                                        days: store.streakDays,
+                                        tier: store.currentStreakTier,
+                                        isLit: store.isTodayQualified,
+                                        compact: true
+                                    )
+                                }
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(theme.mutedInk)
                             }
                             Text(headerSubtitle).font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(theme.secondaryInk).lineLimit(1)
                         }
@@ -363,7 +376,10 @@ struct ChatTimelineScrollView<RowContent: View, TypingContent: View>: View {
     }
 
     private var headerSubtitle: String {
-        thread == .mimo ? AppStrings.active : "\(store.partnerDistanceText) · \(store.streakDays) \(AppStrings.days.lowercased())"
+        if thread == .mimo { return AppStrings.active }
+        return store.streakDays > 0
+            ? store.partnerDistanceText
+            : "\(store.partnerDistanceText) · \(store.streakDays) \(AppStrings.days.lowercased())"
     }
 
     private func pinnedBanner(_ pinned: ChatMessageRecord, proxy: ScrollViewProxy) -> some View {

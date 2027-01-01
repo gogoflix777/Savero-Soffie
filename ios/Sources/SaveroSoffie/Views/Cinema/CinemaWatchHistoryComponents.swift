@@ -162,7 +162,6 @@ struct CinemaPosterHistoryCard: View {
                     height: 3.5,
                     trackColor: theme.separator.opacity(0.55)
                 )
-                cardActionFooter
             }
             .contentShape(Rectangle())
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -186,6 +185,25 @@ struct CinemaPosterHistoryCard: View {
             .buttonStyle(.plain)
         }
         .frame(width: width, alignment: .leading)
+        .contextMenu {
+            Button { Haptics.tap(); onPlay() } label: {
+                Label(AppStrings.t("Lanjutkan", en: "Resume"), systemImage: "play.fill")
+            }
+            if let onInfo {
+                Button { Haptics.tap(); onInfo() } label: {
+                    Label(AppStrings.t("Detail & Episode", en: "Details & Episodes"), systemImage: "info.circle")
+                }
+            }
+            Button { Haptics.tap(); onWatchTogether() } label: {
+                Label(AppStrings.t("Nonton Bareng", en: "Watch Together"), systemImage: "person.2")
+            }
+            if let onRemove {
+                Divider()
+                Button(role: .destructive) { Haptics.tap(); onRemove() } label: {
+                    Label(AppStrings.t("Hapus dari Riwayat", en: "Remove from History"), systemImage: "trash")
+                }
+            }
+        }
         .task(id: CinemaHistoryHelpers.stillTaskId(for: row)) { await CinemaHistoryHelpers.prefetchStill(for: row, cache: stillCache) }
     }
 
@@ -263,65 +281,6 @@ struct CinemaPosterHistoryCard: View {
         .frame(width: width, height: stageHeight)
         .contentShape(Rectangle())
         .clipped()
-    }
-
-    private var cardActionFooter: some View {
-        HStack(spacing: 0) {
-            Button { Haptics.tap(); (onInfo ?? onPlay)() } label: {
-                Image(systemName: "info.circle")
-                    .font(.system(size: 15, weight: .regular))
-                    .foregroundStyle(theme.secondaryInk)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(AppStrings.t("Detail & Episode", en: "Details & Episodes"))
-
-            Rectangle().fill(theme.separator.opacity(0.45)).frame(width: 0.5, height: 16)
-
-            Button { Haptics.tap(); onWatchTogether() } label: {
-                Image(systemName: "person.2")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(theme.accent)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(AppStrings.t("Nonton Bareng", en: "Watch Together"))
-
-            if onRemove != nil || onInfo != nil {
-                Rectangle().fill(theme.separator.opacity(0.45)).frame(width: 0.5, height: 16)
-
-                Menu {
-                    Button { Haptics.tap(); onPlay() } label: {
-                        Label(AppStrings.t("Lanjutkan", en: "Resume"), systemImage: "play.fill")
-                    }
-                    if let onInfo {
-                        Button { Haptics.tap(); onInfo() } label: {
-                            Label(AppStrings.t("Detail & Episode", en: "Details & Episodes"), systemImage: "info.circle")
-                        }
-                    }
-                    Button { Haptics.tap(); onWatchTogether() } label: {
-                        Label(AppStrings.t("Nonton Bareng", en: "Watch Together"), systemImage: "person.2")
-                    }
-                    if let onRemove {
-                        Divider()
-                        Button(role: .destructive) { Haptics.tap(); onRemove() } label: {
-                            Label(AppStrings.t("Hapus dari Riwayat", en: "Remove from History"), systemImage: "trash")
-                        }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(theme.secondaryInk)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel(AppStrings.t("Opsi lainnya", en: "More options"))
-            }
-        }
-        .frame(height: 34)
-        .background(theme.surface)
     }
 }
 typealias CinemaHistoryHorizontalCard = CinemaPosterHistoryCard
@@ -468,6 +427,7 @@ struct CinemaNetflixEpisodeRow: View {
     var isCurrent: Bool = false
     var isWatched: Bool = false
     var progressFraction: Double? = nil
+    var fillerKind: AnimeFillerKind? = nil
     let onPlay: () -> Void
     let onWatchTogether: () -> Void
     var onToggleWatched: (() -> Void)? = nil
@@ -517,10 +477,15 @@ struct CinemaNetflixEpisodeRow: View {
                             .foregroundStyle(isCurrent ? theme.accent : theme.ink)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
-                        if let rt = episode.runtime, rt > 0 {
-                            Text("\(rt)m")
-                                .font(.system(size: 11.5).monospacedDigit())
-                                .foregroundStyle(theme.mutedInk)
+                        HStack(spacing: 6) {
+                            if let rt = episode.runtime, rt > 0 {
+                                Text("\(rt)m")
+                                    .font(.system(size: 11.5).monospacedDigit())
+                                    .foregroundStyle(theme.mutedInk)
+                            }
+                            if let fillerKind {
+                                CinemaAnimeFillerBadge(kind: fillerKind)
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

@@ -195,53 +195,61 @@ struct AgendaHubView: View {
     // MARK: - Quiet Header Bar (4pt Grid, Weights 400–600)
 
     private func headerBar(selectionBinding: Binding<AgendaSubTab>) -> some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 8) {
+        VStack(spacing: AppSpacing.md) {
+            HStack(spacing: AppSpacing.sm) {
                 Text(AppStrings.tabAgenda)
-                    .font(.system(size: 26, weight: .semibold))
-                    .tracking(-0.35)
+                    .font(AppType.screenTitle)
+                    .tracking(-0.3)
                     .foregroundStyle(theme.ink)
 
                 Spacer()
 
-                // Quiet Apple Calendar Sync Pill
-                Button {
-                    Haptics.tap()
-                    Task { await store.enableAndSyncAppleCalendar() }
-                } label: {
-                    HStack(spacing: 6) {
-                        if calSync.isSyncing {
-                            ProgressView()
-                                .scaleEffect(0.7)
-                        } else {
-                            Image(systemName: calSync.isSyncEnabled && calSync.isAuthorized ? "calendar.badge.checkmark" : "calendar")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(calSync.isSyncEnabled && calSync.isAuthorized ? SemanticPalette.success : theme.secondaryInk)
+                AdaptiveChromeGroup(spacing: 6) {
+                    HStack(spacing: 4) {
+                        // Quiet Apple Calendar Sync Pill (44pt comfortable hit target)
+                        Button {
+                            Haptics.tap()
+                            Task { await store.enableAndSyncAppleCalendar() }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if calSync.isSyncing {
+                                    ProgressView()
+                                        .scaleEffect(0.7)
+                                } else {
+                                    Image(systemName: calSync.isSyncEnabled && calSync.isAuthorized ? "calendar.badge.checkmark" : "calendar")
+                                        .font(.footnote.weight(.medium))
+                                        .foregroundStyle(calSync.isSyncEnabled && calSync.isAuthorized ? SemanticPalette.success : theme.secondaryInk)
+                                }
+                                Text(calSync.isSyncEnabled && calSync.isAuthorized
+                                     ? "\(calSync.lastSyncedCount)"
+                                     : AppStrings.t("Kalender", en: "Calendar"))
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(theme.ink)
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(height: 38)
+                            .adaptiveAppChrome(shape: .capsule, interactive: true)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
-                        Text(calSync.isSyncEnabled && calSync.isAuthorized
-                             ? "\(calSync.lastSyncedCount)"
-                             : AppStrings.t("Kalender", en: "Calendar"))
-                            .font(.system(size: 12.5, weight: .medium).monospacedDigit())
-                            .foregroundStyle(theme.ink)
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(height: 36)
-                    .liquidGlassPill(interactive: true)
-                }
-                .buttonStyle(GelatinousPressStyle(scale: 0.97))
-                .disabled(calSync.isSyncing)
+                        .buttonStyle(GelatinousPressStyle(scale: 0.96))
+                        .disabled(calSync.isSyncing)
 
-                // Quiet Mimo Shortcut
-                Button {
-                    Haptics.tap()
-                    store.activeChatThread = .mimo
-                } label: {
-                    MimoBlobView(mode: .idle, size: 22)
-                        .frame(width: 36, height: 36)
-                        .liquidGlassPill(interactive: true)
+                        // Quiet Mimo Shortcut (44x44pt HIG target)
+                        Button {
+                            Haptics.tap()
+                            store.activeChatThread = .mimo
+                        } label: {
+                            MimoBlobView(mode: .idle, size: 22)
+                                .frame(width: 38, height: 38)
+                                .adaptiveAppChrome(shape: .capsule, interactive: true)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(GelatinousPressStyle(scale: 0.96))
+                        .accessibilityLabel(AppStrings.t("Tanya Mimo", en: "Ask Mimo"))
+                    }
                 }
-                .buttonStyle(GelatinousPressStyle(scale: 0.97))
-                .accessibilityLabel(AppStrings.t("Tanya Mimo", en: "Ask Mimo"))
             }
 
             LiquidGlassSegmentedControl(
@@ -250,9 +258,9 @@ struct AgendaHubView: View {
                 title: \.title
             )
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
+        .padding(.horizontal, AppSpacing.screenHorizontal)
+        .padding(.top, AppSpacing.xs)
+        .padding(.bottom, AppSpacing.sm)
     }
 
     // MARK: - Sub-Tab 1: Jadwal (Hari Ini, Rencana & Pengingat, Shift Soffie + Riwayat Stase)
@@ -324,29 +332,29 @@ struct AgendaHubView: View {
                                 selectedHorizonYMD = isSelected ? nil : ymd
                             }
                         } label: {
-                            VStack(spacing: 4) {
+                            VStack(spacing: 5) {
                                 Text(shortWeekdayToken(ymd))
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(isToday || isSelected ? theme.accent : theme.mutedInk)
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(isToday || isSelected ? theme.accent : theme.secondaryInk)
                                 Text(dayNum)
-                                    .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                                    .font(.subheadline.weight(.semibold).monospacedDigit())
                                     .foregroundStyle(isToday ? theme.accentInk : theme.ink)
-                                    .frame(width: 28, height: 28)
+                                    .frame(width: 30, height: 30)
                                     .background(isToday ? theme.accent : (isSelected ? theme.accent.opacity(0.16) : Color.clear), in: Circle())
                                 Text(compactShiftBadge(shift?.shiftCode))
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .foregroundStyle(shift != nil ? shiftColor(shift!.shiftCode) : theme.mutedInk.opacity(0.6))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(shift != nil ? shiftColor(shift!.shiftCode) : theme.mutedInk.opacity(0.55))
                                 HStack(spacing: 3) {
-                                    if isFreeSlot { Circle().fill(SemanticPalette.success).frame(width: 4.5, height: 4.5) }
-                                    if hasPlan { Circle().fill(theme.accent).frame(width: 4.5, height: 4.5) }
-                                    if isPredictedPeriod { Circle().fill(SemanticPalette.destructive).frame(width: 4.5, height: 4.5) }
+                                    if isFreeSlot { Circle().fill(SemanticPalette.success).frame(width: 5, height: 5) }
+                                    if hasPlan { Circle().fill(theme.accent).frame(width: 5, height: 5) }
+                                    if isPredictedPeriod { Circle().fill(SemanticPalette.destructive).frame(width: 5, height: 5) }
                                     if !isFreeSlot && !hasPlan && !isPredictedPeriod {
-                                        Circle().fill(Color.clear).frame(width: 4.5, height: 4.5)
+                                        Circle().fill(Color.clear).frame(width: 5, height: 5)
                                     }
                                 }
                             }
-                            .frame(width: 46)
-                            .padding(.vertical, 8)
+                            .frame(width: 52)
+                            .padding(.vertical, 10)
                             .background(
                                 isSelected
                                     ? theme.accent.opacity(0.12)
@@ -380,29 +388,34 @@ struct AgendaHubView: View {
                 }()
 
                 VStack(alignment: .leading, spacing: 6) {
+                    Rectangle()
+                        .fill(theme.separator.opacity(0.65))
+                        .frame(height: 0.5)
+                        .padding(.bottom, 4)
+
                     HStack(spacing: 8) {
                         Text(shortDateWithWeekday(pickedYMD))
-                            .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                            .font(.footnote.weight(.semibold).monospacedDigit())
                             .foregroundStyle(theme.ink)
 
                         if let sh = pickedShift {
                             HStack(spacing: 4) {
                                 Circle().fill(shiftColor(sh.shiftCode)).frame(width: 6, height: 6)
                                 Text(shortShiftLabel(sh))
-                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .font(.caption.weight(.semibold))
                                     .foregroundStyle(theme.ink)
                                 if let tm = shiftTimeSummary(sh) {
                                     Text("· \(tm)")
-                                        .font(.system(size: 11).monospacedDigit())
+                                        .font(.caption2.monospacedDigit())
                                         .foregroundStyle(theme.secondaryInk)
                                 }
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .background(theme.canvas, in: Capsule())
+                            .background(theme.surface2, in: Capsule())
                         } else {
                             Text(AppStrings.t("Belum ada shift", en: "No shift"))
-                                .font(.system(size: 11.5))
+                                .font(.caption)
                                 .foregroundStyle(theme.mutedInk)
                         }
 
@@ -413,10 +426,10 @@ struct AgendaHubView: View {
                             openShiftEditor(for: pickedShift, defaultDateYMD: pickedYMD)
                         } label: {
                             Text(pickedShift == nil ? AppStrings.t("Catat", en: "Log") : AppStrings.t("Ubah", en: "Edit"))
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(theme.accent)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
                                 .background(theme.accent.opacity(0.12), in: Capsule())
                         }
                         .buttonStyle(.plain)
@@ -426,7 +439,7 @@ struct AgendaHubView: View {
                         HStack(spacing: 5) {
                             Circle().fill(SemanticPalette.destructive).frame(width: 5.5, height: 5.5)
                             Text(AppStrings.t("Prakiraan hari haid Soffie", en: "Predicted period day"))
-                                .font(.system(size: 11.5, weight: .medium))
+                                .font(.caption.weight(.medium))
                                 .foregroundStyle(SemanticPalette.destructive)
                         }
                     }
@@ -434,7 +447,7 @@ struct AgendaHubView: View {
                     ForEach(dayEvents.prefix(2)) { evMsg in
                         if let ev = evMsg.eventJson {
                             Text("· \(ev.title)")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(.caption.weight(.medium))
                                 .foregroundStyle(theme.secondaryInk)
                                 .lineLimit(1)
                         }
@@ -442,24 +455,18 @@ struct AgendaHubView: View {
 
                     ForEach(dayReminders.prefix(2)) { rem in
                         Text("· \(rem.title)")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(.caption.weight(.medium))
                             .foregroundStyle(theme.secondaryInk)
                             .lineLimit(1)
                     }
                 }
-                .padding(11)
-                .background(theme.canvas.opacity(0.75), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 13, style: .continuous)
-                        .strokeBorder(theme.separator.opacity(0.55), lineWidth: 0.6)
-                )
+                .padding(.top, 2)
                 .transition(.opacity)
             }
         }
-        .padding(14)
-        .background(theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(theme.separator.opacity(0.55), lineWidth: 0.6))
-        .padding(.horizontal, 16)
+        .padding(AppSpacing.lg)
+        .appQuietCard(cornerRadius: AppRadius.card)
+        .padding(.horizontal, AppSpacing.screenHorizontal)
     }
 
     private func horizonLegendDot(_ color: Color, _ label: String) -> some View {
@@ -476,17 +483,19 @@ struct AgendaHubView: View {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "Asia/Jakarta") ?? .current
         let wd = cal.component(.weekday, from: d)
-        let labels = ["", "Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"]
+        let labels = AppStrings.isIndonesian
+            ? ["", "Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"]
+            : ["", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
         return labels.indices.contains(wd) ? labels[wd] : ""
     }
 
     private func compactShiftBadge(_ code: String?) -> String {
         switch code {
-        case "pagi": return "P"
-        case "siang": return "S"
-        case "malam": return "M"
-        case "lepas_jaga": return "LJ"
-        case "libur": return "Lib"
+        case "pagi": return AppStrings.t("P", en: "AM")
+        case "siang": return AppStrings.t("S", en: "PM")
+        case "malam": return AppStrings.t("M", en: "NT")
+        case "lepas_jaga": return AppStrings.t("LJ", en: "PN")
+        case "libur": return AppStrings.t("Lib", en: "Off")
         default: return "·"
         }
     }
@@ -559,71 +568,34 @@ struct AgendaHubView: View {
                 // Next Free / Quality Time Window
                 VStack(alignment: .leading, spacing: 4) {
                     Text(AppStrings.t("Waktu luang terdekat", en: "Next free window"))
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(theme.secondaryInk)
 
                     if let slot = nextQualityTimeSlot {
                         Text(slot.dateYMD == store.todayJakarta
                              ? AppStrings.t("Hari ini", en: "Today")
                              : shortDateWithWeekday(slot.dateYMD))
-                            .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
                             .foregroundStyle(theme.ink)
                             .lineLimit(1)
                         Text(slot.detail)
-                            .font(.system(size: 12))
+                            .font(.caption)
                             .foregroundStyle(theme.secondaryInk)
                             .lineLimit(1)
                     } else {
                         Text(AppStrings.t("Belum ada jadwal", en: "No shifts ahead"))
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(theme.mutedInk)
                         Text(AppStrings.t("Impor jadwal shift", en: "Import roster"))
-                            .font(.system(size: 12))
+                            .font(.caption)
                             .foregroundStyle(theme.secondaryInk)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-
-            Rectangle()
-                .fill(theme.ink.opacity(0.08))
-                .frame(height: 0.75)
-
-            // Quiet Apple Calendar Row
-            HStack(spacing: 8) {
-                Image(systemName: calSync.isSyncEnabled && calSync.isAuthorized ? "checkmark.circle.fill" : "calendar")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(calSync.isSyncEnabled && calSync.isAuthorized ? SemanticPalette.success : theme.secondaryInk)
-
-                Text(calSync.isSyncEnabled && calSync.isAuthorized
-                     ? AppStrings.t("Apple Calendar · \(calSync.lastSyncedCount) jadwal tersinkron", en: "Apple Calendar · \(calSync.lastSyncedCount) events synced")
-                     : AppStrings.t("Hubungkan ke Apple Calendar", en: "Connect to Apple Calendar"))
-                    .font(.system(size: 12.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(theme.secondaryInk)
-                    .lineLimit(1)
-
-                Spacer()
-
-                Button {
-                    Haptics.tap()
-                    Task { await store.enableAndSyncAppleCalendar() }
-                } label: {
-                    Text(calSync.isSyncEnabled && calSync.isAuthorized
-                         ? AppStrings.t("Sinkronkan", en: "Sync")
-                         : AppStrings.t("Aktifkan", en: "Enable"))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(theme.accent)
-                }
-                .buttonStyle(.plain)
-                .disabled(calSync.isSyncing)
-            }
         }
         .padding(16)
-        .background(theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(theme.separator.opacity(0.55), lineWidth: 0.6)
-        )
+        .appQuietCard(cornerRadius: 16)
         .padding(.horizontal, 16)
     }
 
@@ -636,11 +608,11 @@ struct AgendaHubView: View {
             HStack {
                 HStack(spacing: 6) {
                     Text(AppStrings.t("Rencana & Pengingat", en: "Upcoming & Reminders"))
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(theme.ink)
                     if totalItems > 0 {
                         Text("\(totalItems)")
-                            .font(.system(size: 12, weight: .medium).monospacedDigit())
+                            .font(.caption.weight(.medium).monospacedDigit())
                             .foregroundStyle(theme.secondaryInk)
                     }
                 }
@@ -653,10 +625,12 @@ struct AgendaHubView: View {
                     activeSheet = .addReminder
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(theme.accent)
-                        .frame(width: 28, height: 28)
-                        .background(theme.accent.opacity(0.10), in: Circle())
+                        .frame(width: 32, height: 32)
+                        .background(theme.accent.opacity(0.12), in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(GelatinousPressStyle(scale: 0.94))
                 .accessibilityLabel(AppStrings.t("Tambah pengingat", en: "Add reminder"))
@@ -737,29 +711,25 @@ struct AgendaHubView: View {
                 }
             }
         }
-        .padding(16)
-        .background(theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(theme.separator.opacity(0.55), lineWidth: 0.6)
-        )
-        .padding(.horizontal, 16)
+        .padding(AppSpacing.lg)
+        .appQuietCard(cornerRadius: AppRadius.card)
+        .padding(.horizontal, AppSpacing.screenHorizontal)
     }
 
     private func upcomingPlanRow(icon: String, iconColor: Color, title: String, subtitle: String, trailing: String) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 14, weight: .medium))
+                .font(.footnote.weight(.medium))
                 .foregroundStyle(iconColor)
                 .frame(width: 24, height: 24)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(theme.ink)
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(.system(size: 12).monospacedDigit())
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(theme.secondaryInk)
                     .lineLimit(1)
             }
@@ -767,7 +737,7 @@ struct AgendaHubView: View {
             Spacer(minLength: 8)
 
             Text(trailing)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.caption.weight(.medium))
                 .foregroundStyle(theme.secondaryInk)
         }
         .padding(.vertical, 8)
@@ -845,14 +815,14 @@ struct AgendaHubView: View {
                 }
             }
 
-            // Clean Inline Switcher: Upcoming vs Archived Stase History
-            HStack(spacing: 4) {
+            // Clean Apple-Style Underline Scope Switcher (Eliminates Nested Segmented Box Inside Card!)
+            HStack(spacing: 20) {
                 scopePill(
                     title: AppStrings.t("Akan datang", en: "Upcoming"),
                     count: upcomingShifts.count,
                     selected: shiftScope == .upcoming
                 ) {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                    withAnimation(.easeOut(duration: 0.18)) {
                         shiftScope = .upcoming
                     }
                 }
@@ -861,13 +831,17 @@ struct AgendaHubView: View {
                     count: archivedShifts.count,
                     selected: shiftScope == .history
                 ) {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                    withAnimation(.easeOut(duration: 0.18)) {
                         shiftScope = .history
                     }
                 }
+                Spacer(minLength: 0)
             }
-            .padding(4)
-            .background(theme.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(theme.separator.opacity(0.5))
+                    .frame(height: 0.5)
+            }
 
             if shiftScope == .upcoming {
                 upcomingShiftsList
@@ -876,11 +850,7 @@ struct AgendaHubView: View {
             }
         }
         .padding(16)
-        .background(theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(theme.separator.opacity(0.55), lineWidth: 0.6)
-        )
+        .appQuietCard(cornerRadius: 16)
         .padding(.horizontal, 16)
     }
 
@@ -889,17 +859,22 @@ struct AgendaHubView: View {
             Haptics.selection()
             action()
         } label: {
-            HStack(spacing: 4) {
-                Text(title)
-                    .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
-                Text("\(count)")
-                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(selected ? theme.ink.opacity(0.72) : theme.mutedInk)
+            VStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    Text(title)
+                        .font(.footnote.weight(selected ? .semibold : .medium))
+                    Text("\(count)")
+                        .font(.caption.weight(.medium).monospacedDigit())
+                        .foregroundStyle(selected ? theme.accent.opacity(0.82) : theme.mutedInk)
+                }
+                .foregroundStyle(selected ? theme.accent : theme.secondaryInk)
+                Rectangle()
+                    .fill(selected ? theme.accent : Color.clear)
+                    .frame(height: 2)
+                    .clipShape(Capsule())
             }
-            .foregroundStyle(selected ? theme.ink : theme.secondaryInk)
-            .frame(maxWidth: .infinity)
-            .frame(height: 30)
-            .background(selected ? theme.surface : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .fixedSize(horizontal: true, vertical: false)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

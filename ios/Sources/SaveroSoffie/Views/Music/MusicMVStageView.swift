@@ -1,7 +1,7 @@
 @preconcurrency import AVFoundation
 import SwiftUI
 
-// MARK: - Vertical MV Mode (Clean 16:9 Music Video Box + Live Depth-Blurred Synced Lyrics Below — /unslop)
+// MARK: - Vertical MV Mode (Clean 16:9 Music Video Box + Frameless Soft-Blurred Synced Lyrics Below — /unslop)
 
 struct MusicMVStageAndLyricsView: View {
     let track: MusicTrack
@@ -16,25 +16,30 @@ struct MusicMVStageAndLyricsView: View {
     @State private var mvLoadFailed = false
     @State private var mvPlayer: AVPlayer? = nil
     @State private var isEmbeddedWebFallback = false
+    @State private var embedStartSeconds: Double = 0
+    @State private var embedSeekSeconds: Double? = nil
+    @State private var embedSeekToken: Int = 0
+    @State private var lastObservedAudioSec: Double = 0
     @State private var showTapPlayFeedback = false
     @State private var tapFeedbackTask: Task<Void, Never>? = nil
     @State private var userIsScrollingLyrics = false
     @State private var lyricsScrollResetTask: Task<Void, Never>? = nil
+    @State private var readySyncTask: Task<Void, Never>? = nil
 
     private var activeLyricIndex: Int? {
         music.lyrics?.activeLineIndex(atSeconds: music.currentTimeSeconds)
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            // 1. Clean 16:9 Simple Music Video Box (Zero Clutter, Hairline Border, 14pt Radius)
+        VStack(spacing: 10) {
+            // 1. Clean 16:9 Music Video Box (Zero Clutter, Hairline Border, 14pt Radius)
             mvVideoBox
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
 
-            // 2. Live Depth-Blurred Synced Lyrics Panel Beneath Video
-            blurredSyncedLyricsCard
-                .padding(.horizontal, 16)
+            // 2. Frameless Soft-Blurred Synced Lyrics Directly Over Ambient Backdrop (Zero Box/Border!)
+            framelessBlurredLyricsLayer
+                .padding(.horizontal, 18)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .task(id: track.id) {
@@ -44,12 +49,15 @@ struct MusicMVStageAndLyricsView: View {
             syncMVPlaybackState(playing: playing)
         }
         .onChange(of: music.currentTimeSeconds) { _, sec in
-            syncMVPositionIfDrifted(targetSec: sec)
+            let jumped = abs(sec - lastObservedAudioSec) > 1.35
+            lastObservedAudioSec = sec
+            syncMVPositionIfDrifted(targetSec: sec, forceImmediate: jumped)
         }
         .onDisappear {
             teardownMVPlayer()
             tapFeedbackTask?.cancel()
             lyricsScrollResetTask?.cancel()
+            readySyncTask?.cancel()
         }
     }
 
@@ -65,7 +73,17 @@ struct MusicMVStageAndLyricsView: View {
                 CinemaInlineTrailerPlayer(
                     youtubeKey: vid,
                     isMuted: true,
-                    onPlaybackStateChange: { _ in }
+                    startSeconds: embedStartSeconds,
+                    isPlaying: music.isPlaying,
+                    seekSeconds: embedSeekSeconds,
+                    seekToken: embedSeekToken,
+                    onPlaybackStateChange: { ready in
+                        if ready {
+                            // Snap embedded YouTube MV to exact live audio timestamp once stream begins
+                            embedSeekSeconds = max(0, music.currentTimeSeconds)
+                            embedSeekToken += 1
+                        }
+                    }
                 )
             } else if let artURL = music.currentHDArtworkURL ?? track.resolvedArtworkURL {
                 CachedRemoteImage(url: artURL, maxPixelSize: 640) { img in
@@ -83,7 +101,7 @@ struct MusicMVStageAndLyricsView: View {
                     Image(systemName: "film")
                         .font(.system(size: 18, weight: .regular))
                         .foregroundStyle(.white.opacity(0.55))
-                    Text(AppStrings.t("MV tidak tersedia", en: "Music video unavailable"))
+                    Text(AppStrings.t("MV resmi belum tersedia", en: "Official MV unavailable"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.white.opacity(0.68))
                 }
@@ -133,57 +151,50 @@ struct MusicMVStageAndLyricsView: View {
         }
     }
 
-    // MARK: - 2. Live Depth-Blurred Synced Lyrics Panel
+    // MARK: - 2. Frameless Soft Depth-Blurred Synced Lyrics (Zero Card Border!)
 
-    private var blurredSyncedLyricsCard: some View {
+    private var framelessBlurredLyricsLayer: some View {
         ZStack(alignment: .topTrailing) {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color.white.opacity(0.055))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
-                )
-
             if let lyr = music.lyrics, !lyr.lines.isEmpty {
                 let currentIdx = activeLyricIndex
                 let allowDepthBlur = !thermal.isCritical && lyr.isSynced
 
                 ScrollViewReader { proxy in
                     ScrollView(showsIndicators: false) {
-                        LazyVStack(alignment: .leading, spacing: 14) {
+                        LazyVStack(alignment: .leading, spacing: 15) {
                             ForEach(Array(lyr.lines.enumerated()), id: \.element.id) { idx, line in
                                 let dist = currentIdx.map { abs(idx - $0) } ?? 99
                                 let isActive = (currentIdx == idx)
                                 let blurRadius: CGFloat = {
                                     guard allowDepthBlur else { return 0 }
                                     if isActive { return 0 }
-                                    if dist == 1 { return 1.1 }
-                                    return 2.3
+                                    if dist == 1 { return 1.5 }
+                                    return 3.0
                                 }()
                                 let lineOpacity: Double = {
-                                    if !lyr.isSynced { return 0.84 }
+                                    if !lyr.isSynced { return 0.86 }
                                     if isActive { return 1.0 }
-                                    if dist == 1 { return 0.46 }
-                                    return 0.24
+                                    if dist == 1 { return 0.44 }
+                                    return 0.22
                                 }()
 
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(line.text)
-                                        .font(.system(size: isActive ? 17.5 : 15, weight: isActive ? .semibold : .medium))
-                                        .lineSpacing(2.5)
+                                        .font(.system(size: isActive ? 19 : 15.5, weight: isActive ? .semibold : .medium))
+                                        .lineSpacing(3)
                                         .foregroundStyle(isActive ? Color.white : Color.white.opacity(lineOpacity))
                                         .multilineTextAlignment(.leading)
 
                                     if music.showTranslatedLyrics, let tr = line.translatedText, !tr.isEmpty {
                                         Text(tr)
-                                            .font(.system(size: isActive ? 12.5 : 11.5, weight: .regular))
-                                            .foregroundStyle(Color.white.opacity(isActive ? 0.72 : 0.34))
+                                            .font(.system(size: isActive ? 13 : 11.5, weight: .regular))
+                                            .foregroundStyle(Color.white.opacity(isActive ? 0.72 : 0.32))
                                             .lineSpacing(1.5)
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .blur(radius: blurRadius)
-                                .animation(.easeOut(duration: 0.24), value: currentIdx)
+                                .animation(.easeOut(duration: 0.28), value: currentIdx)
                                 .contentShape(Rectangle())
                                 .onTapGesture {
                                     guard lyr.isSynced else { return }
@@ -194,9 +205,9 @@ struct MusicMVStageAndLyricsView: View {
                                 .id(line.id)
                             }
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 28)
-                        .padding(.bottom, 44)
+                        .padding(.horizontal, 4)
+                        .padding(.top, 38)
+                        .padding(.bottom, 42)
                     }
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 10)
@@ -214,8 +225,8 @@ struct MusicMVStageAndLyricsView: View {
                         LinearGradient(
                             stops: [
                                 .init(color: .clear, location: 0.0),
-                                .init(color: .black, location: 0.10),
-                                .init(color: .black, location: 0.84),
+                                .init(color: .black, location: 0.16),
+                                .init(color: .black, location: 0.78),
                                 .init(color: .clear, location: 1.0)
                             ],
                             startPoint: .top,
@@ -224,7 +235,7 @@ struct MusicMVStageAndLyricsView: View {
                     )
                     .onChange(of: currentIdx) { _, nextIdx in
                         guard let nextIdx, !userIsScrollingLyrics, lyr.lines.indices.contains(nextIdx) else { return }
-                        withAnimation(.easeOut(duration: 0.36)) {
+                        withAnimation(.easeOut(duration: 0.38)) {
                             proxy.scrollTo(lyr.lines[nextIdx].id, anchor: UnitPoint(x: 0.5, y: 0.36))
                         }
                     }
@@ -254,7 +265,7 @@ struct MusicMVStageAndLyricsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
-            // Quiet Top-Right Action Icons (Translate + Expand Lyrics)
+            // Quiet Floating Action Icons (Frameless — Zero Box Container)
             HStack(spacing: 6) {
                 if music.lyrics != nil {
                     Button {
@@ -263,9 +274,9 @@ struct MusicMVStageAndLyricsView: View {
                     } label: {
                         Image(systemName: "translate")
                             .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(music.showTranslatedLyrics ? .black : .white.opacity(0.76))
+                            .foregroundStyle(music.showTranslatedLyrics ? .black : .white.opacity(0.78))
                             .frame(width: 28, height: 28)
-                            .background(music.showTranslatedLyrics ? Color.white : Color.black.opacity(0.36), in: Circle())
+                            .background(music.showTranslatedLyrics ? Color.white : Color.white.opacity(0.10), in: Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(AppStrings.t("Terjemahkan lirik", en: "Translate lyrics"))
@@ -277,25 +288,25 @@ struct MusicMVStageAndLyricsView: View {
                 } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.76))
+                        .foregroundStyle(.white.opacity(0.78))
                         .frame(width: 28, height: 28)
-                        .background(Color.black.opacity(0.36), in: Circle())
+                        .background(Color.white.opacity(0.10), in: Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(AppStrings.t("Buka lirik penuh", en: "Expand lyrics"))
             }
-            .padding(10)
+            .padding(.top, 4)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    // MARK: - MV Resolution & Tight Audio-Clock Sync
+    // MARK: - MV Resolution & Exact Audio-Clock Sync (AVPlayer Ready-Wait + Embed Timestamp Lock)
 
     private func loadMusicVideo(for track: MusicTrack) async {
         teardownMVPlayer()
         isLoadingMV = true
         mvLoadFailed = false
         isEmbeddedWebFallback = false
+        lastObservedAudioSec = music.currentTimeSeconds
 
         let resolved = await YouTubeMusicEngine.shared.resolveMusicVideo(for: track)
         guard !Task.isCancelled else { return }
@@ -321,37 +332,76 @@ struct MusicMVStageAndLyricsView: View {
             p.automaticallyWaitsToMinimizeStalling = true
             p.actionAtItemEnd = .none
 
-            let startSec = max(0, music.currentTimeSeconds)
-            if startSec > 0.5 {
-                let cm = CMTime(seconds: startSec, preferredTimescale: 600)
-                await p.seek(to: cm, toleranceBefore: CMTime(seconds: 0.35, preferredTimescale: 600), toleranceAfter: CMTime(seconds: 0.35, preferredTimescale: 600))
-            }
-            guard !Task.isCancelled else { p.pause(); return }
-            if music.isPlaying { p.play() }
             mvPlayer = p
             isLoadingMV = false
+
+            // Wait until AVPlayerItem is actually .readyToPlay before seeking so iOS NEVER drops the initial timestamp!
+            readySyncTask?.cancel()
+            readySyncTask = Task { @MainActor in
+                var waitedMs = 0
+                while !Task.isCancelled && item.status == .unknown && waitedMs < 4500 {
+                    try? await Task.sleep(for: .milliseconds(75))
+                    waitedMs += 75
+                }
+                guard !Task.isCancelled, mvPlayer === p else { return }
+                let exactSec = max(0, music.currentTimeSeconds)
+                if exactSec > 0.25 {
+                    let cm = CMTime(seconds: exactSec, preferredTimescale: 600)
+                    await p.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
+                }
+                guard !Task.isCancelled, mvPlayer === p else { return }
+                if music.isPlaying { p.play() } else { p.pause() }
+            }
         } else {
+            embedStartSeconds = max(0, music.currentTimeSeconds)
+            embedSeekSeconds = embedStartSeconds
+            embedSeekToken += 1
             isEmbeddedWebFallback = true
             isLoadingMV = false
         }
     }
 
     private func syncMVPlaybackState(playing: Bool) {
-        guard let p = mvPlayer else { return }
-        if playing { p.play() } else { p.pause() }
+        if let p = mvPlayer {
+            if playing {
+                let target = max(0, music.currentTimeSeconds)
+                let cur = CMTimeGetSeconds(p.currentTime())
+                if !cur.isFinite || abs(cur - target) > 0.55 {
+                    let cm = CMTime(seconds: target, preferredTimescale: 600)
+                    p.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
+                }
+                p.play()
+            } else {
+                p.pause()
+            }
+        } else if isEmbeddedWebFallback && playing {
+            embedSeekSeconds = max(0, music.currentTimeSeconds)
+            embedSeekToken += 1
+        }
     }
 
-    private func syncMVPositionIfDrifted(targetSec: Double) {
+    private func syncMVPositionIfDrifted(targetSec: Double, forceImmediate: Bool) {
+        let clamped = max(0, targetSec)
+        if isEmbeddedWebFallback {
+            if forceImmediate {
+                embedSeekSeconds = clamped
+                embedSeekToken += 1
+            }
+            return
+        }
         guard let p = mvPlayer, p.currentItem?.status == .readyToPlay else { return }
         let cur = CMTimeGetSeconds(p.currentTime())
         guard cur.isFinite else { return }
-        if abs(cur - targetSec) > 1.8 {
-            let cm = CMTime(seconds: max(0, targetSec), preferredTimescale: 600)
-            p.seek(to: cm, toleranceBefore: CMTime(seconds: 0.3, preferredTimescale: 600), toleranceAfter: CMTime(seconds: 0.3, preferredTimescale: 600))
+        let threshold: Double = forceImmediate ? 0.25 : 0.60
+        if abs(cur - clamped) > threshold {
+            let cm = CMTime(seconds: clamped, preferredTimescale: 600)
+            p.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
         }
     }
 
     private func teardownMVPlayer() {
+        readySyncTask?.cancel()
+        readySyncTask = nil
         mvPlayer?.pause()
         mvPlayer?.replaceCurrentItem(with: nil)
         mvPlayer = nil

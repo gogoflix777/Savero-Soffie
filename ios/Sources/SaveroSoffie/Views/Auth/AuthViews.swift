@@ -23,11 +23,11 @@ struct LoginView: View {
                     .liquidGlassCard(cornerRadius: 30, tint: theme.accent.opacity(0.18))
 
                 VStack(spacing: 6) {
-                    Text("Masuk ke Ruang Kita")
-                        .font(.system(size: 26, weight: .bold))
+                    Text(AppStrings.t("Masuk ke Ruang Kita", en: "Sign In to Our Space"))
+                        .font(AppType.screenTitle)
                         .tracking(-0.3)
                         .foregroundStyle(theme.ink)
-                    Text("Ruang privat Savero & Soffie di Semarang.")
+                    Text(AppStrings.t("Ruang privat Savero & Soffie di Semarang.", en: "Private couple space for Savero & Soffie."))
                         .font(.subheadline)
                         .foregroundStyle(theme.secondaryInk)
                         .multilineTextAlignment(.center)
@@ -133,10 +133,10 @@ struct ProfileSetupView: View {
                 .frame(width: 78, height: 78)
 
             VStack(spacing: 6) {
-                Text("Pilih Profil Anda")
-                    .font(.system(size: 26, weight: .heavy, design: .rounded))
+                Text(AppStrings.t("Pilih Profil Anda", en: "Choose Your Profile"))
+                    .font(AppType.screenTitle)
                     .foregroundStyle(theme.ink)
-                Text("Akun ini akan ditautkan ke profil pilihan Anda agar sinkron di Web & iOS.")
+                Text(AppStrings.t("Akun ini akan ditautkan ke profil pilihan Anda agar sinkron di Web & iOS.", en: "This account links to your profile and stays synced across devices."))
                     .font(.subheadline)
                     .foregroundStyle(theme.secondaryInk)
                     .multilineTextAlignment(.center)

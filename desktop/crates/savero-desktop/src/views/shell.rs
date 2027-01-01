@@ -6,20 +6,26 @@
 //! + Compact Spotify Music Deck + LiveKit Call + Cinema PiP.
 
 use crate::icons::{
-    ICON_CHAT, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_CINEMA, ICON_CLOSE, ICON_DOWNLOAD,
-    ICON_LYRICS, ICON_MAXIMIZE, ICON_MINIMIZE, ICON_MUSIC, ICON_PANEL_RIGHT, ICON_PERSON,
-    ICON_PHONE, ICON_REPEAT, ICON_SEARCH, ICON_SHUFFLE, ICON_SKIP_NEXT, ICON_SKIP_PREV, ICON_USERS,
-    MorphPlayPauseSvg, MorphThemeSvg, MorphVolumeSvg, SvgIcon,
+    ICON_BOOKMARK, ICON_CALENDAR, ICON_CHAT, ICON_CHECK, ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT,
+    ICON_CINEMA, ICON_CLOSE, ICON_DOWNLOAD, ICON_EXTERNAL, ICON_LOCK, ICON_LYRICS, ICON_MAXIMIZE,
+    ICON_MINIMIZE, ICON_MUSIC, ICON_PANEL_RIGHT, ICON_PERSON, ICON_PHONE, ICON_REFRESH,
+    ICON_REPEAT, ICON_SEARCH, ICON_SHUFFLE, ICON_SKIP_NEXT, ICON_SKIP_PREV, ICON_STAR,
+    ICON_STETHOSCOPE, ICON_TICKET, ICON_TRASH, ICON_USERS, MorphPlayPauseSvg, MorphThemeSvg,
+    MorphVolumeSvg, StreakFlameSvg, SvgIcon,
 };
 use crate::state::{AppState, CinemaEntityRoute};
 use crate::views::chat::ChatCompanionDrawer;
 use crate::views::cinema::CinemaWorkspaceView;
 use crate::views::music::MusicWorkspaceView;
-use crate::views::us_agenda::{AgendaWorkspaceView, SettingsWorkspaceView, UsWorkspaceView};
+use crate::views::settings::SettingsModalView;
+use crate::views::us_agenda::{AgendaWorkspaceView, UsWorkspaceView};
 use dioxus::prelude::*;
 use savero_backend::updater;
 use savero_core::embed_providers::{EmbedUrlOptions, build_embed_url};
-use savero_core::models::{CinemaMultiSearchResult, DesktopTab, MusicPlayerSkin, format_mm_ss};
+use savero_core::models::{
+    ChatRichCard, CinemaCardMovie, CinemaMultiSearchResult, CoupleProfile, DesktopTab,
+    MusicPlayerSkin, STREAK_TIERS, format_mm_ss,
+};
 
 #[component]
 pub fn DesktopShell() -> Element {
@@ -47,8 +53,22 @@ pub fn DesktopShell() -> Element {
     let mut settings_closing = use_signal(|| false);
     let search_open = (state.cinema_search_open)();
     let toast = (state.toast)();
+    let toast_seq = (state.toast_seq)();
     let can_back = state.can_nav_back();
     let can_forward = state.can_nav_forward();
+
+    // Root-scoped bulletproof toast auto-dismiss (NEVER cancelled when a child popover/modal closes!)
+    use_effect(use_reactive!(|(toast_seq,)| {
+        if toast_seq == 0 {
+            return;
+        }
+        spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+            if *state.toast_seq.peek() == toast_seq {
+                state.toast.set(None);
+            }
+        });
+    }));
 
     // GogoFlix-style inline expanding topbar search + instant live dropdown (works even inside Laman Player!)
     let mut quick_search = use_signal(String::new);
@@ -76,6 +96,16 @@ pub fn DesktopShell() -> Element {
                   else { dioxus.send('search'); }
                   return;
                 }
+                if ((e.ctrlKey || e.metaKey) && (e.key === 'd' || e.key === 'D')) {
+                  e.preventDefault();
+                  dioxus.send('discover');
+                  return;
+                }
+                if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+                  e.preventDefault();
+                  dioxus.send('settings');
+                  return;
+                }
                 if (e.altKey && e.key === 'ArrowLeft') {
                   e.preventDefault();
                   dioxus.send('back');
@@ -98,6 +128,11 @@ pub fn DesktopShell() -> Element {
                 "back" => state.nav_back(),
                 "forward" => state.nav_forward(),
                 "search" => state.open_cinema_search(None),
+                "discover" => state.open_cinema_discover(None),
+                "settings" => {
+                    let cur = *state.settings_open.peek();
+                    state.settings_open.set(!cur);
+                }
                 _ => {}
             }
         }
@@ -117,11 +152,19 @@ pub fn DesktopShell() -> Element {
 
     let is_true_fullscreen = cinema_fullscreen && active_cinema.is_some() && !cinema_pip;
     let detail_open = (state.detail_modal)().is_some();
+    let mylist_open = (state.cinema_mylist_open)();
+    let discover_open = (state.cinema_discover_open)();
+    let my_list_count = state.my_list.read().len();
+    let entity_open = !state.cinema_entity_stack.read().is_empty();
+    // NEVER depend on `chat_drawer_open` here! Switching topbar between fixed overlay-mode
+    // and flow-mode on chat toggle caused a 52px vertical layout jump on Cinema/other pages.
     let overlay_hero_topbar = active_tab == DesktopTab::Cinema
         && active_cinema.is_none()
         && !search_open
-        && !settings_open
-        && !chat_drawer_open;
+        && !mylist_open
+        && !discover_open
+        && !entity_open
+        && !settings_open;
 
     // Keep Real Physics Seasonal Canvas synced & paused at 0% CPU outside Cinema Browse or in Player!
     use_effect(move || {
@@ -191,7 +234,7 @@ pub fn DesktopShell() -> Element {
             .await;
             match res {
                 Ok(path) => {
-                    state.show_toast("Terverifikasi SHA-256 · Memasang & membuka ulang...");
+                    state.show_toast("Terverifikasi SHA-256, memasang & membuka ulang...");
                     let _ = updater::spawn_silent_installer_and_exit(&path);
                 }
                 Err(e) => {
@@ -278,17 +321,17 @@ pub fn DesktopShell() -> Element {
         // Apple TV macOS / Netflix Floating Top Navigation Bar (transparent over full-bleed Hero, hidden in True Fullscreen!)
         if !is_true_fullscreen {
             header {
-                class: if (detail_open || overlay_hero_topbar) && !chat_drawer_open { "atv-topbar overlay-mode" } else { "atv-topbar" },
+                class: if detail_open || overlay_hero_topbar { "atv-topbar overlay-mode" } else { "atv-topbar" },
                 onmousedown: move |_| {
                     dioxus_desktop::window().drag();
                 },
                 div { class: "atv-topbar-left",
                     button {
                         class: "atv-brand-btn",
-                        title: "Savero & Soffie · Beranda Cinema",
+                        title: "Savero & Soffie — Beranda Cinema",
                         onmousedown: move |ev| ev.stop_propagation(),
                         onclick: move |_| {
-                            switch_tab(DesktopTab::Cinema);
+                            state.go_cinema_home();
                         },
                         img {
                             class: "atv-brand-logo",
@@ -480,10 +523,15 @@ pub fn DesktopShell() -> Element {
                                                                 }
                                                                 div { class: "atv-quick-meta",
                                                                     span { class: "atv-quick-title truncate", "{item.title}" }
-                                                                    span { class: "atv-quick-sub tnum",
-                                                                        "{item.media_type.label()}"
-                                                                        if let Some(y) = item.release_year { " · {y}" }
-                                                                        if item.vote_average > 0.0 { " · ★ {item.vote_average:.1}" }
+                                                                    div { class: "atv-quick-sub tnum",
+                                                                        span { "{item.media_type.label()}" }
+                                                                        if let Some(y) = item.release_year { span { "{y}" } }
+                                                                        if item.vote_average > 0.0 {
+                                                                            span { class: "atv-quick-star",
+                                                                                SvgIcon { path: ICON_STAR, size: 10, filled: true, color: "#A1A1AA".to_owned() }
+                                                                                "{item.vote_average:.1}"
+                                                                            }
+                                                                        }
                                                                     }
                                                                 }
                                                             }
@@ -523,7 +571,7 @@ pub fn DesktopShell() -> Element {
                                                                     span { class: "atv-quick-sub truncate",
                                                                         if is_dir { "Sutradara" } else { "Pemeran" }
                                                                         if !person.known_for_titles.is_empty() {
-                                                                            " · {person.known_for_titles.join(\", \")}"
+                                                                            " — {person.known_for_titles.join(\", \")}"
                                                                         }
                                                                     }
                                                                 }
@@ -547,6 +595,41 @@ pub fn DesktopShell() -> Element {
                             }
                         }
                     }
+                    }
+
+                    // Dedicated Jelajah (Discover 2-Column Split-View) & My List Quick Buttons
+                    if active_tab == DesktopTab::Cinema {
+                        button {
+                            class: if discover_open { "atv-discover-pill active" } else { "atv-discover-pill" },
+                            title: "Jelajah Katalog (Ctrl+D)",
+                            onclick: move |_| {
+                                if discover_open {
+                                    state.close_cinema_discover();
+                                } else {
+                                    state.open_cinema_discover(None);
+                                }
+                            },
+                            SvgIcon { path: crate::icons::ICON_COMPASS, size: 14 }
+                            span { "Jelajah" }
+                        }
+                    }
+
+                    if active_tab == DesktopTab::Cinema && active_cinema.is_none() {
+                        button {
+                            class: if mylist_open { "atv-circle-btn active" } else { "atv-circle-btn" },
+                            title: "My List Berdua ({my_list_count})",
+                            onclick: move |_| {
+                                state.close_cinema_portal();
+                                state.cinema_search_open.set(false);
+                                state.cinema_discover_open.set(false);
+                                state.cinema_entity_stack.write().clear();
+                                state.cinema_mylist_open.set(!mylist_open);
+                            },
+                            SvgIcon { path: ICON_BOOKMARK, size: 15, filled: mylist_open }
+                            if my_list_count > 0 && !mylist_open {
+                                span { class: "atv-mylist-dot" }
+                            }
+                        }
                     }
 
                     // Companion Slide-Over Chat Drawer Trigger (Soffie & Mimo)
@@ -574,7 +657,7 @@ pub fn DesktopShell() -> Element {
                     if let Some(p) = profile {
                         button {
                             class: if settings_open { "atv-avatar-btn active" } else { "atv-avatar-btn" },
-                            title: "{p.as_str()} · Pengaturan & Studio Tema",
+                            title: "{p.as_str()} — Pengaturan & Studio Tema",
                             onclick: move |_| state.settings_open.set(!settings_open),
                             img {
                                 src: state.chibi_url(p, &(state.my_mood)()),
@@ -614,13 +697,23 @@ pub fn DesktopShell() -> Element {
         div {
             class: if is_true_fullscreen { "atv-body fullscreen" } else { "atv-body" },
             main { class: "atv-stage",
+                // Keep-Alive Cinema Workspace: stays permanently mounted so switching to
+                // Musik / Kita / Agenda & returning to Cinema preserves Laman Player, exact paused
+                // video frame & HLS buffer with 0ms resume and ZERO iframe reload!
+                div {
+                    class: if matches!(active_tab, DesktopTab::Cinema | DesktopTab::Chat) {
+                        "atv-tab-pane is-active"
+                    } else {
+                        "atv-tab-pane is-hidden-keepalive"
+                    },
+                    CinemaWorkspaceView {}
+                }
                 match active_tab {
-                    DesktopTab::Cinema => rsx! { CinemaWorkspaceView {} },
                     DesktopTab::Music => rsx! { MusicWorkspaceView {} },
                     DesktopTab::Us => rsx! { UsWorkspaceView {} },
                     DesktopTab::Agenda => rsx! { AgendaWorkspaceView {} },
-                    DesktopTab::Settings => rsx! { SettingsWorkspaceView {} },
-                    DesktopTab::Chat => rsx! { CinemaWorkspaceView {} },
+                    DesktopTab::Settings => rsx! { SettingsModalView {} },
+                    DesktopTab::Cinema | DesktopTab::Chat => rsx! {},
                 }
             }
 
@@ -642,9 +735,9 @@ pub fn DesktopShell() -> Element {
                         span { class: "presence-dot" }
                         span { style: "font-size:13px;font-weight:500;",
                             if call.status == "ringing" {
-                                "Panggilan masuk · {call.caller_profile}"
+                                "Panggilan masuk dari {call.caller_profile}"
                             } else {
-                                "Sedang telepon · {call.room_name}"
+                                "Sedang telepon ({call.room_name})"
                             }
                         }
                         button {
@@ -661,38 +754,15 @@ pub fn DesktopShell() -> Element {
                 CallOverlayModal {}
             }
 
-            // macOS Glass Settings Sheet (opened via Avatar Chibi, smooth spring enter & exit!)
+            // Grouped Searchable Obsidian Settings Modal (opened via Avatar Chibi or Ctrl+,)
             if settings_open && !is_true_fullscreen {
                 div {
                     class: if settings_closing() { "modal-backdrop is-closing" } else { "modal-backdrop" },
                     onclick: move |_| close_settings_animated(),
                     div {
-                        class: if settings_closing() { "settings-sheet anim-modal is-closing" } else { "settings-sheet anim-modal" },
+                        class: if settings_closing() { "settings-sheet sg-modal-sheet anim-modal is-closing" } else { "settings-sheet sg-modal-sheet anim-modal" },
                         onclick: move |ev| ev.stop_propagation(),
-                        div { class: "settings-sheet-head",
-                            div { style: "display:flex;align-items:center;gap:10px;",
-                                if let Some(p) = profile {
-                                    img {
-                                        src: state.chibi_url(p, &(state.my_mood)()),
-                                        style: "width:30px;height:30px;border-radius:50%;object-fit:cover;",
-                                    }
-                                    span { style: "font-size:15px;font-weight:600;",
-                                        "Pengaturan · {p.as_str()}"
-                                    }
-                                } else {
-                                    span { style: "font-size:15px;font-weight:600;", "Pengaturan" }
-                                }
-                            }
-                            button {
-                                class: "atv-circle-btn",
-                                title: "Tutup Pengaturan",
-                                onclick: move |_| close_settings_animated(),
-                                SvgIcon { path: ICON_CLOSE, size: 15 }
-                            }
-                        }
-                        div { class: "settings-sheet-body",
-                            SettingsWorkspaceView {}
-                        }
+                        SettingsModalView {}
                     }
                 }
             }
@@ -703,8 +773,28 @@ pub fn DesktopShell() -> Element {
                 }
             }
 
+            if (state.streak_modal_open)() && !is_true_fullscreen {
+                StreakInfoModal {}
+            }
+
+            if let Some(bioskop_movie) = (state.bioskop_modal_movie)() {
+                if !is_true_fullscreen {
+                    BioskopMovieDetailModal { movie: bioskop_movie }
+                }
+            }
+
+            if (state.shift_modal_open)() && !is_true_fullscreen {
+                ShiftSoffieDetailModal {}
+            }
+
             if let Some(msg) = toast {
-                div { class: "atv-toast anim-enter", "{msg}" }
+                button {
+                    r#type: "button",
+                    class: "atv-toast anim-enter",
+                    title: "Klik untuk menutup",
+                    onclick: move |_| state.toast.set(None),
+                    "{msg}"
+                }
             }
         }
 
@@ -834,7 +924,7 @@ pub fn DesktopShell() -> Element {
                                 state.jam_session_id.set(Some(uuid::Uuid::new_v4().to_string()));
                             }
                             state.show_toast(if next {
-                                "Listen Together aktif · sinkron ke iPhone"
+                                "Listen Together aktif, sinkron ke iPhone"
                             } else {
                                 "Listen Together dimatikan"
                             });
@@ -959,7 +1049,7 @@ fn CallOverlayModal() -> Element {
                             if c.is_video { "true" } else { "false" }
                         );
                         let _ = document::eval(&js);
-                        status_text.set("Terhubung · Audio/Video aktif".to_owned());
+                        status_text.set("Terhubung — audio & video aktif".to_owned());
                     } else {
                         status_text.set("Token LiveKit kosong".to_owned());
                     }
@@ -988,7 +1078,7 @@ fn CallOverlayModal() -> Element {
                         SvgIcon { path: ICON_PHONE, size: 18 }
                         h3 { style: "font-size:16px;font-weight:600;",
                             if let Some(c) = &call {
-                                "Panggilan · {c.caller_profile} & {c.callee_profile}"
+                                "Panggilan {c.caller_profile} & {c.callee_profile}"
                             } else {
                                 "Panggilan Pasangan"
                             }
@@ -1109,6 +1199,581 @@ fn CinemaPipMiniWindow(item: savero_core::models::CinemaPlaybackItem) -> Element
                         state.active_playback.set(None);
                     },
                     SvgIcon { path: ICON_CLOSE, size: 13 }
+                }
+            }
+        }
+    }
+}
+
+/// Real Supabase-synced Streak Info Modal (matches iOS/Web `StreakInfoModal.tsx` & `CoupleHubStore.swift`):
+/// Overlapping Savero & Soffie chibis, live streak count, today's check-in & heart progress for both,
+/// interactive 6-tier flame milestone selector, and 1-click Restore Yesterday's Streak RPC!
+#[component]
+fn StreakInfoModal() -> Element {
+    let mut state = use_context::<AppState>();
+    let mut closing = use_signal(|| false);
+    let mut restoring = use_signal(|| false);
+    let streak = state.couple_streak();
+    let mut selected_tier_lvl = use_signal(move || streak.tier.level);
+
+    let mut close_modal = move || {
+        if *closing.peek() {
+            return;
+        }
+        closing.set(true);
+        spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+            state.streak_modal_open.set(false);
+        });
+    };
+
+    let selected_tier = STREAK_TIERS
+        .iter()
+        .find(|t| t.level == selected_tier_lvl())
+        .copied()
+        .unwrap_or(streak.tier);
+    let selected_unlocked = !streak.is_dead && streak.days >= selected_tier.min_days;
+
+    let do_restore = move |_| {
+        if restoring() {
+            return;
+        }
+        let Some(supa) = (state.supabase)() else {
+            return;
+        };
+        restoring.set(true);
+        spawn(async move {
+            match supa.restore_couple_streak().await {
+                Ok(()) => {
+                    if let Ok(restores) = supa.load_streak_restores(50).await {
+                        state.streak_restores.set(restores);
+                    }
+                    state.show_toast("Streak kemarin berhasil dipulihkan");
+                }
+                Err(e) => state.show_toast(format!("Gagal memulihkan streak: {e}")),
+            }
+            restoring.set(false);
+        });
+    };
+
+    let flame_col = if streak.is_dead {
+        "#94A3B8"
+    } else {
+        streak.tier.text_color
+    };
+
+    rsx! {
+        div {
+            class: if closing() { "modal-backdrop is-closing" } else { "modal-backdrop" },
+            onclick: move |_| close_modal(),
+            div {
+                class: if closing() { "modal-sheet streak-modal anim-modal is-closing" } else { "modal-sheet streak-modal anim-modal" },
+                onclick: move |ev| ev.stop_propagation(),
+
+                div { class: "synced-modal-head",
+                    span { class: "synced-modal-title", "Streak Berdua" }
+                    button {
+                        class: "atv-circle-btn",
+                        title: "Tutup",
+                        onclick: move |_| close_modal(),
+                        SvgIcon { path: ICON_CLOSE, size: 14 }
+                    }
+                }
+
+                div { class: "synced-modal-body",
+                    // Overlapping Savero & Soffie Chibis
+                    div { class: "streak-avatar-pair",
+                        img {
+                            class: "streak-avatar-img",
+                            src: state.chibi_url(CoupleProfile::Savero, "bahagia"),
+                            alt: "Savero",
+                        }
+                        img {
+                            class: "streak-avatar-img second",
+                            src: state.chibi_url(CoupleProfile::Soffie, "bahagia"),
+                            alt: "Soffie",
+                        }
+                    }
+
+                    // Main Count + Tier Readout
+                    div { class: "streak-hero-block",
+                        span { class: "streak-hero-sub",
+                            if streak.is_dead {
+                                "Streak sedang padam"
+                            } else if streak.is_today_qualified {
+                                "Menyala hari ini — {streak.tier.name}"
+                            } else {
+                                "Aktif — selesaikan hari ini agar terus menyala"
+                            }
+                        }
+                        div { class: "streak-hero-count tnum", style: "color:{flame_col};",
+                            StreakFlameSvg { size: 24 }
+                            span { "{streak.days} Hari" }
+                        }
+                    }
+
+                    // Today's Real Check-in & Heart Status (Savero vs Soffie)
+                    div { class: "streak-today-grid",
+                        div { class: "streak-person-status",
+                            div { class: "streak-person-head",
+                                span { style: "font-weight:600;font-size:13px;", "Savero" }
+                                if streak.savero_checkin_today && streak.savero_heart_today >= 100.0 {
+                                    span { class: "streak-done-tag",
+                                        SvgIcon { path: ICON_CHECK, size: 11 }
+                                        "Siap"
+                                    }
+                                } else {
+                                    span { class: "streak-pending-tag", "Belum lengkap" }
+                                }
+                            }
+                            div { class: "streak-person-meta tnum",
+                                span {
+                                    if streak.savero_checkin_today { "Check-in ✓" } else { "Check-in —" }
+                                }
+                                span { "Hati {streak.savero_heart_today:.0}%" }
+                            }
+                        }
+                        div { class: "streak-person-status",
+                            div { class: "streak-person-head",
+                                span { style: "font-weight:600;font-size:13px;", "Soffie" }
+                                if streak.soffie_checkin_today && streak.soffie_heart_today >= 100.0 {
+                                    span { class: "streak-done-tag",
+                                        SvgIcon { path: ICON_CHECK, size: 11 }
+                                        "Siap"
+                                    }
+                                } else {
+                                    span { class: "streak-pending-tag", "Belum lengkap" }
+                                }
+                            }
+                            div { class: "streak-person-meta tnum",
+                                span {
+                                    if streak.soffie_checkin_today { "Check-in ✓" } else { "Check-in —" }
+                                }
+                                span { "Hati {streak.soffie_heart_today:.0}%" }
+                            }
+                        }
+                    }
+
+                    // Restore Yesterday's Streak Banner (only when genuinely eligible per Supabase!)
+                    if streak.restore_available {
+                        div { class: "streak-restore-box",
+                            div { style: "display:flex;flex-direction:column;gap:4px;",
+                                span { style: "font-size:13px;font-weight:600;", "Streak kemarin terlewat ({streak.yesterday_ymd})" }
+                                span { style: "font-size:12px;color:var(--secondary-ink);line-height:1.45;",
+                                    "Kalian punya kesempatan pemulihan mingguan agar rangkaian hari tidak terputus."
+                                }
+                            }
+                            button {
+                                class: "btn-primary",
+                                disabled: restoring(),
+                                onclick: do_restore,
+                                if restoring() {
+                                    SvgIcon { path: ICON_REFRESH, size: 14 }
+                                    "Memulihkan…"
+                                } else {
+                                    StreakFlameSvg { size: 14 }
+                                    "Pulihkan Streak Kemarin"
+                                }
+                            }
+                        }
+                    }
+
+                    // 6-Tier Flame Progression Selector
+                    div { class: "streak-tiers-box",
+                        div { class: "streak-tiers-head",
+                            span { "Tingkatan Api" }
+                            span { class: "tnum", style: "color:var(--muted-ink);", "{selected_tier.min_days}+ hari" }
+                        }
+                        div { class: "streak-tiers-row",
+                            for tier in STREAK_TIERS {
+                                {
+                                    let unlocked = !streak.is_dead && streak.days >= tier.min_days;
+                                    let active = selected_tier.level == tier.level;
+                                    let t_col = if unlocked { tier.text_color } else { "var(--muted-ink)" };
+                                    rsx! {
+                                        button {
+                                            key: "tier-{tier.level}",
+                                            class: if active { "streak-tier-btn active" } else { "streak-tier-btn" },
+                                            style: if active { format!("border-color:{};", tier.text_color) } else { String::new() },
+                                            onclick: move |_| selected_tier_lvl.set(tier.level),
+                                            span { style: "color:{t_col};display:flex;align-items:center;",
+                                                if unlocked {
+                                                    StreakFlameSvg { size: 16 }
+                                                } else {
+                                                    SvgIcon { path: ICON_LOCK, size: 14 }
+                                                }
+                                            }
+                                            span { class: "tnum", style: "font-size:10.5px;font-weight:600;", "{tier.min_days}h" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        div { class: "streak-tier-detail",
+                            div { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;",
+                                span { style: "font-size:13px;font-weight:600;color:{selected_tier.text_color};", "{selected_tier.name}" }
+                                span { style: "font-size:11px;color:var(--muted-ink);",
+                                    if selected_unlocked { "Terbuka" } else { "Terkunci" }
+                                }
+                            }
+                            p { style: "font-size:12px;color:var(--secondary-ink);line-height:1.45;margin:0;",
+                                "{selected_tier.desc}"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Synced Semarang Cinema / TIX ID Detail Modal (matches iOS `CinemaMovieDetailSheet.swift`):
+/// Clean poster, metadata, Semarang studio filter, live showtime pills, and working TIX ID browser launch!
+#[component]
+fn BioskopMovieDetailModal(movie: CinemaCardMovie) -> Element {
+    let mut state = use_context::<AppState>();
+    let mut closing = use_signal(|| false);
+    let mut studio_filter = use_signal(|| "all".to_owned());
+
+    let mut close_modal = move || {
+        if *closing.peek() {
+            return;
+        }
+        closing.set(true);
+        spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+            state.bioskop_modal_movie.set(None);
+        });
+    };
+
+    let tix_url = movie
+        .tix_url
+        .as_deref()
+        .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+        .unwrap_or("https://app.tix.id/home?city_id=973818514206887936")
+        .to_owned();
+    let tix_url_open = tix_url.clone();
+
+    let poster_opt = movie
+        .poster_url
+        .as_deref()
+        .filter(|u| ChatRichCard::is_image_url(u))
+        .map(str::to_owned);
+
+    let mut sorted_showtimes = movie.showtimes.clone();
+    sorted_showtimes.sort_by_key(|a| a.theater.to_lowercase());
+
+    let active_flt = studio_filter();
+    let filtered_showtimes: Vec<_> = sorted_showtimes
+        .iter()
+        .filter(|s| {
+            let low = s.theater.to_lowercase();
+            match active_flt.as_str() {
+                "xxi" => low.contains("xxi") || low.contains("premiere") || low.contains("imax"),
+                "cinepolis" => low.contains("cinepolis") || low.contains("java"),
+                "premiere" => low.contains("premiere") || low.contains("imax"),
+                _ => true,
+            }
+        })
+        .cloned()
+        .collect();
+
+    rsx! {
+        div {
+            class: if closing() { "modal-backdrop is-closing" } else { "modal-backdrop" },
+            onclick: move |_| close_modal(),
+            div {
+                class: if closing() { "modal-sheet bioskop-modal anim-modal is-closing" } else { "modal-sheet bioskop-modal anim-modal" },
+                onclick: move |ev| ev.stop_propagation(),
+
+                div { class: "synced-modal-head",
+                    div { style: "display:flex;align-items:center;gap:8px;min-width:0;",
+                        SvgIcon { path: ICON_TICKET, size: 16 }
+                        span { class: "synced-modal-title truncate", "Jadwal Bioskop Semarang" }
+                    }
+                    button {
+                        class: "atv-circle-btn",
+                        title: "Tutup",
+                        onclick: move |_| close_modal(),
+                        SvgIcon { path: ICON_CLOSE, size: 14 }
+                    }
+                }
+
+                div { class: "synced-modal-body",
+                    div { class: "bioskop-hero",
+                        if let Some(p_url) = poster_opt {
+                            img { class: "bioskop-poster-lg", src: "{p_url}", alt: "{movie.title}" }
+                        } else {
+                            div { class: "bioskop-poster-lg placeholder",
+                                SvgIcon { path: ICON_CINEMA, size: 28 }
+                            }
+                        }
+                        div { class: "bioskop-hero-info",
+                            h3 { style: "font-size:18px;font-weight:600;line-height:1.25;", "{movie.title}" }
+                            div { class: "bioskop-meta-pills",
+                                if let Some(age) = &movie.age_rating {
+                                    if !age.is_empty() {
+                                        span { class: "cw-badge", "{age}" }
+                                    }
+                                }
+                                if let Some(gd) = &movie.genre_duration {
+                                    if !gd.is_empty() {
+                                        span { style: "font-size:12px;color:var(--secondary-ink);", "{gd}" }
+                                    }
+                                }
+                                if let Some(price) = &movie.price {
+                                    if !price.is_empty() {
+                                        span { class: "tnum", style: "font-size:12px;font-weight:600;color:var(--accent);", "{price}" }
+                                    }
+                                }
+                            }
+                            if !movie.details.is_empty() {
+                                p { style: "font-size:12.5px;color:var(--secondary-ink);line-height:1.5;margin:4px 0 0;",
+                                    "{movie.details}"
+                                }
+                            }
+                        }
+                    }
+
+                    if !sorted_showtimes.is_empty() {
+                        div { class: "bioskop-filter-bar",
+                            div { class: "sp-pill-group",
+                                for (code, lbl) in [
+                                    ("all", "Semua Studio"),
+                                    ("xxi", "XXI"),
+                                    ("premiere", "Premiere / IMAX"),
+                                    ("cinepolis", "Cinépolis"),
+                                ] {
+                                    button {
+                                        class: if active_flt == code { "sp-pill active" } else { "sp-pill" },
+                                        onclick: move |_| studio_filter.set(code.to_owned()),
+                                        "{lbl}"
+                                    }
+                                }
+                            }
+                        }
+
+                        div { class: "bioskop-showtime-list",
+                            if filtered_showtimes.is_empty() {
+                                div { style: "font-size:12.5px;color:var(--muted-ink);padding:16px 0;text-align:center;",
+                                    "Tidak ada jadwal pada kategori studio ini."
+                                }
+                            } else {
+                                for st in filtered_showtimes {
+                                    div { class: "bioskop-theater-block",
+                                        div { class: "bioskop-theater-head",
+                                            span { style: "font-size:13px;font-weight:600;", "{st.theater}" }
+                                            if let Some(pr) = &st.price {
+                                                if !pr.is_empty() {
+                                                    span { class: "tnum", style: "font-size:11.5px;color:var(--muted-ink);", "{pr}" }
+                                                }
+                                            }
+                                        }
+                                        div { class: "bioskop-times-grid",
+                                            for tm in st.times {
+                                                {
+                                                    let open_t = tix_url.clone();
+                                                    rsx! {
+                                                        button {
+                                                            class: "bioskop-time-chip tnum",
+                                                            title: "Pesan jam {tm} di TIX ID",
+                                                            onclick: move |_| AppState::open_external_url(&open_t),
+                                                            "{tm}"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        div { class: "bioskop-empty-box",
+                            span { style: "font-size:12.5px;color:var(--secondary-ink);line-height:1.5;",
+                                "Jam tayang per studio belum terlampir pada kartu ini. Buka langsung halaman TIX ID Semarang untuk melihat kursi & jam tayang live."
+                            }
+                        }
+                    }
+                }
+
+                div { class: "synced-modal-foot",
+                    button {
+                        class: "btn-secondary",
+                        onclick: move |_| close_modal(),
+                        "Tutup"
+                    }
+                    button {
+                        class: "btn-primary",
+                        onclick: move |_| AppState::open_external_url(&tix_url_open),
+                        SvgIcon { path: ICON_EXTERNAL, size: 14 }
+                        "Buka TIX ID Semarang"
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Synced Shift Soffie Roster Modal (matches `SoffieShiftRosterCard.tsx` & iOS `ScheduleImportSheetView`):
+/// Live Supabase `work_shifts` list with semantic shift colors, rotation subtitle, refresh, and delete.
+#[component]
+fn ShiftSoffieDetailModal() -> Element {
+    let mut state = use_context::<AppState>();
+    let mut closing = use_signal(|| false);
+    let mut refreshing = use_signal(|| false);
+
+    let shifts = (state.work_shifts)();
+    let rotation_label = shifts
+        .iter()
+        .find_map(|s| s.rotation_label.as_deref())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+
+    let mut close_modal = move || {
+        if *closing.peek() {
+            return;
+        }
+        closing.set(true);
+        spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+            state.shift_modal_open.set(false);
+        });
+    };
+
+    let do_refresh = move |_| {
+        if refreshing() {
+            return;
+        }
+        let Some(supa) = (state.supabase)() else {
+            return;
+        };
+        refreshing.set(true);
+        spawn(async move {
+            if let Ok(fresh) = supa.load_work_shifts().await {
+                state.work_shifts.set(fresh);
+            }
+            refreshing.set(false);
+        });
+    };
+
+    rsx! {
+        div {
+            class: if closing() { "modal-backdrop is-closing" } else { "modal-backdrop" },
+            onclick: move |_| close_modal(),
+            div {
+                class: if closing() { "modal-sheet shift-modal anim-modal is-closing" } else { "modal-sheet shift-modal anim-modal" },
+                onclick: move |ev| ev.stop_propagation(),
+
+                div { class: "synced-modal-head",
+                    div { style: "display:flex;align-items:center;gap:8px;min-width:0;",
+                        SvgIcon { path: ICON_STETHOSCOPE, size: 16 }
+                        div { style: "min-width:0;",
+                            span { class: "synced-modal-title truncate", "Jadwal Shift Soffie" }
+                            if let Some(rot) = &rotation_label {
+                                div { class: "truncate", style: "font-size:11.5px;color:var(--muted-ink);", "{rot}" }
+                            }
+                        }
+                    }
+                    div { style: "display:flex;align-items:center;gap:4px;",
+                        button {
+                            class: "atv-circle-btn",
+                            title: "Segarkan data terbaru",
+                            disabled: refreshing(),
+                            onclick: do_refresh,
+                            SvgIcon { path: ICON_REFRESH, size: 14 }
+                        }
+                        button {
+                            class: "atv-circle-btn",
+                            title: "Tutup",
+                            onclick: move |_| close_modal(),
+                            SvgIcon { path: ICON_CLOSE, size: 14 }
+                        }
+                    }
+                }
+
+                div { class: "synced-modal-body",
+                    if shifts.is_empty() {
+                        div { class: "bioskop-empty-box",
+                            span { style: "font-size:13px;color:var(--secondary-ink);line-height:1.5;",
+                                "Belum ada data shift tersimpan. Kirim foto, PDF, Excel, atau teks jadwal ke Mimo di chat untuk ekstrak otomatis khusus Soffie."
+                            }
+                        }
+                    } else {
+                        div { class: "shift-modal-list",
+                            for sh in shifts.iter() {
+                                {
+                                    let sh_id = sh.id.clone();
+                                    let col = sh.color_hex();
+                                    let date_lbl = sh.formatted_date_id();
+                                    let badge = sh.short_badge();
+                                    rsx! {
+                                        div {
+                                            key: "shm-{sh.id}",
+                                            class: "shift-modal-row",
+                                            span { class: "shift-dot", style: "background:{col};" }
+                                            div { style: "flex:1;min-width:0;",
+                                                div { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap;",
+                                                    span { class: "tnum", style: "font-size:13px;font-weight:600;", "{date_lbl}" }
+                                                    span {
+                                                        class: "shift-pill",
+                                                        style: "color:{col};background:color-mix(in srgb, {col} 15%, transparent);border-color:color-mix(in srgb, {col} 30%, transparent);",
+                                                        "{badge}"
+                                                    }
+                                                }
+                                                if let Some(note) = &sh.notes {
+                                                    if !note.trim().is_empty() {
+                                                        div { style: "font-size:11.5px;color:var(--secondary-ink);margin-top:2px;", "{note}" }
+                                                    }
+                                                }
+                                            }
+                                            if let Some(st) = &sh.start_time {
+                                                span { class: "tnum", style: "font-size:12px;color:var(--muted-ink);flex-shrink:0;",
+                                                    "{st}–{sh.end_time.as_deref().unwrap_or(\"\")}"
+                                                }
+                                            }
+                                            button {
+                                                class: "icon-btn",
+                                                style: "width:26px;height:26px;color:var(--muted-ink);",
+                                                title: "Hapus shift",
+                                                onclick: move |_| {
+                                                    let Some(supa) = (state.supabase)() else { return; };
+                                                    let del_id = sh_id.clone();
+                                                    spawn(async move {
+                                                        if supa.delete_work_shift(&del_id).await.is_ok()
+                                                            && let Ok(fresh) = supa.load_work_shifts().await
+                                                        {
+                                                            state.work_shifts.set(fresh);
+                                                            state.show_toast("Shift dihapus");
+                                                        }
+                                                    });
+                                                },
+                                                SvgIcon { path: ICON_TRASH, size: 13 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                div { class: "synced-modal-foot",
+                    button {
+                        class: "btn-secondary",
+                        onclick: move |_| {
+                            close_modal();
+                            state.chat_drawer_open.set(false);
+                            state.navigate_tab(DesktopTab::Agenda);
+                        },
+                        SvgIcon { path: ICON_CALENDAR, size: 14 }
+                        "Buka Agenda"
+                    }
+                    button {
+                        class: "btn-primary",
+                        onclick: move |_| close_modal(),
+                        "Selesai"
+                    }
                 }
             }
         }

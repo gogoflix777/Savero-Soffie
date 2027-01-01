@@ -175,18 +175,18 @@ private struct NotchBlobMorphStage: View, Animatable {
         let contentScale = 0.86 + 0.14 * max(0.0, min(1.0, (p - 0.18) / 0.65))
         let detachedRimAlpha = max(0.0, min(1.0, (p - 0.60) / 0.30))
 
-        // Estimate clean pill width based on message length (clamped neatly inside screen bounds)
-        let targetWidth = min(332.0, max(172.0, CGFloat(text.count) * 7.6 + 56.0))
-        let targetHeight: CGFloat = text.count > 36 ? 50.0 : 40.0
+        // Estimate compact pill width based on message length (tucked cleanly under Notch / Dynamic Island without colliding with headers)
+        let targetWidth = min(292.0, max(156.0, CGFloat(text.count) * 7.1 + 48.0))
+        let targetHeight: CGFloat = text.count > 34 ? 44.0 : 34.0
 
-        // Morph from hidden notch size (122x26) to expanded pill size
-        let pillHeight = 26.0 + (targetHeight - 26.0) * max(0.0, min(1.12, clampedP))
+        // Morph from hidden notch size (120x24) to compact pill size
+        let pillHeight = 24.0 + (targetHeight - 24.0) * max(0.0, min(1.10, clampedP))
 
-        // Vertical drop directly out of the center of the iPhone poni
-        let startCenterY: CGFloat = 13.0
-        let restCenterY: CGFloat = max(safeTop + 6.0, 50.0) + targetHeight * 0.5
+        // Vertical drop directly out of the center of the iPhone poni — hugs status-bar seam tightly
+        let startCenterY: CGFloat = 12.0
+        let restCenterY: CGFloat = max(safeTop - 2.0, 42.0) + targetHeight * 0.5
         let currentCenterY = startCenterY + (restCenterY - startCenterY) * p + dragOffsetY
-        let stageHeight = restCenterY + targetHeight + 36.0
+        let stageHeight = restCenterY + targetHeight + 28.0
 
         // Liquid metaball neck fades smoothly once the blob drops clear of the notch,
         // and re-engages organically when user swipes the blob back up toward the poni.

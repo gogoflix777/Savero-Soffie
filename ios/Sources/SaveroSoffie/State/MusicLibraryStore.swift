@@ -166,20 +166,27 @@ final class MusicLibraryStore {
     func playlistTotalDurationText(named name: String) -> String {
         let rows = coupleMusicTracks.filter { $0.playlistName == name }
         let count = rows.count
+        let countLabel = AppStrings.t(
+            "\(count) lagu",
+            en: count == 1 ? "1 song" : "\(count) songs"
+        )
         let totalSec = Int(round(rows.reduce(0.0) { $0 + max(0, $1.durationSeconds) }))
+        guard totalSec > 0 else {
+            return countLabel
+        }
         let hrs = totalSec / 3600
         let mins = (totalSec % 3600) / 60
         let durStr: String
         if hrs > 0 {
-            durStr = mins > 0 ? "\(hrs) jam \(mins) mnt" : "\(hrs) jam"
+            durStr = mins > 0
+                ? AppStrings.t("\(hrs) jam \(mins) mnt", en: "\(hrs) hr \(mins) min")
+                : AppStrings.t("\(hrs) jam", en: "\(hrs) hr")
         } else if mins > 0 {
-            durStr = "\(mins) mnt"
-        } else if totalSec > 0 {
-            durStr = "\(totalSec) dtk"
+            durStr = AppStrings.t("\(mins) mnt", en: "\(mins) min")
         } else {
-            durStr = "0 mnt"
+            durStr = AppStrings.t("\(totalSec) dtk", en: "\(totalSec) sec")
         }
-        return "\(count) lagu · \(durStr)"
+        return "\(countLabel) · \(durStr)"
     }
 
     // MARK: - Playlist & Track CRUD

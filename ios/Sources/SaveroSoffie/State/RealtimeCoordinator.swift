@@ -161,6 +161,39 @@ final class RealtimeCoordinator {
                 try? await bChannel.broadcast(event: "cinema_watch_presence", message: packet)
             }
         }
+        cinema.onBroadcastDanmaku = { [weak self] row in
+            guard let bChannel = self?.ephemeralChannel else { return }
+            Task {
+                try? await bChannel.broadcast(event: "cinema_danmaku", message: row)
+            }
+        }
+        cinema.onBroadcastDanmakuDelete = { [weak self] id in
+            guard let bChannel = self?.ephemeralChannel else { return }
+            struct DeletePacket: Codable, Sendable { let id: String }
+            Task {
+                try? await bChannel.broadcast(event: "cinema_danmaku_delete", message: DeletePacket(id: id))
+            }
+        }
+        cinema.onBroadcastDanmakuClear = { [weak self] profile, mediaType, externalId, season, episode in
+            guard let bChannel = self?.ephemeralChannel else { return }
+            struct ClearPacket: Codable, Sendable {
+                let profile, media_type, external_id: String
+                let season, episode: Int
+            }
+            Task {
+                try? await bChannel.broadcast(
+                    event: "cinema_danmaku_clear_profile",
+                    message: ClearPacket(profile: profile, media_type: mediaType, external_id: externalId, season: season, episode: episode)
+                )
+            }
+        }
+        cinema.onBroadcastDanmakuPin = { [weak self] id, isPinned in
+            guard let bChannel = self?.ephemeralChannel else { return }
+            struct PinPacket: Codable, Sendable { let id: String; let is_pinned: Bool }
+            Task {
+                try? await bChannel.broadcast(event: "cinema_danmaku_pin", message: PinPacket(id: id, is_pinned: isPinned))
+            }
+        }
         cinema.onSendWatchInviteToChat = { [weak self] item, sessionId, provider in
             await self?.sendWatchInviteToChat(item: item, sessionId: sessionId, provider: provider)
         }
@@ -622,6 +655,10 @@ final class RealtimeCoordinator {
             let songNoteStream = bChannel.broadcastStream(event: "music_song_note")
             let cinemaSyncStream = bChannel.broadcastStream(event: "cinema_watch_sync")
             let cinemaPresenceStream = bChannel.broadcastStream(event: "cinema_watch_presence")
+            let cinemaDanmakuStream = bChannel.broadcastStream(event: "cinema_danmaku")
+            let cinemaDanmakuDeleteStream = bChannel.broadcastStream(event: "cinema_danmaku_delete")
+            let cinemaDanmakuClearStream = bChannel.broadcastStream(event: "cinema_danmaku_clear_profile")
+            let cinemaDanmakuPinStream = bChannel.broadcastStream(event: "cinema_danmaku_pin")
             try? await bChannel.subscribeWithError()
             await MainActor.run {
                 self?.ephemeralChannel = bChannel
@@ -721,6 +758,70 @@ final class RealtimeCoordinator {
                         }
                     }
                 }
+                group.addTask {
+                    let decoder = JSONDecoder()
+                    for await message in cinemaDanmakuStream {
+                        if Task.isCancelled { break }
+                        if let payloadObj = message["payload"],
+                           let data = try? JSONEncoder().encode(payloadObj),
+                           let row = try? decoder.decode(CinemaDanmakuRow.self, from: data) {
+                            await MainActor.run {
+                                CinemaWatchStore.shared.receiveDanmaku(row)
+                            }
+                        }
+                    }
+                }
+                group.addTask {
+                    struct DeletePacket: Decodable { let id: String }
+                    let decoder = JSONDecoder()
+                    for await message in cinemaDanmakuDeleteStream {
+                        if Task.isCancelled { break }
+                        if let payloadObj = message["payload"],
+                           let data = try? JSONEncoder().encode(payloadObj),
+                           let pkt = try? decoder.decode(DeletePacket.self, from: data) {
+                            await MainActor.run {
+                                CinemaWatchStore.shared.receiveDanmakuDelete(id: pkt.id)
+                            }
+                        }
+                    }
+                }
+                group.addTask {
+                    struct ClearPacket: Decodable {
+                        let profile, media_type, external_id: String
+                        let season, episode: Int
+                    }
+                    let decoder = JSONDecoder()
+                    for await message in cinemaDanmakuClearStream {
+                        if Task.isCancelled { break }
+                        if let payloadObj = message["payload"],
+                           let data = try? JSONEncoder().encode(payloadObj),
+                           let pkt = try? decoder.decode(ClearPacket.self, from: data) {
+                            await MainActor.run {
+                                CinemaWatchStore.shared.receiveDanmakuClear(
+                                    profile: pkt.profile,
+                                    mediaType: pkt.media_type,
+                                    externalId: pkt.external_id,
+                                    season: pkt.season,
+                                    episode: pkt.episode
+                                )
+                            }
+                        }
+                    }
+                }
+                group.addTask {
+                    struct PinPacket: Decodable { let id: String; let is_pinned: Bool }
+                    let decoder = JSONDecoder()
+                    for await message in cinemaDanmakuPinStream {
+                        if Task.isCancelled { break }
+                        if let payloadObj = message["payload"],
+                           let data = try? JSONEncoder().encode(payloadObj),
+                           let pkt = try? decoder.decode(PinPacket.self, from: data) {
+                            await MainActor.run {
+                                CinemaWatchStore.shared.receiveDanmakuPin(id: pkt.id, isPinned: pkt.is_pinned)
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -801,6 +902,14 @@ final class RealtimeCoordinator {
                 await CinemaWatchStore.shared.loadLatestComments()
                 if let item = CinemaWatchStore.shared.activeItem {
                     await CinemaWatchStore.shared.loadComments(mediaType: item.mediaType, externalId: item.externalId)
+                }
+            }
+            return
+        }
+        if lower == "cinema_danmaku_messages" {
+            Task {
+                if let item = CinemaWatchStore.shared.activeItem {
+                    await CinemaWatchStore.shared.loadDanmaku(for: item)
                 }
             }
             return

@@ -74,6 +74,16 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
         state.prefs.set(p);
     }
 
+    if screen == "boot-splash" {
+        state.theme_cloud_synced.set(true);
+        state
+            .boot_stage_label
+            .set("Menyinkronkan pesan, streak & Cinema…".to_owned());
+        state.boot_progress_pct.set(72);
+        state.bootstrapping.set(true);
+        return;
+    }
+
     if screen == "auth" {
         state.theme_cloud_synced.set(true);
         state.bootstrapping.set(false);
@@ -93,21 +103,21 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
     state.theme_cloud_synced.set(true);
     state.bootstrapping.set(false);
 
-    // Chat fixtures
+    // Chat fixtures (rich overflow thread with Bioskop Semarang, Shift Soffie, Briefing & fallback TIX card!)
     let mut reacts = HashMap::new();
     reacts.insert("Soffie".to_owned(), "♥".to_owned());
-    state.partner_messages.set(vec![
+    let mk_msg = |id: &str, sender: &str, body: &str, card: Option<ChatRichCard>, created: &str| {
         ChatMessageRecord {
-            id: "m1".to_owned(),
+            id: id.to_owned(),
             thread_id: "couple".to_owned(),
-            sender_role: "Soffie".to_owned(),
-            body: "Sayang nanti malam jadi nonton bareng The Last of Us episode 4?".to_owned(),
+            sender_role: sender.to_owned(),
+            body: body.to_owned(),
             thought_summary: None,
-            card_json: None,
-            created_at: "2026-12-24T12:10:00Z".to_owned(),
+            card_json: card,
+            created_at: created.to_owned(),
             message_kind: None,
             delivered_at: None,
-            read_at: Some("2026-12-24T12:11:00Z".to_owned()),
+            read_at: Some(created.to_owned()),
             reply_to_id: None,
             reply_preview_sender: None,
             reply_preview_body: None,
@@ -125,49 +135,118 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             thumb_path: None,
             signed_attachment_url: None,
             signed_thumb_url: None,
-        },
-        ChatMessageRecord {
-            id: "m2".to_owned(),
-            thread_id: "couple".to_owned(),
-            sender_role: "Savero".to_owned(),
-            body: "Jadi dong! Aku udah siapin di Cinema, sambil dengerin playlist kita dulu ya."
-                .to_owned(),
-            thought_summary: None,
-            card_json: Some(ChatRichCard {
-                kind: "cinema_share".to_owned(),
-                kicker_left: "Rekomendasi Sinema".to_owned(),
-                kicker_right: Some("Serial".to_owned()),
-                title: "The Last of Us · S1:E4".to_owned(),
-                subtitle: "Serial · 2023 · 8.8 · Drama, Sci-Fi".to_owned(),
-                action_label: Some("Tonton Sekarang".to_owned()),
-                action_target: Some("cinema_share|100088".to_owned()),
+        }
+    };
+    let bioskop_poster = svg_art("#1D2535", "#0E121B", "#E6B85C", "DUNE", 160, 232);
+    let mut reply_msg = mk_msg(
+        "m2",
+        "Savero",
+        "Jadi dong! Aku udah siapin di Cinema, sambil dengerin playlist kita dulu ya.",
+        Some(ChatRichCard {
+            kind: "cinema_share".to_owned(),
+            kicker_left: "Rekomendasi Sinema".to_owned(),
+            kicker_right: Some("Serial".to_owned()),
+            title: "The Last of Us · S1:E4".to_owned(),
+            subtitle: "Serial · 2023 · 8.8 · Drama, Sci-Fi".to_owned(),
+            action_label: Some("Tonton Sekarang".to_owned()),
+            action_target: Some("cinema_share|100088".to_owned()),
+            action_url: None,
+            cinema_movies: None,
+        }),
+        "2026-12-29T12:12:00Z",
+    );
+    reply_msg.reply_to_id = Some("m1".to_owned());
+    reply_msg.reply_preview_sender = Some("Soffie".to_owned());
+    reply_msg.reply_preview_body =
+        Some("Sayang nanti malam jadi nonton bareng The Last of Us episode 4?".to_owned());
+    reply_msg.reactions = Some(reacts);
+
+    state.partner_messages.set(vec![
+        mk_msg(
+            "m1",
+            "Soffie",
+            "Sayang nanti malam jadi nonton bareng The Last of Us episode 4?",
+            None,
+            "2026-12-29T12:10:00Z",
+        ),
+        reply_msg,
+        mk_msg(
+            "m3",
+            "Mimo",
+            "Jadwal shift Soffie minggu ini sudah ku-ekstrak & pengingatnya aktif ya.",
+            Some(ChatRichCard {
+                kind: "schedule".to_owned(),
+                kicker_left: "Jadwal Soffie · 4 hari".to_owned(),
+                kicker_right: Some("Pengingat Aktif".to_owned()),
+                title: "Stase KMB · RSUP Dr. Kariadi (29 Des – 1 Jan)".to_owned(),
+                subtitle: "NOTE|Jangan lupa bawa stetoskop & jas koas\n29 Des|Pagi · 07:00–14:00\n30 Des|Siang · 14:00–21:00\n31 Des|Malam · 21:00–07:00\n1 Jan|Lepas Jaga · Istirahat".to_owned(),
+                action_label: Some("Buka Agenda".to_owned()),
+                action_target: Some("agenda|2026-12-29|2027-01-01".to_owned()),
                 action_url: None,
                 cinema_movies: None,
             }),
-            created_at: "2026-12-24T12:12:00Z".to_owned(),
-            message_kind: None,
-            delivered_at: None,
-            read_at: Some("2026-12-24T12:12:30Z".to_owned()),
-            reply_to_id: Some("m1".to_owned()),
-            reply_preview_sender: Some("Soffie".to_owned()),
-            reply_preview_body: Some(
-                "Sayang nanti malam jadi nonton bareng The Last of Us episode 4?".to_owned(),
-            ),
-            reactions: Some(reacts),
-            is_pinned: None,
-            pinned_at: None,
-            starred_by: None,
-            deleted_for: None,
-            deleted_for_everyone: None,
-            attachment_path: None,
-            attachment_name: None,
-            attachment_mime: None,
-            attachment_size: None,
-            attachment_duration: None,
-            thumb_path: None,
-            signed_attachment_url: None,
-            signed_thumb_url: None,
-        },
+            "2026-12-29T12:15:00Z",
+        ),
+        mk_msg(
+            "m4",
+            "Mimo",
+            "Ini daftar film tayang hari ini di Semarang beserta jam tayangnya.",
+            Some(ChatRichCard {
+                kind: "cinema".to_owned(),
+                kicker_left: "Bioskop Semarang · 12-29".to_owned(),
+                kicker_right: Some("2 film · 5 studio".to_owned()),
+                title: "Sedang Tayang di Semarang".to_owned(),
+                subtitle: String::new(),
+                action_label: Some("Buka TIX ID Semarang".to_owned()),
+                action_target: Some("tixid_app".to_owned()),
+                action_url: Some("https://www.tix.id/now-playing/?city=semarang".to_owned()),
+                cinema_movies: Some(vec![
+                    savero_core::models::CinemaCardMovie {
+                        title: "Dune: Part Three".to_owned(),
+                        poster_url: Some(bioskop_poster),
+                        tix_url: Some("https://app.tix.id/home?city_id=973818514206887936".to_owned()),
+                        age_rating: Some("R13+".to_owned()),
+                        genre_duration: Some("Sci-Fi · 158 mnt".to_owned()),
+                        price: Some("Rp50.000".to_owned()),
+                        details: "DP Mall XXI · The Park IMAX · Tentrem Premiere".to_owned(),
+                        in_watchlist: true,
+                        showtimes: vec![
+                            savero_core::models::CinemaTheaterShowtime {
+                                theater: "THE PARK SEMARANG IMAX".to_owned(),
+                                times: vec!["13:15".to_owned(), "16:30".to_owned(), "19:45".to_owned()],
+                                price: Some("Rp65.000".to_owned()),
+                            },
+                            savero_core::models::CinemaTheaterShowtime {
+                                theater: "DP MALL XXI".to_owned(),
+                                times: vec!["14:00".to_owned(), "17:15".to_owned(), "20:20".to_owned()],
+                                price: Some("Rp45.000".to_owned()),
+                            },
+                        ],
+                    },
+                ]),
+            }),
+            "2026-12-29T12:20:00Z",
+        ),
+        mk_msg(
+            "m5",
+            "Mimo",
+            "Hari ini lagi belum bisa dapat data jadwal tayang live di Semarang. Coba cek langsung lewat tombol TIX di bawah ini.\nhttps://www.tix.id/now-playing/?city=semarang",
+            Some(ChatRichCard {
+                kind: "cinema".to_owned(),
+                kicker_left: "Bioskop Semarang · 12-22".to_owned(),
+                kicker_right: Some("TIX ID".to_owned()),
+                title: "Jadwal Bioskop Semarang".to_owned(),
+                subtitle: "Jadwal live belum sempat terbaca saat ini. Ketuk tombol di bawah untuk lihat semua film di TIX ID.".to_owned(),
+                action_label: Some("Buka TIX ID Semarang".to_owned()),
+                action_target: Some("tixid_app".to_owned()),
+                action_url: Some("https://www.tix.id/now-playing/?city=semarang".to_owned()),
+                cinema_movies: None,
+            }),
+            "2026-12-29T12:22:00Z",
+        ),
+        mk_msg("m6", "Soffie", "loh notif tok", None, "2026-12-29T14:29:00Z"),
+        mk_msg("m7", "Savero", "ho oh", None, "2026-12-29T14:29:10Z"),
+        mk_msg("m8", "Savero", "ngetes doang, ini pesan paling baru!", None, "2026-12-29T14:29:30Z"),
     ]);
 
     // Music fixtures (Spotify Desktop)
@@ -367,6 +446,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             titled_backdrop_url: None,
             logo_url: None,
             trailer_youtube_key: None,
+            quality_label: None,
+            latest_season: None,
+            latest_episode: None,
         },
         CinemaCatalogItem {
             tmdb_id: 693134,
@@ -382,6 +464,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             titled_backdrop_url: None,
             logo_url: None,
             trailer_youtube_key: None,
+            quality_label: None,
+            latest_season: None,
+            latest_episode: None,
         },
         CinemaCatalogItem {
             tmdb_id: 940551,
@@ -397,6 +482,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             titled_backdrop_url: None,
             logo_url: None,
             trailer_youtube_key: None,
+            quality_label: None,
+            latest_season: None,
+            latest_episode: None,
         },
         CinemaCatalogItem {
             tmdb_id: 372058,
@@ -412,6 +500,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             titled_backdrop_url: None,
             logo_url: None,
             trailer_youtube_key: None,
+            quality_label: None,
+            latest_season: None,
+            latest_episode: None,
         },
         CinemaCatalogItem {
             tmdb_id: 508947,
@@ -427,6 +518,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             titled_backdrop_url: None,
             logo_url: None,
             trailer_youtube_key: None,
+            quality_label: None,
+            latest_season: None,
+            latest_episode: None,
         },
         CinemaCatalogItem {
             tmdb_id: 129,
@@ -442,6 +536,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             titled_backdrop_url: None,
             logo_url: None,
             trailer_youtube_key: None,
+            quality_label: None,
+            latest_season: None,
+            latest_episode: None,
         },
     ];
     let series = vec![
@@ -459,6 +556,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             titled_backdrop_url: None,
             logo_url: None,
             trailer_youtube_key: None,
+            quality_label: None,
+            latest_season: None,
+            latest_episode: None,
         },
         CinemaCatalogItem {
             tmdb_id: 95396,
@@ -474,6 +574,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             titled_backdrop_url: None,
             logo_url: None,
             trailer_youtube_key: None,
+            quality_label: None,
+            latest_season: None,
+            latest_episode: None,
         },
         CinemaCatalogItem {
             tmdb_id: 136315,
@@ -489,6 +592,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             titled_backdrop_url: None,
             logo_url: None,
             trailer_youtube_key: None,
+            quality_label: None,
+            latest_season: None,
+            latest_episode: None,
         },
     ];
     state.provider_health.set(vec![
@@ -515,6 +621,89 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
     ]);
     state.trending_movies.set(movies.clone());
     state.trending_tv.set(series.clone());
+    state.recently_added_movies.set(vec![
+        CinemaCatalogItem {
+            tmdb_id: 1170608,
+            media_type: CinemaMediaType::Movie,
+            title: "Dune: Part Three".to_owned(),
+            overview: "Paul Atreides menghadapi konsekuensi perang suci lintas galaksi di Arrakis."
+                .to_owned(),
+            poster_path: Some(svg_art(
+                "#3B2818", "#16110C", "#E8A652", "DUNE III", 320, 480,
+            )),
+            backdrop_path: Some(svg_art(
+                "#3B2818", "#14100B", "#E8A652", "DUNE III", 640, 360,
+            )),
+            release_year: Some(2026),
+            vote_average: 8.6,
+            genre_ids: vec![878, 12],
+            reason_tag: Some("CAM".to_owned()),
+            titled_backdrop_url: None,
+            logo_url: None,
+            trailer_youtube_key: None,
+            quality_label: Some("CAM".to_owned()),
+            latest_season: None,
+            latest_episode: None,
+        },
+        movies[1].clone(),
+    ]);
+    state.recently_added_series.set(vec![
+        CinemaCatalogItem {
+            tmdb_id: 100088,
+            media_type: CinemaMediaType::Tv,
+            title: "The Last of Us".to_owned(),
+            overview: "Episode terbaru musim kedua kini tersedia.".to_owned(),
+            poster_path: Some(svg_art(
+                "#232C22",
+                "#111510",
+                "#7BB661",
+                "LAST OF US",
+                320,
+                480,
+            )),
+            backdrop_path: Some(svg_art(
+                "#232C22",
+                "#111510",
+                "#7BB661",
+                "LAST OF US",
+                640,
+                360,
+            )),
+            release_year: Some(2026),
+            vote_average: 8.6,
+            genre_ids: vec![18, 10765],
+            reason_tag: Some("1080p".to_owned()),
+            titled_backdrop_url: None,
+            logo_url: None,
+            trailer_youtube_key: None,
+            quality_label: Some("1080p".to_owned()),
+            latest_season: Some(2),
+            latest_episode: Some(5),
+        },
+        series[1].clone(),
+    ]);
+    {
+        let mut tmap = std::collections::HashMap::new();
+        tmap.insert(
+            1170608,
+            savero_core::models::CinemaTheatricalEntry {
+                tmdb_id: 1170608,
+                title: "Dune: Part Three".to_owned(),
+                original_title: Some("Dune: Part Three".to_owned()),
+                poster_path: None,
+                backdrop_path: None,
+                release_date_id: Some("2026-12-18".to_owned()),
+                earliest_digital_date: None,
+                has_digital_provider: false,
+                likely_cam: true,
+                quality_label: "Kemungkinan CAM".to_owned(),
+                tix_url: Some("https://app.tix.id/movies/dune-part-three-2120451487124504576/2026-12-30?city_id=973818514206887936".to_owned()),
+                tix_title: Some("DUNE: PART THREE".to_owned()),
+                synced_at: None,
+            },
+        );
+        state.theatrical_id_map.set(tmap);
+    }
     state
         .my_list
         .set(vec![movies[1].clone(), series[0].clone()]);
@@ -570,6 +759,8 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
         backdrop_path: None,
         season: None,
         episode: None,
+        video_time_sec: None,
+        canonical_time_sec: None,
         body: "Bagian docking station musik Hans Zimmer-nya bikin merinding banget!".to_owned(),
         created_at: "2026-12-24T09:00:00Z".to_owned(),
     }]);
@@ -602,6 +793,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             titled_backdrop_url: None,
             logo_url: None,
             trailer_youtube_key: None,
+            quality_label: None,
+            latest_season: None,
+            latest_episode: None,
         },
         CinemaCatalogItem {
             tmdb_id: 771,
@@ -617,6 +811,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             titled_backdrop_url: None,
             logo_url: None,
             trailer_youtube_key: None,
+            quality_label: None,
+            latest_season: None,
+            latest_episode: None,
         },
         CinemaCatalogItem {
             tmdb_id: 1581,
@@ -632,6 +829,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             titled_backdrop_url: None,
             logo_url: None,
             trailer_youtube_key: None,
+            quality_label: None,
+            latest_season: None,
+            latest_episode: None,
         },
     ]);
     let mut art_map = HashMap::new();
@@ -689,23 +889,51 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
         message: None,
         highlights: None,
     }));
-    state.daily_checkins.set(vec![DailyCheckin {
-        id: "dc1".to_owned(),
-        user_id: "u1".to_owned(),
-        profile: CoupleProfile::Soffie,
-        log_date: "2026-12-25".to_owned(),
-        expression: "bahagia".to_owned(),
-        rating: 5,
-        diary_text: Some("Kopi susu pagi sebelum masuk dinas jaga.".to_owned()),
-        ai_story: None,
-        photo_path: None,
-        thumb_path: None,
-        expires_at: "2026-12-28T00:00:00Z".to_owned(),
-        created_at: "2026-12-25T00:30:00Z".to_owned(),
-        signed_photo_url: Some(svg_art(
-            "#2C2420", "#171412", "#DAA256", "INSTANT", 480, 360,
-        )),
-    }]);
+    let today_jkt = AppState::jakarta_today_ymd();
+    let mut preview_checkins = Vec::new();
+    let mut preview_hearts = Vec::new();
+    for back in 0..5i64 {
+        let ymd =
+            savero_core::models::offset_ymd(&today_jkt, -back).unwrap_or_else(|| today_jkt.clone());
+        for prof in [CoupleProfile::Savero, CoupleProfile::Soffie] {
+            preview_checkins.push(DailyCheckin {
+                id: format!("dc-{}-{back}", prof.as_str()),
+                user_id: "u1".to_owned(),
+                profile: prof,
+                log_date: ymd.clone(),
+                expression: "bahagia".to_owned(),
+                rating: 5,
+                diary_text: (back == 0 && prof == CoupleProfile::Soffie)
+                    .then(|| "Kopi susu pagi sebelum masuk dinas jaga.".to_owned()),
+                ai_story: None,
+                photo_path: None,
+                thumb_path: None,
+                expires_at: "2027-01-05T00:00:00Z".to_owned(),
+                created_at: format!("{ymd}T01:30:00Z"),
+                signed_photo_url: (back == 0 && prof == CoupleProfile::Soffie)
+                    .then(|| svg_art("#2C2420", "#171412", "#DAA256", "INSTANT", 480, 360)),
+            });
+            preview_hearts.push(savero_core::models::DailyHeartProgressRow {
+                profile: prof.as_str().to_owned(),
+                progress_date: ymd.clone(),
+                percentage: 100.0,
+            });
+        }
+    }
+    state.daily_checkins.set(preview_checkins);
+    state.daily_heart_history.set(preview_hearts);
+    state.heart_progress.set(vec![
+        savero_core::models::DailyHeartProgressRow {
+            profile: "Savero".to_owned(),
+            progress_date: today_jkt.clone(),
+            percentage: 100.0,
+        },
+        savero_core::models::DailyHeartProgressRow {
+            profile: "Soffie".to_owned(),
+            progress_date: today_jkt,
+            percentage: 100.0,
+        },
+    ]);
     state.gallery_memories.set(vec![
         GalleryMemoryItem {
             id: "g1".to_owned(),
@@ -741,24 +969,46 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
         WorkShiftRecord {
             id: "sh1".to_owned(),
             profile: "Soffie".to_owned(),
-            shift_date: "2026-12-25".to_owned(),
+            shift_date: "2026-12-29".to_owned(),
             shift_code: "pagi".to_owned(),
             start_time: Some("07:00".to_owned()),
             end_time: Some("14:00".to_owned()),
-            rotation_label: None,
-            notes: None,
-            source: "manual".to_owned(),
+            rotation_label: Some("Stase KMB · RSUP Dr. Kariadi".to_owned()),
+            notes: Some("Ruang Rajawali 2A".to_owned()),
+            source: "mimo".to_owned(),
         },
         WorkShiftRecord {
             id: "sh2".to_owned(),
             profile: "Soffie".to_owned(),
-            shift_date: "2026-12-26".to_owned(),
+            shift_date: "2026-12-30".to_owned(),
             shift_code: "siang".to_owned(),
             start_time: Some("14:00".to_owned()),
             end_time: Some("21:00".to_owned()),
-            rotation_label: None,
+            rotation_label: Some("Stase KMB · RSUP Dr. Kariadi".to_owned()),
             notes: None,
-            source: "manual".to_owned(),
+            source: "mimo".to_owned(),
+        },
+        WorkShiftRecord {
+            id: "sh3".to_owned(),
+            profile: "Soffie".to_owned(),
+            shift_date: "2026-12-31".to_owned(),
+            shift_code: "malam".to_owned(),
+            start_time: Some("21:00".to_owned()),
+            end_time: Some("07:00".to_owned()),
+            rotation_label: Some("Stase KMB · RSUP Dr. Kariadi".to_owned()),
+            notes: Some("Jaga malam tahun baru".to_owned()),
+            source: "mimo".to_owned(),
+        },
+        WorkShiftRecord {
+            id: "sh4".to_owned(),
+            profile: "Soffie".to_owned(),
+            shift_date: "2027-01-01".to_owned(),
+            shift_code: "lepas_jaga".to_owned(),
+            start_time: None,
+            end_time: None,
+            rotation_label: Some("Stase KMB · RSUP Dr. Kariadi".to_owned()),
+            notes: Some("Istirahat pasca jaga malam".to_owned()),
+            source: "mimo".to_owned(),
         },
     ]);
     state.reminders.set(vec![CoupleReminderItem {
@@ -820,7 +1070,9 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
         | "cinema-watch-theater"
         | "cinema-watch-fullscreen"
         | "cinema-watch-skip"
-        | "cinema-watch-postplay" => {
+        | "cinema-watch-postplay"
+        | "cinema-watch-ai-syncing"
+        | "cinema-watch-ai-done" => {
             state.active_tab.set(DesktopTab::Cinema);
             state
                 .cinema_fullscreen
@@ -862,6 +1114,13 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                     overview: "Dua puluh tahun setelah wabah jamur melanda dunia, Joel dan Tess memulai misi berbahaya.".to_owned(),
                     still_url: Some(svg_art("#232C22", "#111510", "#7BB661", "EP 1", 320, 180)),
                     runtime: Some(81),
+                    air_date: Some("2023-01-15".to_owned()),
+                    tmdb_episode_number: Some(1),
+                    paired_second_title: None,
+                    paired_second_overview: None,
+                    paired_second_still_url: None,
+                    paired_second_tmdb_ep: None,
+                    paired_split_ratio: None,
                 },
                 CinemaEpisodeItem {
                     id: 2,
@@ -871,6 +1130,13 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                     overview: "Joel, Tess, dan Ellie melintasi reruntuhan museum Boston yang penuh bahaya.".to_owned(),
                     still_url: Some(svg_art("#2C241E", "#12100E", "#DAA256", "EP 2", 320, 180)),
                     runtime: Some(53),
+                    air_date: Some("2023-01-22".to_owned()),
+                    tmdb_episode_number: Some(2),
+                    paired_second_title: None,
+                    paired_second_overview: None,
+                    paired_second_still_url: None,
+                    paired_second_tmdb_ep: None,
+                    paired_split_ratio: None,
                 },
                 CinemaEpisodeItem {
                     id: 3,
@@ -880,6 +1146,13 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                     overview: "Kisah perjalanan Bill dan Frank bertahan hidup di kota kecil yang tenang.".to_owned(),
                     still_url: Some(svg_art("#1D283A", "#0E1118", "#5FA8FF", "EP 3", 320, 180)),
                     runtime: Some(76),
+                    air_date: Some("2023-01-29".to_owned()),
+                    tmdb_episode_number: Some(3),
+                    paired_second_title: None,
+                    paired_second_overview: None,
+                    paired_second_still_url: None,
+                    paired_second_tmdb_ep: None,
+                    paired_split_ratio: None,
                 },
                 CinemaEpisodeItem {
                     id: 4,
@@ -889,6 +1162,13 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                     overview: "Joel dan Ellie menyusuri Kansas City sambil menghindari penyergapan kelompok bersenjata.".to_owned(),
                     still_url: Some(svg_art("#2B1A22", "#141012", "#EB5C72", "EP 4", 320, 180)),
                     runtime: Some(46),
+                    air_date: Some("2023-02-05".to_owned()),
+                    tmdb_episode_number: Some(4),
+                    paired_second_title: None,
+                    paired_second_overview: None,
+                    paired_second_still_url: None,
+                    paired_second_tmdb_ep: None,
+                    paired_split_ratio: None,
                 },
             ];
             state.cinema_watch_detail.set(Some(CinemaTitleDetail {
@@ -956,6 +1236,15 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                         origin_country: Some("US".to_owned()),
                         is_network: false,
                     },
+                    savero_core::models::CinemaOrgRef {
+                        id: 49,
+                        name: "HBO".to_owned(),
+                        logo_url: Some(
+                            "data:image/svg+xml;utf8,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='76'%20height='32'%20viewBox='0%200%2076%2032'%3E%3Ctext%20x='6'%20y='24'%20fill='%23111111'%20font-family='sans-serif'%20font-size='22'%20font-weight='900'%20letter-spacing='1'%3EHBO%3C/text%3E%3C/svg%3E".to_owned(),
+                        ),
+                        origin_country: Some("US".to_owned()),
+                        is_network: false,
+                    },
                 ],
                 networks: vec![
                     savero_core::models::CinemaOrgRef {
@@ -991,6 +1280,12 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                 total_episodes: Some(16),
                 seasons: vec![1, 2],
                 episodes: sample_eps.clone(),
+                has_digital_release: None,
+                likely_cam: false,
+                quality_label: Some("1080p".to_owned()),
+                origin_countries: vec!["US".to_owned()],
+                genre_ids: vec![18, 10765],
+                tmdb_reviews: Vec::new(),
             }));
             state.cinema_watch_episodes.set(sample_eps);
             state.cinema_watch_season.set(1);
@@ -1007,10 +1302,89 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                 backdrop_path: None,
                 season: Some(1),
                 episode: Some(4),
+                video_time_sec: Some(1612.0),
+                canonical_time_sec: Some(1612.0),
                 body: "Episode 4 tegang banget tapi candaan Ellie bikin ngakak!".to_owned(),
                 created_at: "2026-12-24T13:00:00Z".to_owned(),
             }]);
             state.cinema_danmaku_enabled.set(true);
+            state.cinema_live_chat_enabled.set(true);
+            state
+                .cinema_live_chat_anchor
+                .set(savero_core::models::LiveChatAnchor::Right);
+            state
+                .cinema_live_chat_mode
+                .set(savero_core::models::LiveChatDisplayMode::Both);
+            state.cinema_danmaku_rows.set(vec![
+                CinemaDanmakuRow {
+                    id: "dm-preview-1".to_owned(),
+                    profile: "Soffie".to_owned(),
+                    media_type: "tv".to_owned(),
+                    external_id: "tmdb:100088".to_owned(),
+                    season: 1,
+                    episode: 4,
+                    video_time_sec: 1585.0,
+                    canonical_time_sec: Some(1585.0),
+                    reply_to_id: None,
+                    reply_to_profile: None,
+                    reply_preview: None,
+                    is_pinned: true,
+                    body: "Joel sama Ellie mulai akur banget sih di episode ini 😭".to_owned(),
+                    mood: "bahagia".to_owned(),
+                    created_at: "2026-12-30T04:10:00Z".to_owned(),
+                },
+                CinemaDanmakuRow {
+                    id: "dm-preview-2".to_owned(),
+                    profile: "Savero".to_owned(),
+                    media_type: "tv".to_owned(),
+                    external_id: "tmdb:100088".to_owned(),
+                    season: 1,
+                    episode: 4,
+                    video_time_sec: 1612.0,
+                    canonical_time_sec: Some(1612.0),
+                    reply_to_id: Some("dm-preview-1".to_owned()),
+                    reply_to_profile: Some("Soffie".to_owned()),
+                    reply_preview: Some("Joel sama Ellie mulai akur banget sih...".to_owned()),
+                    is_pinned: false,
+                    body: "Wkwk jokes buku pun-nya Ellie selalu bikin ngakak!".to_owned(),
+                    mood: "bahagia".to_owned(),
+                    created_at: "2026-12-30T04:12:00Z".to_owned(),
+                },
+                CinemaDanmakuRow {
+                    id: "dm-preview-3".to_owned(),
+                    profile: "Soffie".to_owned(),
+                    media_type: "tv".to_owned(),
+                    external_id: "tmdb:100088".to_owned(),
+                    season: 1,
+                    episode: 4,
+                    video_time_sec: 1618.0,
+                    canonical_time_sec: Some(1618.0),
+                    reply_to_id: None,
+                    reply_to_profile: None,
+                    reply_preview: None,
+                    is_pinned: false,
+                    body: "Hati-hati belakang mobil!! 😱".to_owned(),
+                    mood: "kaget".to_owned(),
+                    created_at: "2026-12-30T04:15:00Z".to_owned(),
+                },
+                CinemaDanmakuRow {
+                    id: "dm-preview-4".to_owned(),
+                    profile: "Savero".to_owned(),
+                    media_type: "tv".to_owned(),
+                    external_id: "tmdb:100088".to_owned(),
+                    season: 1,
+                    episode: 4,
+                    video_time_sec: 2150.0,
+                    canonical_time_sec: Some(2150.0),
+                    reply_to_id: None,
+                    reply_to_profile: None,
+                    reply_preview: None,
+                    is_pinned: false,
+                    body: "Nanti adegan akhir gedung apartemen tegang parah nih!".to_owned(),
+                    mood: "bahagia".to_owned(),
+                    created_at: "2026-12-30T04:20:00Z".to_owned(),
+                },
+            ]);
             state.cinema_bridge_ready.set(true);
             state
                 .cinema_skip_segments
@@ -1026,6 +1400,8 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                         end_sec: None,
                     }],
                     preview: Vec::new(),
+                    transitions: Vec::new(),
+                    transitions_checked: true,
                 });
             state.cinema_current_sec.set(match screen {
                 "cinema-watch-skip" => 145.0,
@@ -1034,10 +1410,36 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
             });
             state.cinema_duration_sec.set(3360.0);
             state.cinema_buffered_sec.set(2140.0);
-            state.cinema_auto_sync_locked.set(true);
-            state
-                .cinema_auto_sync_status
-                .set("Sinkron Audio (+0.00s)".to_owned());
+            match screen {
+                "cinema-watch-ai-syncing" => {
+                    state.cinema_auto_sync_locked.set(false);
+                    state.cinema_ai_sync_busy.set(true);
+                    state.cinema_ai_sync_queued.set(true);
+                    state.cinema_ai_sync_pct.set(68);
+                    state.cinema_ai_sync_done_banner.set(false);
+                    state
+                        .cinema_auto_sync_status
+                        .set("Mencocokkan dialog...".to_owned());
+                }
+                "cinema-watch-ai-done" => {
+                    state.cinema_auto_sync_locked.set(true);
+                    state.cinema_ai_sync_busy.set(false);
+                    state.cinema_ai_sync_queued.set(false);
+                    state.cinema_ai_sync_pct.set(100);
+                    state.cinema_sub_offset_sec.set(0.45);
+                    state.cinema_ai_sync_lang.set(Some("Jepang".to_owned()));
+                    state.cinema_ai_sync_done_banner.set(true);
+                    state
+                        .cinema_auto_sync_status
+                        .set("Audio Jepang (+0.45s)".to_owned());
+                }
+                _ => {
+                    state.cinema_auto_sync_locked.set(true);
+                    state
+                        .cinema_auto_sync_status
+                        .set("Sinkron Audio (+0.00s)".to_owned());
+                }
+            }
             state.cinema_native_subs.set(vec![
                 crate::state::NativeSubtitleTrack {
                     index: 0,
@@ -1081,32 +1483,204 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                     kind: "source".to_owned(),
                 },
             ]);
-            state.cinema_danmaku_rows.set(vec![
-                CinemaDanmakuRow {
-                    id: "dm1".to_owned(),
-                    profile: "Soffie".to_owned(),
-                    media_type: "tv".to_owned(),
-                    external_id: "tmdb:100088".to_owned(),
-                    season: 1,
-                    episode: 4,
-                    video_time_sec: 1617.5,
-                    body: "OMG adegan ini tegang banget!".to_owned(),
-                    mood: "semangat".to_owned(),
-                    created_at: "2026-12-25T10:00:00Z".to_owned(),
+            state.external_subs.set(vec![
+                savero_core::subtitles::CinemaExternalSubtitleTrack {
+                    id: "ext-id-vf".to_owned(),
+                    language_code: "id".to_owned(),
+                    label: "Indonesian".to_owned(),
+                    url: String::new(),
+                    source: "vidfast".to_owned(),
+                    file_name: Some("The.Last.of.Us.S01E04.1080p.WEB.ID.vtt".to_owned()),
+                    source_episode: Some(4),
+                    is_hearing_impaired: false,
+                    download_count: Some(12400),
+                    match_score: 96,
                 },
-                CinemaDanmakuRow {
-                    id: "dm2".to_owned(),
-                    profile: "Savero".to_owned(),
-                    media_type: "tv".to_owned(),
-                    external_id: "tmdb:100088".to_owned(),
-                    season: 1,
-                    episode: 4,
-                    video_time_sec: 1615.0,
-                    body: "Candaan Ellie selalu masuk di momen kritis haha".to_owned(),
-                    mood: "bahagia".to_owned(),
-                    created_at: "2026-12-25T10:00:05Z".to_owned(),
+                savero_core::subtitles::CinemaExternalSubtitleTrack {
+                    id: "ext-id-os".to_owned(),
+                    language_code: "id".to_owned(),
+                    label: "Indonesian".to_owned(),
+                    url: String::new(),
+                    source: "opensubtitles".to_owned(),
+                    file_name: Some("TLOU.S01E04.AMZN.WEB-DL.Indonesia.srt".to_owned()),
+                    source_episode: Some(4),
+                    is_hearing_impaired: false,
+                    download_count: Some(8920),
+                    match_score: 88,
+                },
+                savero_core::subtitles::CinemaExternalSubtitleTrack {
+                    id: "ext-en-vf".to_owned(),
+                    language_code: "en".to_owned(),
+                    label: "English".to_owned(),
+                    url: String::new(),
+                    source: "vidfast".to_owned(),
+                    file_name: Some("The.Last.of.Us.S01E04.1080p.EN.vtt".to_owned()),
+                    source_episode: Some(4),
+                    is_hearing_impaired: false,
+                    download_count: Some(25100),
+                    match_score: 95,
+                },
+                savero_core::subtitles::CinemaExternalSubtitleTrack {
+                    id: "ext-en-hi".to_owned(),
+                    language_code: "en".to_owned(),
+                    label: "English (SDH)".to_owned(),
+                    url: String::new(),
+                    source: "opensubtitles".to_owned(),
+                    file_name: Some("The.Last.of.Us.S01E04.SDH.HI.srt".to_owned()),
+                    source_episode: Some(4),
+                    is_hearing_impaired: true,
+                    download_count: Some(9410),
+                    match_score: 82,
+                },
+                savero_core::subtitles::CinemaExternalSubtitleTrack {
+                    id: "ext-ja-ss".to_owned(),
+                    language_code: "ja".to_owned(),
+                    label: "Japanese".to_owned(),
+                    url: String::new(),
+                    source: "subsense".to_owned(),
+                    file_name: Some("TLOU.S01E04.JPN.srt".to_owned()),
+                    source_episode: Some(4),
+                    is_hearing_impaired: false,
+                    download_count: Some(3120),
+                    match_score: 74,
+                },
+                savero_core::subtitles::CinemaExternalSubtitleTrack {
+                    id: "ext-ko-os".to_owned(),
+                    language_code: "ko".to_owned(),
+                    label: "Korean".to_owned(),
+                    url: String::new(),
+                    source: "opensubtitles".to_owned(),
+                    file_name: Some("TLOU.S01E04.KOR.WEB.srt".to_owned()),
+                    source_episode: Some(4),
+                    is_hearing_impaired: false,
+                    download_count: Some(4180),
+                    match_score: 76,
+                },
+                savero_core::subtitles::CinemaExternalSubtitleTrack {
+                    id: "ext-es-os".to_owned(),
+                    language_code: "es".to_owned(),
+                    label: "Spanish".to_owned(),
+                    url: String::new(),
+                    source: "opensubtitles".to_owned(),
+                    file_name: Some("TLOU.S01E04.ESP.srt".to_owned()),
+                    source_episode: Some(4),
+                    is_hearing_impaired: false,
+                    download_count: Some(5300),
+                    match_score: 70,
+                },
+                savero_core::subtitles::CinemaExternalSubtitleTrack {
+                    id: "ext-fr-ss".to_owned(),
+                    language_code: "fr".to_owned(),
+                    label: "French".to_owned(),
+                    url: String::new(),
+                    source: "subsense".to_owned(),
+                    file_name: Some("TLOU.S01E04.FRA.srt".to_owned()),
+                    source_episode: Some(4),
+                    is_hearing_impaired: false,
+                    download_count: Some(2740),
+                    match_score: 68,
                 },
             ]);
+            state.selected_sub_id.set(Some("ext-id-vf".to_owned()));
+            state.active_sub_cues.set(vec![
+                savero_core::subtitles::CinemaSubtitleCue {
+                    start: 1608.0,
+                    end: 1612.0,
+                    text: "Jangan keluar dari mobil apa pun yang terjadi.".to_owned(),
+                },
+                savero_core::subtitles::CinemaSubtitleCue {
+                    start: 1613.0,
+                    end: 1617.5,
+                    text: "Joel, lihat orang itu di tengah jalan!".to_owned(),
+                },
+                savero_core::subtitles::CinemaSubtitleCue {
+                    start: 1618.0,
+                    end: 1623.0,
+                    text: "Pegangan erat, Ellie! Itu jebakan!".to_owned(),
+                },
+                savero_core::subtitles::CinemaSubtitleCue {
+                    start: 1624.0,
+                    end: 1628.0,
+                    text: "Cepat tunduk! Mereka menembak dari atas!".to_owned(),
+                },
+                savero_core::subtitles::CinemaSubtitleCue {
+                    start: 1629.5,
+                    end: 1634.0,
+                    text: "Lewat pintu belakang toko sekarang juga.".to_owned(),
+                },
+                savero_core::subtitles::CinemaSubtitleCue {
+                    start: 1635.0,
+                    end: 1639.0,
+                    text: "Tetap di belakangku, jangan bersuara.".to_owned(),
+                },
+                savero_core::subtitles::CinemaSubtitleCue {
+                    start: 1640.0,
+                    end: 1644.5,
+                    text: "Kita keluar dari kota ini sebelum matahari terbenam.".to_owned(),
+                },
+            ]);
+            state.secondary_sub_id.set(Some("ext-en-vf".to_owned()));
+            state.secondary_sub_cues.set(vec![
+                savero_core::subtitles::CinemaSubtitleCue {
+                    start: 1618.0,
+                    end: 1623.0,
+                    text: "Hold on tight, Ellie! He's not even hurt!".to_owned(),
+                },
+            ]);
+            state.watch_together_session_id.set(Some("wp-preview-session".to_owned()));
+            state.watch_together_rtt_ms.set(Some(38.0));
+            state.watch_together_partner_presence.set(Some(
+                savero_core::models::CinemaWatchPresencePacket {
+                    profile: "Soffie".to_owned(),
+                    is_watching: true,
+                    session_id: Some("wp-preview-session".to_owned()),
+                    media_type: Some("tv".to_owned()),
+                    external_id: Some("tmdb:100088".to_owned()),
+                    title: Some("The Last of Us".to_owned()),
+                    season: Some(1),
+                    episode: Some(4),
+                    position_sec: 1619.4,
+                    is_playing: true,
+                    is_buffering: true,
+                    sent_at_ms: chrono::Utc::now().timestamp_millis() as f64,
+                },
+            ));
+            state.watch_together_partner_buffering.set(Some("Soffie".to_owned()));
+            state.critic_reviews_cache.write().insert(
+                "tv:100088".to_owned(),
+                savero_core::models::CinemaCriticReviews {
+                    tmdb_id: 100088,
+                    media_type: "tv".to_owned(),
+                    imdb_id: Some("tt3581920".to_owned()),
+                    rotten_tomatoes_pct: Some(96),
+                    rotten_tomatoes_critics_certified: Some(true),
+                    rotten_tomatoes_audience_pct: Some(89),
+                    rotten_tomatoes_audience_certified: Some(true),
+                    metacritic_score: Some(84),
+                    imdb_rating: Some(8.7),
+                    wikipedia_url: Some("https://en.wikipedia.org/wiki/The_Last_of_Us_(TV_series)".to_owned()),
+                    wikipedia_summary: Some(
+                        "The Last of Us received widespread critical acclaim for its writing, direction, production design, and the emotional depth of Pedro Pascal and Bella Ramsey's performances.\n\nReviewers highlighted the series as a benchmark video game adaptation that balances tense survival sequences with intimate character storytelling.".to_owned(),
+                    ),
+                    tmdb_reviews: vec![
+                        savero_core::models::TmdbUserReview {
+                            author: "CinemaObsidian".to_owned(),
+                            rating: Some(9.5),
+                            content: "Chemistry antara Joel dan Ellie terasa sangat alami. Sinematografi Kansas City dan tata suara episode 4 benar-benar menegangkan dari awal sampai akhir.".to_owned(),
+                            created_at: Some("2023-02-06T14:22:00Z".to_owned()),
+                            url: None,
+                        },
+                        savero_core::models::TmdbUserReview {
+                            author: "NadiaK".to_owned(),
+                            rating: Some(9.0),
+                            content: "Adaptasi serial terbaik yang pernah dibuat, setia pada roh ceritanya sekaligus memperdalam karakter pendukung.".to_owned(),
+                            created_at: Some("2023-02-11T09:10:00Z".to_owned()),
+                            url: None,
+                        },
+                    ],
+                    fetched_at: None,
+                },
+            );
             let watch_item = CinemaPlaybackItem {
                 media_type: CinemaMediaType::Tv,
                 tmdb_id: Some(100088),
@@ -1143,6 +1717,7 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                     .cinema_portal
                     .set(Some(crate::state::CinemaPortalState {
                         item: first_tv,
+                        rail_id: "rail-trending".to_owned(),
                         mode: crate::state::CinemaPortalMode::HoverStep2,
                         card_left: 340.0,
                         card_top: 280.0,
@@ -1152,6 +1727,7 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                         viewport_h: 820.0,
                         trailer_muted: true,
                         hover_generation: 1,
+                        bloom_toggle: false,
                     }));
             }
         }
@@ -1162,6 +1738,7 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                     .cinema_portal
                     .set(Some(crate::state::CinemaPortalState {
                         item: first_tv,
+                        rail_id: "rail-trending".to_owned(),
                         mode: crate::state::CinemaPortalMode::PreviewModal,
                         card_left: 340.0,
                         card_top: 280.0,
@@ -1171,6 +1748,7 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                         viewport_h: 820.0,
                         trailer_muted: true,
                         hover_generation: 1,
+                        bloom_toggle: false,
                     }));
             }
             state.detail_modal.set(Some(CinemaTitleDetail {
@@ -1236,6 +1814,15 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                         origin_country: Some("US".to_owned()),
                         is_network: false,
                     },
+                    savero_core::models::CinemaOrgRef {
+                        id: 49,
+                        name: "HBO".to_owned(),
+                        logo_url: Some(
+                            "data:image/svg+xml;utf8,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='76'%20height='32'%20viewBox='0%200%2076%2032'%3E%3Ctext%20x='6'%20y='24'%20fill='%23111111'%20font-family='sans-serif'%20font-size='22'%20font-weight='900'%20letter-spacing='1'%3EHBO%3C/text%3E%3C/svg%3E".to_owned(),
+                        ),
+                        origin_country: Some("US".to_owned()),
+                        is_network: false,
+                    },
                 ],
                 networks: vec![
                     savero_core::models::CinemaOrgRef {
@@ -1279,6 +1866,13 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                         overview: "Dua puluh tahun setelah wabah jamur melanda dunia, Joel dan Tess memulai misi berbahaya.".to_owned(),
                         still_url: Some(svg_art("#232C22", "#111510", "#7BB661", "EP 1", 320, 180)),
                         runtime: Some(81),
+                        air_date: Some("2023-01-15".to_owned()),
+                        tmdb_episode_number: Some(1),
+                        paired_second_title: None,
+                        paired_second_overview: None,
+                        paired_second_still_url: None,
+                        paired_second_tmdb_ep: None,
+                        paired_split_ratio: None,
                     },
                     CinemaEpisodeItem {
                         id: 2,
@@ -1288,10 +1882,703 @@ pub fn hydrate_preview_state(mut state: AppState, screen: &str) {
                         overview: "Joel, Tess, dan Ellie melintasi reruntuhan museum Boston yang penuh bahaya.".to_owned(),
                         still_url: Some(svg_art("#2C241E", "#12100E", "#DAA256", "EP 2", 320, 180)),
                         runtime: Some(53),
+                        air_date: Some("2023-01-22".to_owned()),
+                        tmdb_episode_number: Some(2),
+                        paired_second_title: None,
+                        paired_second_overview: None,
+                        paired_second_still_url: None,
+                        paired_second_tmdb_ep: None,
+                        paired_split_ratio: None,
                     },
                 ],
+                has_digital_release: None,
+                likely_cam: false,
+                quality_label: Some("1080p".to_owned()),
+                origin_countries: vec!["US".to_owned()],
+                genre_ids: vec![18, 10765],
+                tmdb_reviews: Vec::new(),
             }));
             state.detail_related.set(movies);
+        }
+        "cinema-watch-gumball" => {
+            state.active_tab.set(DesktopTab::Cinema);
+            state.cinema_bridge_ready.set(true);
+            state.cinema_frame_ready.set(true);
+            state.cinema_danmaku_enabled.set(true);
+            state.cinema_is_paused.set(false);
+            state.cinema_current_sec.set(196.0);
+            state.cinema_duration_sec.set(1407.0);
+            state.cinema_buffered_sec.set(620.0);
+            let gb_bg = svg_art(
+                "#1D334A",
+                "#0A121C",
+                "#42B5E8",
+                "ELMORE · 2-IN-1",
+                1280,
+                720,
+            );
+            let raw_max_segments = vec![
+                CinemaEpisodeItem {
+                    id: 3760602,
+                    season_number: 1,
+                    episode_number: 1,
+                    name: "The Responsible".to_owned(),
+                    overview: "Gumball dan Darwin harus menjaga Anais secara bertanggung jawab saat orang tua mereka pergi.".to_owned(),
+                    still_url: Some(svg_art("#28425E", "#101B28", "#48C2F0", "SEG 1", 320, 180)),
+                    runtime: Some(12),
+                    air_date: Some("2011-05-09".to_owned()),
+                    tmdb_episode_number: Some(2),
+                    paired_second_title: None,
+                    paired_second_overview: None,
+                    paired_second_still_url: None,
+                    paired_second_tmdb_ep: None,
+                    paired_split_ratio: None,
+                },
+                CinemaEpisodeItem {
+                    id: 3760601,
+                    season_number: 1,
+                    episode_number: 2,
+                    name: "The DVD".to_owned(),
+                    overview: "DVD sewaan yang terlambat dikembalikan memicu kekacauan kocak bagi Gumball dan Darwin.".to_owned(),
+                    still_url: Some(svg_art("#3B2B4F", "#151020", "#F58AD8", "SEG 2", 320, 180)),
+                    runtime: Some(12),
+                    air_date: Some("2011-05-03".to_owned()),
+                    tmdb_episode_number: Some(1),
+                    paired_second_title: None,
+                    paired_second_overview: None,
+                    paired_second_still_url: None,
+                    paired_second_tmdb_ep: None,
+                    paired_split_ratio: None,
+                },
+                CinemaEpisodeItem {
+                    id: 3760603,
+                    season_number: 1,
+                    episode_number: 3,
+                    name: "The Third".to_owned(),
+                    overview: "Gumball dan Darwin merasa bosan berdua saja lalu mencari sahabat ketiga di Elmore.".to_owned(),
+                    still_url: Some(svg_art("#224234", "#0E1C16", "#6AD99F", "SEG 3", 320, 180)),
+                    runtime: Some(12),
+                    air_date: Some("2011-05-16".to_owned()),
+                    tmdb_episode_number: Some(3),
+                    paired_second_title: None,
+                    paired_second_overview: None,
+                    paired_second_still_url: None,
+                    paired_second_tmdb_ep: None,
+                    paired_split_ratio: None,
+                },
+                CinemaEpisodeItem {
+                    id: 3760604,
+                    season_number: 1,
+                    episode_number: 4,
+                    name: "The Debt".to_owned(),
+                    overview: "Yakin hidupnya baru diselamatkan Mr. Robinson, Gumball bertekad membalas budi.".to_owned(),
+                    still_url: Some(svg_art("#4A3420", "#1A120A", "#F6C343", "SEG 4", 320, 180)),
+                    runtime: Some(12),
+                    air_date: Some("2011-05-16".to_owned()),
+                    tmdb_episode_number: Some(4),
+                    paired_second_title: None,
+                    paired_second_overview: None,
+                    paired_second_still_url: None,
+                    paired_second_tmdb_ep: None,
+                    paired_split_ratio: None,
+                },
+                CinemaEpisodeItem {
+                    id: 3760605,
+                    season_number: 1,
+                    episode_number: 5,
+                    name: "The End".to_owned(),
+                    overview: "Mengira dunia akan kiamat dalam 24 jam, Gumball dan Darwin ingin melakukan segalanya.".to_owned(),
+                    still_url: Some(svg_art("#4B2A26", "#1D100E", "#FF7F5C", "SEG 5", 320, 180)),
+                    runtime: Some(12),
+                    air_date: Some("2011-05-23".to_owned()),
+                    tmdb_episode_number: Some(5),
+                    paired_second_title: None,
+                    paired_second_overview: None,
+                    paired_second_still_url: None,
+                    paired_second_tmdb_ep: None,
+                    paired_split_ratio: None,
+                },
+                CinemaEpisodeItem {
+                    id: 3760606,
+                    season_number: 1,
+                    episode_number: 6,
+                    name: "The Dress".to_owned(),
+                    overview: "Baju Gumball menyusut di mesin cuci sehingga ia terpaksa memakai gaun pengantin ibunya ke sekolah.".to_owned(),
+                    still_url: Some(svg_art("#3B2848", "#160F1C", "#C594F5", "SEG 6", 320, 180)),
+                    runtime: Some(12),
+                    air_date: Some("2011-05-23".to_owned()),
+                    tmdb_episode_number: Some(6),
+                    paired_second_title: None,
+                    paired_second_overview: None,
+                    paired_second_still_url: None,
+                    paired_second_tmdb_ep: None,
+                    paired_split_ratio: None,
+                },
+            ];
+            let paired_eps = savero_core::models::pair_episodes_two_in_one(&raw_max_segments);
+            state.cinema_watch_detail.set(Some(CinemaTitleDetail {
+                tmdb_id: 37606,
+                imdb_id: Some("tt1942683".to_owned()),
+                media_type: CinemaMediaType::Tv,
+                title: "The Amazing World of Gumball".to_owned(),
+                tagline: None,
+                overview: "Petualangan konyol Gumball Watterson dan saudara angkatnya Darwin di kota Elmore.".to_owned(),
+                poster_url: None,
+                backdrop_url: Some(gb_bg.clone()),
+                logo_url: None,
+                original_language: Some("en".to_owned()),
+                certification: Some("7+".to_owned()),
+                release_year: Some(2011),
+                vote_average: 8.5,
+                runtime_minutes: Some(12),
+                genres: vec!["Animation".to_owned(), "Family".to_owned()],
+                cast: Vec::new(),
+                directors: Vec::new(),
+                studios: Vec::new(),
+                networks: Vec::new(),
+                episode_groups: vec![
+                    savero_core::models::CinemaEpisodeGroupSummary {
+                        id: "max-us-preview".to_owned(),
+                        name: "Max (US)".to_owned(),
+                        group_type: 4,
+                        group_count: 6,
+                        episode_count: 240,
+                    },
+                    savero_core::models::CinemaEpisodeGroupSummary {
+                        id: "dvd-pal-preview".to_owned(),
+                        name: "DVD Order (PAL)".to_owned(),
+                        group_type: 3,
+                        group_count: 6,
+                        episode_count: 240,
+                    },
+                ],
+                collection_id: None,
+                collection_name: None,
+                trailer_youtube_key: None,
+                total_seasons: Some(6),
+                total_episodes: Some(18),
+                seasons: vec![1, 2, 3, 4, 5, 6],
+                episodes: paired_eps.clone(),
+                has_digital_release: None,
+                likely_cam: false,
+                quality_label: Some("1080p".to_owned()),
+                origin_countries: vec!["GB".to_owned(), "US".to_owned()],
+                genre_ids: vec![16, 10751],
+                tmdb_reviews: Vec::new(),
+            }));
+            state.cinema_watch_episodes.set(paired_eps);
+            state
+                .external_subs
+                .set(vec![savero_core::subtitles::CinemaExternalSubtitleTrack {
+                    id: "__paired_stitched_id__".to_owned(),
+                    language_code: "id".to_owned(),
+                    label: "Indonesian · Gabungan 2-in-1".to_owned(),
+                    url: String::new(),
+                    source: "paired".to_owned(),
+                    file_name: None,
+                    source_episode: Some(1),
+                    is_hearing_impaired: false,
+                    download_count: None,
+                    match_score: 100,
+                }]);
+            state
+                .selected_sub_id
+                .set(Some("__paired_stitched_id__".to_owned()));
+            state.cinema_auto_sync_locked.set(true);
+            state.cinema_ai_sync_pct.set(100);
+            state
+                .cinema_auto_sync_status
+                .set("Gabungan 2-in-1 (0.00s)".to_owned());
+            state.active_playback.set(Some(CinemaPlaybackItem {
+                media_type: CinemaMediaType::Tv,
+                tmdb_id: Some(37606),
+                imdb_id: Some("tt1942683".to_owned()),
+                mal_id: None,
+                title: "The Amazing World of Gumball".to_owned(),
+                poster_path: None,
+                backdrop_path: Some(gb_bg),
+                overview: Some(
+                    "Gumball dan Darwin harus menjaga Anais secara bertanggung jawab.".to_owned(),
+                ),
+                season: 1,
+                episode: 1,
+                total_seasons: Some(6),
+                total_episodes: Some(18),
+                anime_audio: None,
+                start_at_seconds: 196.0,
+            }));
+        }
+        "cinema-watch-hp" | "cinema-watch-hp-loading" => {
+            let is_loading_preview = screen == "cinema-watch-hp-loading";
+            state.active_tab.set(DesktopTab::Cinema);
+            state.cinema_bridge_ready.set(!is_loading_preview);
+            state.cinema_frame_ready.set(!is_loading_preview);
+            state.cinema_danmaku_enabled.set(true);
+            state.cinema_is_paused.set(false);
+            state.cinema_current_sec.set(507.0);
+            state.cinema_duration_sec.set(3690.0);
+            state.cinema_buffered_sec.set(920.0);
+            let hp_bg = svg_art("#1D1912", "#090806", "#D4AF37", "PRIVET DRIVE", 1280, 720);
+            let hp_eps = vec![
+                CinemaEpisodeItem {
+                    id: 7001,
+                    season_number: 1,
+                    episode_number: 1,
+                    name: "The Boy Who Lived".to_owned(),
+                    overview: "Di sebuah malam berkabut di Privet Drive, nasib penyihir muda Harry Potter berubah selamanya.".to_owned(),
+                    still_url: Some(svg_art("#1E241E", "#0C0F0B", "#D4AF37", "S1:E1", 320, 180)),
+                    runtime: Some(62),
+                    air_date: Some("2026-12-25".to_owned()),
+                    tmdb_episode_number: Some(1),
+                    paired_second_title: None,
+                    paired_second_overview: None,
+                    paired_second_still_url: None,
+                    paired_second_tmdb_ep: None,
+                    paired_split_ratio: None,
+                },
+                CinemaEpisodeItem {
+                    id: 7002,
+                    season_number: 1,
+                    episode_number: 2,
+                    name: "The Sorting Hat".to_owned(),
+                    overview: "Tiba di Kastil Hogwarts, Harry dan teman-temannya menghadapi Topi Seleksi di Great Hall.".to_owned(),
+                    still_url: Some(svg_art("#271A14", "#0E0A08", "#E5B856", "S1:E2", 320, 180)),
+                    runtime: Some(58),
+                    air_date: Some("2026-12-25".to_owned()),
+                    tmdb_episode_number: Some(2),
+                    paired_second_title: None,
+                    paired_second_overview: None,
+                    paired_second_still_url: None,
+                    paired_second_tmdb_ep: None,
+                    paired_split_ratio: None,
+                },
+                CinemaEpisodeItem {
+                    id: 7003,
+                    season_number: 1,
+                    episode_number: 3,
+                    name: "Episode 3".to_owned(),
+                    overview: String::new(),
+                    still_url: None,
+                    runtime: None,
+                    air_date: Some("2027-01-01".to_owned()),
+                    tmdb_episode_number: Some(3),
+                    paired_second_title: None,
+                    paired_second_overview: None,
+                    paired_second_still_url: None,
+                    paired_second_tmdb_ep: None,
+                    paired_split_ratio: None,
+                },
+                CinemaEpisodeItem {
+                    id: 7004,
+                    season_number: 1,
+                    episode_number: 4,
+                    name: "Episode 4".to_owned(),
+                    overview: String::new(),
+                    still_url: None,
+                    runtime: None,
+                    air_date: Some("2027-01-08".to_owned()),
+                    tmdb_episode_number: Some(4),
+                    paired_second_title: None,
+                    paired_second_overview: None,
+                    paired_second_still_url: None,
+                    paired_second_tmdb_ep: None,
+                    paired_split_ratio: None,
+                },
+                CinemaEpisodeItem {
+                    id: 7005,
+                    season_number: 1,
+                    episode_number: 5,
+                    name: "Episode 5".to_owned(),
+                    overview: String::new(),
+                    still_url: None,
+                    runtime: None,
+                    air_date: None,
+                    tmdb_episode_number: Some(5),
+                    paired_second_title: None,
+                    paired_second_overview: None,
+                    paired_second_still_url: None,
+                    paired_second_tmdb_ep: None,
+                    paired_split_ratio: None,
+                },
+            ];
+            state.cinema_watch_detail.set(Some(CinemaTitleDetail {
+                tmdb_id: 224_377,
+                imdb_id: Some("tt27510174".to_owned()),
+                media_type: CinemaMediaType::Tv,
+                title: "Harry Potter".to_owned(),
+                tagline: Some("A faithful adaptation of the beloved books.".to_owned()),
+                overview: "Kisah perjalanan Harry Potter selama tujuh tahun di Sekolah Sihir Hogwarts, penuh persahabatan, misteri, dan pertarungan melawan kegelapan.".to_owned(),
+                poster_url: None,
+                backdrop_url: Some(hp_bg.clone()),
+                logo_url: Some(
+                    "data:image/svg+xml;utf8,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='540'%20height='92'%20viewBox='0%200%20540%2092'%3E%3Ctext%20x='270'%20y='66'%20text-anchor='middle'%20fill='%23F0D98A'%20font-family='Georgia,serif'%20font-size='50'%20font-weight='700'%20letter-spacing='4'%3EHARRY%20POTTER%3C/text%3E%3C/svg%3E".to_owned(),
+                ),
+                original_language: Some("en".to_owned()),
+                certification: Some("13+".to_owned()),
+                release_year: Some(2026),
+                vote_average: 8.8,
+                runtime_minutes: Some(61),
+                genres: vec!["Fantasy".to_owned(), "Drama".to_owned()],
+                cast: Vec::new(),
+                directors: Vec::new(),
+                studios: Vec::new(),
+                networks: Vec::new(),
+                episode_groups: Vec::new(),
+                collection_id: None,
+                collection_name: None,
+                trailer_youtube_key: None,
+                total_seasons: Some(1),
+                total_episodes: Some(8),
+                seasons: vec![1],
+                episodes: hp_eps.clone(),
+                has_digital_release: None,
+                likely_cam: false,
+                quality_label: Some("1080p".to_owned()),
+                origin_countries: vec!["GB".to_owned(), "US".to_owned()],
+                genre_ids: vec![10765, 18],
+                tmdb_reviews: Vec::new(),
+            }));
+            state.cinema_watch_episodes.set(hp_eps);
+            state.cinema_watch_comments.set(vec![
+                CinemaCommentRow {
+                    id: "hp-cm-1".to_owned(),
+                    profile: "Soffie".to_owned(),
+                    media_type: "tv".to_owned(),
+                    external_id: "224377".to_owned(),
+                    tmdb_id: Some(224_377),
+                    mal_id: None,
+                    title: "Harry Potter".to_owned(),
+                    poster_path: None,
+                    backdrop_path: None,
+                    season: Some(1),
+                    episode: Some(1),
+                    video_time_sec: Some(505.0),
+                    canonical_time_sec: Some(505.0),
+                    body: "Great Hall-nya megah banget, lilinnya bikin merinding!".to_owned(),
+                    created_at: "2026-12-28T20:15:00Z".to_owned(),
+                },
+                CinemaCommentRow {
+                    id: "hp-cm-2".to_owned(),
+                    profile: "Savero".to_owned(),
+                    media_type: "tv".to_owned(),
+                    external_id: "224377".to_owned(),
+                    tmdb_id: Some(224_377),
+                    mal_id: None,
+                    title: "Harry Potter".to_owned(),
+                    poster_path: None,
+                    backdrop_path: None,
+                    season: Some(1),
+                    episode: Some(1),
+                    video_time_sec: None,
+                    canonical_time_sec: None,
+                    body: "Atmosfer Privet Drive-nya sinematik parah.".to_owned(),
+                    created_at: "2026-12-28T20:17:00Z".to_owned(),
+                },
+            ]);
+            state.cinema_danmaku_rows.set(vec![CinemaDanmakuRow {
+                id: "hp-dm-1".to_owned(),
+                profile: "Soffie".to_owned(),
+                mood: "terpesona".to_owned(),
+                media_type: "tv".to_owned(),
+                external_id: "224377".to_owned(),
+                season: 1,
+                episode: 1,
+                video_time_sec: 505.0,
+                canonical_time_sec: Some(505.0),
+                reply_to_id: None,
+                reply_to_profile: None,
+                reply_preview: None,
+                is_pinned: false,
+                body: "Lumos!! Lampu jalannya keren banget".to_owned(),
+                created_at: "2026-12-28T20:18:00Z".to_owned(),
+            }]);
+            state.active_playback.set(Some(CinemaPlaybackItem {
+                media_type: CinemaMediaType::Tv,
+                tmdb_id: Some(224_377),
+                imdb_id: Some("tt27510174".to_owned()),
+                mal_id: None,
+                title: "Harry Potter".to_owned(),
+                poster_path: None,
+                backdrop_path: Some(hp_bg),
+                overview: Some("Di sebuah malam berkabut di Privet Drive, nasib penyihir muda Harry Potter berubah selamanya.".to_owned()),
+                season: 1,
+                episode: 1,
+                total_seasons: Some(1),
+                total_episodes: Some(8),
+                anime_audio: None,
+                start_at_seconds: 507.0,
+            }));
+        }
+        "cinema-discover" => {
+            state.active_tab.set(DesktopTab::Cinema);
+            let mut disc_pool = movies.clone();
+            disc_pool.extend(series.clone());
+            state.cinema_discover_open.set(true);
+            state.cinema_discover_items.set(disc_pool.clone());
+            state.cinema_discover_total_results.set(240);
+            state.cinema_discover_total_pages.set(12);
+            state.cinema_discover_page.set(1);
+            if let Some(first) = disc_pool.first().cloned() {
+                state.cinema_discover_selected.set(Some(first));
+                state.cinema_discover_selected_detail.set(Some(CinemaTitleDetail {
+                    tmdb_id: 157336,
+                    imdb_id: Some("tt0816692".to_owned()),
+                    media_type: CinemaMediaType::Movie,
+                    title: "Interstellar".to_owned(),
+                    tagline: Some("Mankind was born on Earth. It was never meant to die here.".to_owned()),
+                    overview: "Sekelompok penjelajah memanfaatkan lubang cacing baru untuk melampaui batas perjalanan antariksa demi masa depan umat manusia.".to_owned(),
+                    poster_url: None,
+                    backdrop_url: Some(hero_bg.clone()),
+                    logo_url: None,
+                    original_language: Some("en".to_owned()),
+                    certification: Some("13+".to_owned()),
+                    release_year: Some(2014),
+                    vote_average: 8.7,
+                    runtime_minutes: Some(169),
+                    genres: vec!["Petualangan".to_owned(), "Drama".to_owned(), "Fiksi Ilmiah".to_owned()],
+                    cast: vec![
+                        CinemaCastMember {
+                            id: 10297,
+                            name: "Matthew McConaughey".to_owned(),
+                            character: "Cooper".to_owned(),
+                            profile_url: None,
+                        },
+                        CinemaCastMember {
+                            id: 1813,
+                            name: "Anne Hathaway".to_owned(),
+                            character: "Brand".to_owned(),
+                            profile_url: None,
+                        },
+                    ],
+                    directors: vec![savero_core::models::CinemaPersonRef {
+                        id: 525,
+                        name: "Christopher Nolan".to_owned(),
+                        role: "Sutradara".to_owned(),
+                        profile_url: None,
+                    }],
+                    studios: Vec::new(),
+                    networks: Vec::new(),
+                    episode_groups: Vec::new(),
+                    collection_id: None,
+                    collection_name: None,
+                    trailer_youtube_key: None,
+                    total_seasons: None,
+                    total_episodes: None,
+                    seasons: Vec::new(),
+                    episodes: Vec::new(),
+                    has_digital_release: Some(true),
+                    likely_cam: false,
+                    quality_label: Some("4K".to_owned()),
+                    origin_countries: vec!["US".to_owned(), "GB".to_owned()],
+                    genre_ids: vec![12, 18, 878],
+                    tmdb_reviews: Vec::new(),
+                }));
+            }
+        }
+        "cinema-detail-anime" => {
+            state.active_tab.set(DesktopTab::Cinema);
+            let jjk_bg = svg_art("#221738", "#0B0914", "#8B5CF6", "JUJUTSU KAISEN", 1280, 720);
+            let jjk_item = CinemaCatalogItem {
+                tmdb_id: 95479,
+                media_type: CinemaMediaType::Anime,
+                title: "JUJUTSU KAISEN".to_owned(),
+                overview: "Yuji Itadori menelan jari kutukan kuno Ryomen Sukuna dan bergabung ke Tokyo Jujutsu High.".to_owned(),
+                poster_path: Some(svg_art("#221738", "#0B0914", "#8B5CF6", "JJK", 320, 480)),
+                backdrop_path: Some(jjk_bg.clone()),
+                release_year: Some(2020),
+                vote_average: 8.6,
+                genre_ids: vec![16, 10759, 10765],
+                reason_tag: Some("Anime Populer".to_owned()),
+                titled_backdrop_url: None,
+                logo_url: None,
+                trailer_youtube_key: None,
+                quality_label: Some("1080p".to_owned()),
+                latest_season: Some(2),
+                latest_episode: Some(23),
+            };
+            state.cinema_portal.set(Some(crate::state::CinemaPortalState {
+                item: jjk_item,
+                rail_id: "rail-anime".to_owned(),
+                mode: crate::state::CinemaPortalMode::PreviewModal,
+                card_left: 340.0,
+                card_top: 280.0,
+                card_width: 296.0,
+                card_height: 166.0,
+                viewport_w: 1400.0,
+                viewport_h: 880.0,
+                trailer_muted: true,
+                hover_generation: 1,
+                bloom_toggle: false,
+            }));
+            state.detail_modal.set(Some(CinemaTitleDetail {
+                tmdb_id: 95479,
+                imdb_id: Some("tt12343534".to_owned()),
+                media_type: CinemaMediaType::Anime,
+                title: "JUJUTSU KAISEN".to_owned(),
+                tagline: Some("A boy fights for the right death.".to_owned()),
+                overview: "Yuji Itadori menelan jari kutukan kuno Ryomen Sukuna dan bergabung ke Tokyo Jujutsu High untuk memusnahkan kutukan berbahaya.".to_owned(),
+                poster_url: None,
+                backdrop_url: Some(jjk_bg),
+                logo_url: None,
+                original_language: Some("ja".to_owned()),
+                certification: Some("16+".to_owned()),
+                release_year: Some(2020),
+                vote_average: 8.6,
+                runtime_minutes: Some(24),
+                genres: vec!["Animasi".to_owned(), "Aksi & Petualangan".to_owned(), "Fantasi".to_owned()],
+                cast: Vec::new(),
+                directors: Vec::new(),
+                studios: Vec::new(),
+                networks: Vec::new(),
+                episode_groups: Vec::new(),
+                collection_id: None,
+                collection_name: None,
+                trailer_youtube_key: None,
+                total_seasons: Some(2),
+                total_episodes: Some(47),
+                seasons: vec![1, 2],
+                episodes: vec![
+                    CinemaEpisodeItem {
+                        id: 9547901,
+                        season_number: 1,
+                        episode_number: 1,
+                        name: "Ryomen Sukuna".to_owned(),
+                        overview: "Yuji bertemu Megumi Fushiguro dan menghadapi kutukan tingkat khusus di sekolahnya.".to_owned(),
+                        still_url: Some(svg_art("#26183D", "#0E0A17", "#A78BFA", "EP 1", 320, 180)),
+                        runtime: Some(24),
+                        air_date: Some("2020-10-03".to_owned()),
+                        tmdb_episode_number: Some(1),
+                        paired_second_title: None,
+                        paired_second_overview: None,
+                        paired_second_still_url: None,
+                        paired_second_tmdb_ep: None,
+                        paired_split_ratio: None,
+                    },
+                    CinemaEpisodeItem {
+                        id: 9547902,
+                        season_number: 1,
+                        episode_number: 2,
+                        name: "For Myself".to_owned(),
+                        overview: "Satoru Gojo menguji tekad Yuji sebelum membawanya ke Tokyo Jujutsu High.".to_owned(),
+                        still_url: Some(svg_art("#1D263E", "#0B0F1A", "#60A5FA", "EP 2", 320, 180)),
+                        runtime: Some(24),
+                        air_date: Some("2020-10-10".to_owned()),
+                        tmdb_episode_number: Some(2),
+                        paired_second_title: None,
+                        paired_second_overview: None,
+                        paired_second_still_url: None,
+                        paired_second_tmdb_ep: None,
+                        paired_split_ratio: None,
+                    },
+                    CinemaEpisodeItem {
+                        id: 9547903,
+                        season_number: 1,
+                        episode_number: 3,
+                        name: "Bonus Baseball Interlude".to_owned(),
+                        overview: "Episode selingan spesial latihan ringan antar siswa sebelum turnamen utama.".to_owned(),
+                        still_url: Some(svg_art("#3B2818", "#16110C", "#F59E0B", "EP 3", 320, 180)),
+                        runtime: Some(24),
+                        air_date: Some("2020-10-17".to_owned()),
+                        tmdb_episode_number: Some(3),
+                        paired_second_title: None,
+                        paired_second_overview: None,
+                        paired_second_still_url: None,
+                        paired_second_tmdb_ep: None,
+                        paired_split_ratio: None,
+                    },
+                    CinemaEpisodeItem {
+                        id: 9547904,
+                        season_number: 1,
+                        episode_number: 4,
+                        name: "Special Recap: Curse Origins".to_owned(),
+                        overview: "Kilas balik perjalanan awal Yuji, Megumi, dan Nobara.".to_owned(),
+                        still_url: Some(svg_art("#27272A", "#121216", "#A1A1AA", "EP 4", 320, 180)),
+                        runtime: Some(24),
+                        air_date: Some("2020-10-24".to_owned()),
+                        tmdb_episode_number: Some(4),
+                        paired_second_title: None,
+                        paired_second_overview: None,
+                        paired_second_still_url: None,
+                        paired_second_tmdb_ep: None,
+                        paired_split_ratio: None,
+                    },
+                ],
+                has_digital_release: Some(true),
+                likely_cam: false,
+                quality_label: Some("1080p".to_owned()),
+                origin_countries: vec!["JP".to_owned()],
+                genre_ids: vec![16, 10759, 10765],
+                tmdb_reviews: Vec::new(),
+            }));
+            state.anime_filler_cache.write().insert(
+                95479,
+                savero_core::models::CinemaAnimeFillerData {
+                    tmdb_id: 95479,
+                    mal_ids: vec![40748],
+                    source: "jikan+afl".to_owned(),
+                    episodes: vec![
+                        savero_core::models::AnimeEpisodeFillerEntry {
+                            episode_number: 1,
+                            season_number: Some(1),
+                            kind: savero_core::models::AnimeFillerKind::Canon,
+                            title: Some("Ryomen Sukuna".to_owned()),
+                        },
+                        savero_core::models::AnimeEpisodeFillerEntry {
+                            episode_number: 2,
+                            season_number: Some(1),
+                            kind: savero_core::models::AnimeFillerKind::Mixed,
+                            title: Some("For Myself".to_owned()),
+                        },
+                        savero_core::models::AnimeEpisodeFillerEntry {
+                            episode_number: 3,
+                            season_number: Some(1),
+                            kind: savero_core::models::AnimeFillerKind::Filler,
+                            title: Some("Bonus Baseball Interlude".to_owned()),
+                        },
+                        savero_core::models::AnimeEpisodeFillerEntry {
+                            episode_number: 4,
+                            season_number: Some(1),
+                            kind: savero_core::models::AnimeFillerKind::Recap,
+                            title: Some("Special Recap".to_owned()),
+                        },
+                    ],
+                    canon_count: 42,
+                    mixed_count: 3,
+                    filler_count: 1,
+                    recap_count: 1,
+                    fetched_at: None,
+                },
+            );
+            state.critic_reviews_cache.write().insert(
+                "anime:95479".to_owned(),
+                savero_core::models::CinemaCriticReviews {
+                    tmdb_id: 95479,
+                    media_type: "anime".to_owned(),
+                    imdb_id: Some("tt12343534".to_owned()),
+                    rotten_tomatoes_pct: Some(97),
+                    rotten_tomatoes_critics_certified: Some(true),
+                    rotten_tomatoes_audience_pct: Some(94),
+                    rotten_tomatoes_audience_certified: Some(true),
+                    metacritic_score: Some(82),
+                    imdb_rating: Some(8.6),
+                    wikipedia_url: Some("https://en.wikipedia.org/wiki/Jujutsu_Kaisen".to_owned()),
+                    wikipedia_summary: Some(
+                        "Jujutsu Kaisen earned widespread praise for MAPPA's fluid sakuga fight choreography, dynamic pacing, and ensemble cast chemistry.".to_owned(),
+                    ),
+                    tmdb_reviews: vec![savero_core::models::TmdbUserReview {
+                        author: "SakugaFan".to_owned(),
+                        rating: Some(9.0),
+                        content: "Animasi pertarungannya sangat halus dengan desain karakter dan musik yang ikonik.".to_owned(),
+                        created_at: Some("2021-03-28T11:00:00Z".to_owned()),
+                        url: None,
+                    }],
+                    fetched_at: None,
+                },
+            );
+        }
+        "cinema-intro" => {
+            state.active_tab.set(DesktopTab::Cinema);
+            state.startup_intro_replay_tok.set(1);
         }
         "cinema-search" => {
             state.active_tab.set(DesktopTab::Cinema);

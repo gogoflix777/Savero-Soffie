@@ -143,16 +143,34 @@ struct ReChordVinylStageView: View {
         GeometryReader { geo in
             let w = geo.size.width
             let h = geo.size.height
-            let radius = min(w * 0.66, h * 0.48)
-            let center = CGPoint(x: w * 0.24, y: h * 0.50)
+            let radius = min(w * 0.43, h * 0.47)
+            let center = CGPoint(x: max(radius + 10, w * 0.41), y: h * 0.51)
 
-            // Tonearm geometry anchored cleanly in top-right (travels strictly across vinyl grooves, never overlapping center label!)
-            let pivot = CGPoint(x: w - 38, y: 38)
-            let armReach = hypot(center.x + radius * 0.68 - pivot.x, center.y + radius * 0.30 - pivot.y)
-            let outerAngleDeg: Double = 109.0
-            let innerAngleDeg: Double = 136.0
+            // Exact turntable kinematics: pivot sits beside upper-right platter rim & stylus sweeps strictly from outer groove (0.89r) to inner run-out (0.50r)!
+            let pivot = CGPoint(x: min(w - 30, center.x + radius + 34), y: max(36, center.y - radius * 0.78))
+            let pivotToCenterDist = max(1.0, hypot(center.x - pivot.x, center.y - pivot.y))
+            let pivotToCenterRad = atan2(center.y - pivot.y, center.x - pivot.x)
+
+            // Fixed effective tonearm length cleanly intersecting both outer (0.89r) & inner (0.50r) groove radii
+            let effectiveArmLen = max(radius * 0.92, hypot(center.x + radius * 0.68 - pivot.x, center.y + radius * 0.30 - pivot.y))
+            let headshellBend: CGFloat = 14.0
+            let straightReach = sqrt(max(100.0, effectiveArmLen * effectiveArmLen - headshellBend * headshellBend))
+            let bendCorrectionDeg = Double(atan2(headshellBend, straightReach) * 180.0 / .pi)
+
+            let grooveTipAngleDeg: (CGFloat) -> Double = { targetGrooveR in
+                let num = (pivotToCenterDist * pivotToCenterDist) + (effectiveArmLen * effectiveArmLen) - (targetGrooveR * targetGrooveR)
+                let den = max(1.0, 2.0 * pivotToCenterDist * effectiveArmLen)
+                let cosAlpha = min(0.998, max(-0.998, num / den))
+                let alpha = acos(cosAlpha)
+                return Double((pivotToCenterRad - alpha) * 180.0 / .pi)
+            }
+
+            let outerTipDeg = grooveTipAngleDeg(radius * 0.89)
+            let innerTipDeg = grooveTipAngleDeg(radius * 0.50)
+            let outerAngleDeg = outerTipDeg - bendCorrectionDeg
+            let innerAngleDeg = innerTipDeg - bendCorrectionDeg
             let activeArmAngle = outerAngleDeg + (innerAngleDeg - outerAngleDeg) * displayedProgress
-            let restAngle = outerAngleDeg - 11.0
+            let restAngle = outerAngleDeg - 13.0
             let currentArmAngle = (isPlaying || isDraggingTonearm || isDraggingPlatter) ? activeArmAngle : restAngle
 
             let thermal = ThermalGuard.shared
@@ -272,10 +290,11 @@ struct ReChordVinylStageView: View {
                     )
                 }
 
-                // 2. Curved Metallic S-Tonearm (Tracks progress 0% -> 100% + Draggable!)
+                // 2. Curved Metallic S-Tonearm (Mathematically Exact Groove Tracking 0% -> 100% + Draggable!)
                 tonearmLayer(
                     pivot: pivot,
-                    reach: min(armReach, h * 0.74),
+                    reach: straightReach,
+                    headshellBend: headshellBend,
                     angleDeg: currentArmAngle,
                     isLifted: !isPlaying && !isDraggingTonearm,
                     isDragging: isDraggingTonearm
@@ -290,14 +309,17 @@ struct ReChordVinylStageView: View {
                             }
                             let dx = value.location.x - pivot.x
                             let dy = value.location.y - pivot.y
-                            let dragDeg = atan2(dy, dx) * 180.0 / .pi
-                            let clamped = min(innerAngleDeg, max(outerAngleDeg, dragDeg))
-                            let frac = (clamped - outerAngleDeg) / max(1.0, innerAngleDeg - outerAngleDeg)
-                            if abs(frac - tonearmDraftProgress) >= 0.03 {
+                            let dragTipDeg = atan2(dy, dx) * 180.0 / .pi
+                            let low = min(outerTipDeg, innerTipDeg)
+                            let high = max(outerTipDeg, innerTipDeg)
+                            let clamped = min(high, max(low, dragTipDeg))
+                            let frac = (clamped - outerTipDeg) / max(1.0, innerTipDeg - outerTipDeg)
+                            let boundedFrac = min(1.0, max(0.0, frac))
+                            if abs(boundedFrac - tonearmDraftProgress) >= 0.03 {
                                 hapticLight.impactOccurred(intensity: 0.40)
                             }
-                            tonearmDraftProgress = frac
-                            onScrubLive(frac * max(1.0, durationSeconds), false)
+                            tonearmDraftProgress = boundedFrac
+                            onScrubLive(boundedFrac * max(1.0, durationSeconds), false)
                         }
                         .onEnded { _ in
                             let target = tonearmDraftProgress * max(1.0, durationSeconds)
@@ -344,28 +366,30 @@ struct ReChordVinylStageView: View {
     private func tonearmLayer(
         pivot: CGPoint,
         reach: CGFloat,
+        headshellBend: CGFloat,
         angleDeg: Double,
         isLifted: Bool,
         isDragging: Bool
     ) -> some View {
         ZStack(alignment: .topLeading) {
             // Tonearm Base Gimbal Mount (Top-Right)
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .fill(Color.black.opacity(0.45))
-                .frame(width: 52, height: 76)
-                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(.white.opacity(0.10), lineWidth: 0.8))
-                .position(x: pivot.x, y: pivot.y + 8)
+                .frame(width: 46, height: 66)
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.10), lineWidth: 0.8))
+                .position(x: pivot.x, y: pivot.y + 6)
 
-            // Rotating Arm Assembly
+            // Rotating Arm Assembly (Inward Headshell Bend + Exact Stylus Tip Geometry)
             Canvas { ctx, _ in
                 let rad = angleDeg * .pi / 180.0
                 let dir = CGPoint(x: cos(rad), y: sin(rad))
+                // +perp points inward (toward the platter spindle) so headshell aligns along the groove tangent
                 let perp = CGPoint(x: -dir.y, y: dir.x)
 
-                let tail = CGPoint(x: pivot.x - dir.x * 26, y: pivot.y - dir.y * 26)
-                let mid1 = CGPoint(x: pivot.x + dir.x * (reach * 0.68) + perp.x * 4, y: pivot.y + dir.y * (reach * 0.68) + perp.y * 4)
-                let elbow = CGPoint(x: pivot.x + dir.x * (reach * 0.84) - perp.x * 7, y: pivot.y + dir.y * (reach * 0.84) - perp.y * 7)
-                let tip = CGPoint(x: pivot.x + dir.x * reach - perp.x * 16, y: pivot.y + dir.y * reach - perp.y * 16)
+                let tail = CGPoint(x: pivot.x - dir.x * 24, y: pivot.y - dir.y * 24)
+                let mid1 = CGPoint(x: pivot.x + dir.x * (reach * 0.64) - perp.x * 3, y: pivot.y + dir.y * (reach * 0.64) - perp.x * 3)
+                let elbow = CGPoint(x: pivot.x + dir.x * (reach * 0.84) + perp.x * (headshellBend * 0.42), y: pivot.y + dir.y * (reach * 0.84) + perp.y * (headshellBend * 0.42))
+                let tip = CGPoint(x: pivot.x + dir.x * reach + perp.x * headshellBend, y: pivot.y + dir.y * reach + perp.y * headshellBend)
 
                 // Soft shadow underneath arm (expands when lifted!)
                 var shadowPath = Path()
@@ -399,20 +423,21 @@ struct ReChordVinylStageView: View {
                 cwPath.addLine(to: CGPoint(x: pivot.x - dir.x * 12, y: pivot.y - dir.y * 12))
                 ctx.stroke(cwPath, with: .color(Color(white: 0.78)), style: StrokeStyle(lineWidth: 12, lineCap: .butt))
 
-                // Cartridge Headshell at tip
-                let hsStart = CGPoint(x: pivot.x + dir.x * (reach - 24) - perp.x * 10, y: pivot.y + dir.y * (reach - 24) - perp.y * 10)
+                // Cartridge Headshell aligned to stylus tip
+                let hsStart = CGPoint(x: pivot.x + dir.x * (reach - 22) + perp.x * (headshellBend * 0.58), y: pivot.y + dir.y * (reach - 22) + perp.y * (headshellBend * 0.58))
                 var hsPath = Path()
                 hsPath.move(to: hsStart)
                 hsPath.addLine(to: tip)
                 ctx.stroke(
                     hsPath,
                     with: .color(isDragging ? palette.accent : Color(white: 0.14)),
-                    style: StrokeStyle(lineWidth: 13, lineCap: .round)
+                    style: StrokeStyle(lineWidth: 12, lineCap: .round)
                 )
 
-                // Tiny white stylus screws on headshell
+                // Tiny white stylus screws + stylus pinpoint indicator
                 let dotPos = CGPoint(x: (hsStart.x + tip.x) * 0.5, y: (hsStart.y + tip.y) * 0.5)
-                ctx.fill(Path(ellipseIn: CGRect(x: dotPos.x - 1.8, y: dotPos.y - 1.8, width: 3.6, height: 3.6)), with: .color(.white.opacity(0.85)))
+                ctx.fill(Path(ellipseIn: CGRect(x: dotPos.x - 1.6, y: dotPos.y - 1.6, width: 3.2, height: 3.2)), with: .color(.white.opacity(0.88)))
+                ctx.fill(Path(ellipseIn: CGRect(x: tip.x - 1.8, y: tip.y - 1.8, width: 3.6, height: 3.6)), with: .color(palette.accent.opacity(0.92)))
 
                 // Pivot Gimbal Bearing Cap
                 ctx.fill(Path(ellipseIn: CGRect(x: pivot.x - 13, y: pivot.y - 13, width: 26, height: 26)), with: .color(Color(white: 0.82)))

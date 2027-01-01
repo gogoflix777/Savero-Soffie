@@ -184,6 +184,18 @@ struct MainTabShellView: View {
         scenePhase == .active && !thermal.isCritical
     }
 
+    private var miniPlayerBottomOffset: CGFloat {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            return 64
+        } else {
+            return 76
+        }
+        #else
+        return 76
+        #endif
+    }
+
     var body: some View {
         @Bindable var bindableStore = store
         @Bindable var bindableMusic = music
@@ -207,26 +219,26 @@ struct MainTabShellView: View {
                         .background(InteractivePopEnabler())
                     }
             }
-            .opacity(cinema.isPlayerPresented ? 0 : 1)
-            .allowsHitTesting(!cinema.isPlayerPresented)
+            .opacity(cinema.isPlayerPresented && !cinema.isMinimized ? 0 : 1)
+            .allowsHitTesting(!(cinema.isPlayerPresented && !cinema.isMinimized))
 
-            // ===== GLOBAL FLOATING MUSIC MINI-PLAYER (Above Tab Bar, Zero Keyboard/Chat/Cinema Overlap!) =====
+            // ===== GLOBAL FLOATING MUSIC MINI-PLAYER (Above Tab Bar, Zero Keyboard/Chat/Full-Cinema Overlap!) =====
             if navPath.isEmpty
                 && !keyboard.isKeyboardVisible
-                && !cinema.isPlayerPresented
+                && (!cinema.isPlayerPresented || cinema.isMinimized)
                 && (store.activeCallPeer == nil || callHUD.isMinimized)
                 && music.hasActiveTrack {
                 VStack {
                     Spacer()
                     FloatingMusicMiniPlayerView()
-                        .padding(.bottom, 82)
+                        .padding(.bottom, miniPlayerBottomOffset)
                 }
                 .ignoresSafeArea(.keyboard, edges: .bottom)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .zIndex(70)
             }
 
-            // ===== FULL-SCREEN IN-APP CINEMA PLAYER (Underneath Floating Call Pill; Unmounted on Close!) =====
+            // ===== FULL-SCREEN / YOUTUBE MINI-PLAYER CINEMA OVERLAY (Underneath Floating Call Pill; Smooth Exit!) =====
             if cinema.isPlayerPresented {
                 CinemaPlayerOverlayView()
                     .transition(.opacity)
@@ -309,6 +321,7 @@ struct MainTabShellView: View {
         }
         .animation(GraviMotion.alpha, value: store.activeCallPeer)
         .animation(GraviMotion.ui, value: cinema.isPlayerPresented)
+        .animation(GraviMotion.ui, value: cinema.isMinimized)
         .animation(GraviMotion.ui, value: callHUD.isMinimized)
         .animation(GraviMotion.pop, value: store.incomingCallSession?.id)
         .animation(GraviMotion.ui, value: music.hasActiveTrack)
@@ -383,14 +396,16 @@ struct MainTabShellView: View {
                 case .mimoBrain:
                     MimoBrainSheetView(
                         onOpenSettings: {
+                            activeSheet = nil
                             Task { @MainActor in
-                                try? await Task.sleep(for: .milliseconds(150))
+                                try? await Task.sleep(for: .milliseconds(380))
                                 activeSheet = .settings
                             }
                         },
                         onOpenTrophies: {
+                            activeSheet = nil
                             Task { @MainActor in
-                                try? await Task.sleep(for: .milliseconds(150))
+                                try? await Task.sleep(for: .milliseconds(380))
                                 activeSheet = .trophies
                             }
                         }
@@ -401,8 +416,20 @@ struct MainTabShellView: View {
                         .environment(store)
                 case .settings:
                     SettingsSheetView(
-                        onOpenTheme: { activeSheet = .colorStudio },
-                        onOpenMimoBrain: { activeSheet = .mimoBrain }
+                        onOpenTheme: {
+                            activeSheet = nil
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(380))
+                                activeSheet = .colorStudio
+                            }
+                        },
+                        onOpenMimoBrain: {
+                            activeSheet = nil
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(380))
+                                activeSheet = .mimoBrain
+                            }
+                        }
                     )
                     .environment(store)
                 }
@@ -563,11 +590,13 @@ struct MainTabShellView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(.easeOut(duration: 0.18), value: store.selectedTab)
+            .transaction { txn in
+                txn.animation = nil
+            }
 
-            // CRITICAL: Tab Bar & bottom edge blur NEVER float above the iOS keyboard or Cinema player,
-            // and short-circuit on `atRoot` so keyboard open / Cinema rotation causes ZERO root relayout!
-            if atRoot && !keyboard.isKeyboardVisible && !cinema.isPlayerPresented {
+            // CRITICAL: Tab Bar & bottom edge blur stay visible while Cinema is in YouTube mini-player mode,
+            // and hide ONLY during full-screen Cinema or keyboard entry (zero root relayout)!
+            if atRoot && !keyboard.isKeyboardVisible && (!cinema.isPlayerPresented || cinema.isMinimized) {
                 TabShellFullBleedEdgeBlur(
                     includeTopStatusBar: store.selectedTab == .pesan || store.selectedTab == .kita
                 )

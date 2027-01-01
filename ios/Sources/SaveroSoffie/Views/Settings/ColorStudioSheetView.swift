@@ -135,7 +135,8 @@ struct ColorStudioSheetView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedTab: AppearanceStudioTab = .theme
-    @State private var activeChannel = 1 // 0 = Latar, 1 = Primary, 2 = Secondary, 3 = Kartu
+    @State private var isFineTuneExpanded = false
+    @State private var activeChannel = 1 // 0 = Background, 1 = Primary, 2 = Secondary, 3 = Card
     @State private var activeMimoChannel = 0 // 0 = Badan, 1 = Mata, 2 = Aksen
     @State private var hue: Double = 211
     @State private var sat: Double = 1
@@ -218,31 +219,43 @@ struct ColorStudioSheetView: View {
         // Compact Live Chat Bubble Preview
         liveChatPreview(height: 122)
 
-        // Appearance Mode (Auto iOS / Light / Dark)
-        VStack(alignment: .leading, spacing: 8) {
-            Text(AppStrings.t("Mode Sistem", en: "Mode"))
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(theme.secondaryInk)
+        // Grouped Appearance Settings Card (Eliminates Stacked Segmented Bar Pileup!)
+        VStack(spacing: 0) {
+            HStack {
+                Text(AppStrings.t("Mode Sistem", en: "Appearance"))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(theme.ink)
+                Spacer()
+                Picker("", selection: $bindableTheme.themeMode) {
+                    ForEach(ThemeMode.allCases) { option in
+                        Text(option.label).tag(option)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(theme.accent)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
 
-            LiquidGlassSegmentedControl(
-                items: ThemeMode.allCases,
-                selection: $bindableTheme.themeMode,
-                title: \.label
-            )
+            Divider().overlay(theme.separator.opacity(0.6)).padding(.leading, 14)
+
+            HStack {
+                Text(AppStrings.t("Efek Tepi Bilah", en: "Bar Edge Effect"))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(theme.ink)
+                Spacer()
+                Picker("", selection: $bindableTheme.edgeBlurStyle) {
+                    ForEach(EdgeBlurStyle.allCases) { option in
+                        Text(option.label).tag(option)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(theme.accent)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
         }
-
-        // Edge Blur Style (iOS 26 Progressive Soft Blur vs Minimal)
-        VStack(alignment: .leading, spacing: 8) {
-            Text(AppStrings.t("Efek Tepi Bilah & Chat", en: "Bar & Chat Edge Effect"))
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(theme.secondaryInk)
-
-            LiquidGlassSegmentedControl(
-                items: EdgeBlurStyle.allCases,
-                selection: $bindableTheme.edgeBlurStyle,
-                title: \.label
-            )
-        }
+        .appQuietCard(cornerRadius: 16)
 
         // Curated Presets
         VStack(alignment: .leading, spacing: 10) {
@@ -299,85 +312,93 @@ struct ColorStudioSheetView: View {
             }
         }
 
-        // Fine-Tune Total Customization Card (Latar | Primary | Secondary | Kartu)
-        VStack(spacing: 12) {
-            HStack(spacing: 4) {
-                channelButton(title: "Latar", idx: 0)
-                channelButton(title: "Primary", idx: 1)
-                channelButton(title: "Secondary", idx: 2)
-                channelButton(title: "Kartu", idx: 3)
-            }
-            .padding(4)
-            .background(theme.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-            if activeChannel == 3 {
-                Toggle(isOn: $bindableTheme.useCustomSurface) {
-                    Text(AppStrings.t("Warna kartu manual", en: "Custom card surface"))
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(theme.ink)
+        // Fine-Tune Total Customization Disclosure (Collapsed by Default for Calm Apple Settings Hierarchy!)
+        DisclosureGroup(isExpanded: $isFineTuneExpanded) {
+            VStack(spacing: 12) {
+                HStack(spacing: 4) {
+                    channelButton(title: AppStrings.t("Latar", en: "Canvas"), idx: 0)
+                    channelButton(title: AppStrings.t("Utama", en: "Primary"), idx: 1)
+                    channelButton(title: AppStrings.t("Kedua", en: "Secondary"), idx: 2)
+                    channelButton(title: AppStrings.t("Kartu", en: "Card"), idx: 3)
                 }
-                .tint(theme.accent)
-            }
+                .padding(4)
+                .background(theme.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-            svCanvasPicker
-                .frame(height: 120)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.separator, lineWidth: 0.8))
-
-            hueSlider.frame(height: 22)
-
-            HStack(spacing: 8) {
-                TextField("#D64860", text: $hexInput)
-                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(theme.canvas, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .foregroundStyle(theme.ink)
-                    .onSubmit {
-                        if let rgb = RGBColor(hex: hexInput) { applyRGB(rgb) } else { syncFromTheme() }
+                if activeChannel == 3 {
+                    Toggle(isOn: $bindableTheme.useCustomSurface) {
+                        Text(AppStrings.t("Warna kartu manual", en: "Custom card surface"))
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(theme.ink)
                     }
+                    .tint(theme.accent)
+                }
 
-                Button {
-                    Haptics.tap()
-                    theme.resetToSystemAuto()
-                    syncFromTheme()
-                } label: {
-                    Text(AppStrings.reset)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(theme.ink)
-                        .padding(.horizontal, 14)
+                svCanvasPicker
+                    .frame(height: 120)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.separator, lineWidth: 0.8))
+
+                hueSlider.frame(height: 22)
+
+                HStack(spacing: 8) {
+                    TextField("#D64860", text: $hexInput)
+                        .font(.subheadline.weight(.semibold).monospaced())
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        .padding(.horizontal, 12)
                         .padding(.vertical, 9)
                         .background(theme.canvas, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                }
-                .buttonStyle(GelatinousPressStyle(scale: 0.95))
-            }
+                        .foregroundStyle(theme.ink)
+                        .onSubmit {
+                            if let rgb = RGBColor(hex: hexInput) { applyRGB(rgb) } else { syncFromTheme() }
+                        }
 
-            let swatches: [RGBColor] = (activeChannel == 0 || activeChannel == 3)
-                ? ThemeEngine.primarySwatches
-                : ThemeEngine.accentSwatches
-            let current = currentChannelRGB()
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 7), spacing: 10) {
-                ForEach(Array(swatches.enumerated()), id: \.offset) { _, swatch in
-                    let selected = swatch == current
                     Button {
-                        Haptics.selection()
-                        applyRGB(swatch)
+                        Haptics.tap()
+                        theme.resetToSystemAuto()
+                        syncFromTheme()
                     } label: {
-                        Circle()
-                            .fill(swatch.color)
-                            .frame(width: 32, height: 32)
-                            .overlay(Circle().strokeBorder(selected ? theme.accent : theme.separator, lineWidth: selected ? 2.5 : 1))
-                            .scaleEffect(selected ? 1.10 : 1.0)
-                            .animation(GraviMotion.btn, value: selected)
+                        Text(AppStrings.reset)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(theme.ink)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .background(theme.canvas, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(GelatinousPressStyle(scale: 0.95))
+                }
+
+                let swatches: [RGBColor] = (activeChannel == 0 || activeChannel == 3)
+                    ? ThemeEngine.primarySwatches
+                    : ThemeEngine.accentSwatches
+                let current = currentChannelRGB()
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 7), spacing: 10) {
+                    ForEach(Array(swatches.enumerated()), id: \.offset) { _, swatch in
+                        let selected = swatch == current
+                        Button {
+                            Haptics.selection()
+                            applyRGB(swatch)
+                        } label: {
+                            Circle()
+                                .fill(swatch.color)
+                                .frame(width: 32, height: 32)
+                                .overlay(Circle().strokeBorder(selected ? theme.accent : theme.separator, lineWidth: selected ? 2.5 : 1))
+                                .scaleEffect(selected ? 1.10 : 1.0)
+                                .animation(GraviMotion.btn, value: selected)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
+            .padding(.top, 12)
+        } label: {
+            Label(AppStrings.t("Sesuaikan Warna Manual", en: "Fine-Tune Custom Colors"), systemImage: "slider.horizontal.3")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(theme.ink)
         }
+        .tint(theme.accent)
         .padding(14)
-        .background(theme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .appQuietCard(cornerRadius: 16)
     }
 
     // MARK: - Tab 2: Dedicated Chat Wallpaper Studio
@@ -492,8 +513,8 @@ struct ColorStudioSheetView: View {
 
                 VStack(spacing: 10) {
                     MimoGlyphIcon(size: 32, useThemeMimoColors: true)
-                    Text("Simbol Ikon")
-                        .font(.system(size: 11, weight: .medium))
+                    Text(AppStrings.t("Ikon", en: "Icon"))
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(theme.secondaryInk)
                 }
                 .padding(.horizontal, 16)
@@ -559,9 +580,9 @@ struct ColorStudioSheetView: View {
 
             if theme.mimoUseCustomColors {
                 HStack(spacing: 4) {
-                    mimoChannelButton(title: "Badan", idx: 0)
-                    mimoChannelButton(title: "Mata", idx: 1)
-                    mimoChannelButton(title: "Aksen", idx: 2)
+                    mimoChannelButton(title: AppStrings.t("Badan", en: "Body"), idx: 0)
+                    mimoChannelButton(title: AppStrings.t("Mata", en: "Eyes"), idx: 1)
+                    mimoChannelButton(title: AppStrings.t("Aksen", en: "Accent"), idx: 2)
                 }
                 .padding(4)
                 .background(theme.canvas, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -574,7 +595,7 @@ struct ColorStudioSheetView: View {
                 mimoHueSlider.frame(height: 20)
 
                 TextField("#1A1B20", text: $mimoHexInput)
-                    .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
+                    .font(.footnote.weight(.semibold).monospaced())
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
                     .padding(.horizontal, 12)
@@ -589,7 +610,11 @@ struct ColorStudioSheetView: View {
                     ? ThemeEngine.mimoBodySwatches
                     : (activeMimoChannel == 1 ? ThemeEngine.mimoEyeSwatches : ThemeEngine.accentSwatches)
                 swatchRow(
-                    title: activeMimoChannel == 0 ? "Pilihan Cepat Badan" : (activeMimoChannel == 1 ? "Pilihan Cepat Mata" : "Pilihan Cepat Aksen"),
+                    title: activeMimoChannel == 0
+                        ? AppStrings.t("Pilihan Cepat Badan", en: "Quick Body Swatches")
+                        : (activeMimoChannel == 1
+                           ? AppStrings.t("Pilihan Cepat Mata", en: "Quick Eye Swatches")
+                           : AppStrings.t("Pilihan Cepat Aksen", en: "Quick Accent Swatches")),
                     swatches: mSwatches,
                     selected: currentMimoChannelRGB()
                 ) { rgb in

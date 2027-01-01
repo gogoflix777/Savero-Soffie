@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Observation
 import OSLog
@@ -17,6 +18,8 @@ struct CinemaPlayerBridgeEvent: Equatable, Sendable {
     let playbackRate: Double?
     let isBuffering: Bool?
     let videoReady: Bool?
+    let providerBlocked: Bool?
+    let needsUserPlay: Bool?
     let season: Int?
     let episode: Int?
     let nextSeason: Int?
@@ -26,6 +29,12 @@ struct CinemaPlayerBridgeEvent: Equatable, Sendable {
     let selectedSubtitle: Int?
     let selectedAudio: Int?
     let subtitleCue: String?
+    let qualities: [CinemaVideoQualityOption]?
+    let activeQualityHeight: Int?
+    let videoHeight: Int?
+    let capturedHlsUrl: String?
+    let capturedHlsManifest: String?
+    let capturedHlsReferer: String?
 }
 
 // MARK: - Imperative Cinema WKWebView Controller (Universal All-Frames Native Control + Teardown)
@@ -110,8 +119,37 @@ final class CinemaWebViewController {
         dispatchVideoControl(action: "setSubtitle", value: index)
     }
 
+    func setPreferredSubtitleLang(_ code: String) {
+        dispatchVideoControl(action: "setPreferredSubLang", value: code)
+    }
+
+    func setExternalSubtitleActive(_ active: Bool) {
+        dispatchVideoControl(action: "setExternalSubActive", value: active)
+    }
+
     func selectAudioTrack(_ index: Int) {
         dispatchVideoControl(action: "setAudio", value: index)
+    }
+
+    func selectQuality(height: Int) {
+        dispatchVideoControl(action: "setQuality", value: max(0, height))
+    }
+
+    func sendTriggerPlay() {
+        dispatchVideoControl(action: "triggerPlay", value: true)
+    }
+
+    func sendPictureAudio(scale: Double, filter: String, soundPreset: String, volumeBoostPct: Int) {
+        dispatchVideoControl(action: "setPictureAudio", value: [
+            "scale": scale,
+            "filter": filter,
+            "soundPreset": soundPreset,
+            "volumeBoostPct": volumeBoostPct
+        ])
+    }
+
+    func forceViewportSync() {
+        webView?.evaluateJavaScript("window.__saveroForceViewportSync && window.__saveroForceViewportSync();", completionHandler: nil)
     }
 
     func setProviderChromeHidden(_ hidden: Bool) {
@@ -173,6 +211,8 @@ final class CinemaWebViewController {
             playbackRate: Self.doubleValue(dict["rate"]),
             isBuffering: dict["buffering"] as? Bool,
             videoReady: dict["videoReady"] as? Bool,
+            providerBlocked: dict["providerBlocked"] as? Bool,
+            needsUserPlay: dict["needsUserPlay"] as? Bool,
             season: Self.intValue(dict["season"]),
             episode: Self.intValue(dict["episode"]),
             nextSeason: Self.intValue(dict["nextSeason"]),
@@ -181,7 +221,13 @@ final class CinemaWebViewController {
             audioTracks: Self.parseTrackList(dict["audioTracks"]),
             selectedSubtitle: Self.intValue(dict["selectedSubtitle"]),
             selectedAudio: Self.intValue(dict["selectedAudio"]),
-            subtitleCue: dict["subtitleCue"] as? String
+            subtitleCue: dict["subtitleCue"] as? String,
+            qualities: Self.parseQualityList(dict["qualities"]),
+            activeQualityHeight: Self.intValue(dict["activeQualityHeight"]),
+            videoHeight: Self.intValue(dict["videoHeight"]),
+            capturedHlsUrl: dict["capturedHlsUrl"] as? String,
+            capturedHlsManifest: dict["capturedHlsManifest"] as? String,
+            capturedHlsReferer: dict["capturedHlsReferer"] as? String
         ))
     }
 
@@ -190,7 +236,8 @@ final class CinemaWebViewController {
     fileprivate func handleLoadFailed(_ message: String) { isLoading = false; lastErrorMessage = message; onLoadFailed?(message) }
 
     private func loadRequest(url: URL, on webView: WKWebView) {
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+        // Reuse WebKit HTTP cache for player JS/CSS bundles across episodes (huge startup speedup on iPhone XR!)
+        var request = URLRequest(url: url, cachePolicy: .useProtocolCachePolicy, timeoutInterval: 25)
         if activeProvider == .embedwave { request.setValue("", forHTTPHeaderField: "Referer") }
         webView.load(request)
     }
@@ -218,6 +265,23 @@ final class CinemaWebViewController {
             let lang = (row["language"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return CinemaMediaTrackOption(index: idx, label: label, language: lang)
         }
+    }
+
+    private static func parseQualityList(_ raw: Any?) -> [CinemaVideoQualityOption]? {
+        guard let arr = raw as? [[String: Any]], !arr.isEmpty else { return nil }
+        var seen = Set<Int>()
+        var result: [CinemaVideoQualityOption] = []
+        for row in arr {
+            guard let h = intValue(row["height"]), h >= 0, seen.insert(h).inserted else { continue }
+            let label = (row["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let bw = intValue(row["bandwidth"]) ?? 0
+            result.append(CinemaVideoQualityOption(
+                height: h,
+                label: (label?.isEmpty == false ? label! : CinemaVideoQualityOption.labelForHeight(h)),
+                bandwidth: bw
+            ))
+        }
+        return result.isEmpty ? nil : result
     }
 
     private static func doubleValue(_ value: Any?) -> Double? {
@@ -335,6 +399,67 @@ final class CinemaEmbedCoordinator: NSObject, WKUIDelegate, WKNavigationDelegate
     }
 }
 
+// MARK: - Responsive Host UIView (Guarantees WKWebView Fills 100% Edge-to-Edge Across Portrait, Landscape & Mini-Player!)
+
+final class CinemaWebHostView: UIView {
+    let webView: WKWebView
+    private var lastSyncedSize: CGSize = .zero
+    private var delayedSyncTask: Task<Void, Never>?
+
+    init(webView: WKWebView) {
+        self.webView = webView
+        super.init(frame: .zero)
+        backgroundColor = .black
+        clipsToBounds = true
+        webView.translatesAutoresizingMaskIntoConstraints = true
+        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(webView)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 10, bounds.height > 10 else { return }
+        if webView.frame != bounds {
+            webView.frame = bounds
+        }
+        let changed = abs(bounds.width - lastSyncedSize.width) > 1.0 || abs(bounds.height - lastSyncedSize.height) > 1.0
+        if changed {
+            lastSyncedSize = bounds.size
+            webView.scrollView.minimumZoomScale = 1.0
+            webView.scrollView.maximumZoomScale = 1.0
+            if abs(webView.scrollView.zoomScale - 1.0) > 0.01 {
+                webView.scrollView.setZoomScale(1.0, animated: false)
+            }
+            webView.scrollView.setContentOffset(.zero, animated: false)
+            webView.setNeedsLayout()
+            webView.layoutIfNeeded()
+            triggerWebViewportSync()
+            delayedSyncTask?.cancel()
+            delayedSyncTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(200))
+                guard let self, !Task.isCancelled else { return }
+                self.webView.frame = self.bounds
+                self.webView.scrollView.setZoomScale(1.0, animated: false)
+                self.webView.scrollView.setContentOffset(.zero, animated: false)
+                self.triggerWebViewportSync()
+            }
+        }
+    }
+
+    private func triggerWebViewportSync() {
+        webView.evaluateJavaScript("window.__saveroForceViewportSync && window.__saveroForceViewportSync();", completionHandler: nil)
+    }
+
+    func cancelTasks() {
+        delayedSyncTask?.cancel()
+        delayedSyncTask = nil
+    }
+}
+
 // MARK: - SwiftUI Top-Level WKWebView Wrapper (Zero HTML Sandbox, 4-Layer Native Shield)
 
 struct CinemaEmbedWebView: UIViewRepresentable {
@@ -346,13 +471,19 @@ struct CinemaEmbedWebView: UIViewRepresentable {
 
     func makeCoordinator() -> CinemaEmbedCoordinator { CinemaEmbedCoordinator(controller: controller) }
 
-    func makeUIView(context: Context) -> WKWebView {
+    func makeUIView(context: Context) -> CinemaWebHostView {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.allowsPictureInPictureMediaPlayback = true
+        config.allowsAirPlayForMediaPlayback = true
         config.defaultWebpagePreferences.allowsContentJavaScript = true
+        config.defaultWebpagePreferences.preferredContentMode = .mobile
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
+
+        // Activate iOS movie playback audio session so video plays audibly even with hardware mute switch on
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [.allowAirPlay, .allowBluetoothA2DP])
+        try? AVAudioSession.sharedInstance().setActive(true)
 
         let ucc = WKUserContentController()
         ucc.addUserScript(WKUserScript(
@@ -364,6 +495,8 @@ struct CinemaEmbedWebView: UIViewRepresentable {
         config.userContentController = ucc
 
         let webView = WKWebView(frame: .zero, configuration: config)
+        // Authentic Mobile Safari UA so VidFast/HLS.js Safari version & ManagedMediaSource detection never misclassifies bare WKWebView!
+        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Mobile/15E148 Safari/604.1"
         webView.uiDelegate = context.coordinator
         webView.navigationDelegate = context.coordinator
         webView.isOpaque = true
@@ -371,6 +504,8 @@ struct CinemaEmbedWebView: UIViewRepresentable {
         webView.scrollView.backgroundColor = .black
         webView.scrollView.isScrollEnabled = false
         webView.scrollView.bounces = false
+        webView.scrollView.minimumZoomScale = 1.0
+        webView.scrollView.maximumZoomScale = 1.0
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.allowsBackForwardNavigationGestures = false
 
@@ -378,15 +513,22 @@ struct CinemaEmbedWebView: UIViewRepresentable {
         if let onBlockedPopup { controller.onBlockedPopup = onBlockedPopup }
 
         controller.attach(webView: webView)
-        controller.reload(url: url, provider: provider)
 
-        Self.attachContentRuleList(to: ucc) { [weak controller] in
-            controller?.markRuleListReady()
+        // Fast Path: If pre-compiled WKContentRuleList is already warm in memory, attach synchronously & start loading at 0ms!
+        if let cached = Self.cachedRuleList {
+            ucc.add(cached)
+            controller.markRuleListReady()
+            controller.reload(url: url, provider: provider)
+        } else {
+            controller.reload(url: url, provider: provider)
+            Self.attachContentRuleList(to: ucc) { [weak controller] in
+                controller?.markRuleListReady()
+            }
         }
-        return webView
+        return CinemaWebHostView(webView: webView)
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {
+    func updateUIView(_ hostView: CinemaWebHostView, context: Context) {
         if let onBridgeEvent { controller.onBridgeEvent = onBridgeEvent }
         if let onBlockedPopup { controller.onBlockedPopup = onBlockedPopup }
         if controller.currentURL != url || controller.activeProvider != provider {
@@ -394,9 +536,36 @@ struct CinemaEmbedWebView: UIViewRepresentable {
         }
     }
 
-    static func dismantleUIView(_ uiView: WKWebView, coordinator: CinemaEmbedCoordinator) {
-        CinemaWebViewController.cleanupWebView(uiView)
-        coordinator.controller?.detach(webView: uiView)
+    static func dismantleUIView(_ hostView: CinemaWebHostView, coordinator: CinemaEmbedCoordinator) {
+        hostView.cancelTasks()
+        CinemaWebViewController.cleanupWebView(hostView.webView)
+        coordinator.controller?.detach(webView: hostView.webView)
+    }
+
+    @MainActor
+    private static var cachedRuleList: WKContentRuleList?
+
+    /// Pre-compiles & caches the WebKit C++ Content Blocker once when Cinema opens -> 0ms cold-start delay on Play!
+    @MainActor
+    static func prewarmContentRuleList() {
+        guard cachedRuleList == nil, let store = WKContentRuleListStore.default() else { return }
+        let identifier = CinemaAdBlockRules.ruleListIdentifier
+        store.lookUpContentRuleList(forIdentifier: identifier) { existingList, _ in
+            if let existingList {
+                Self.cachedRuleList = existingList
+                return
+            }
+            store.compileContentRuleList(
+                forIdentifier: identifier,
+                encodedContentRuleList: CinemaAdBlockRules.contentRuleListJSON
+            ) { compiledList, error in
+                if let compiledList {
+                    Self.cachedRuleList = compiledList
+                } else if let error {
+                    cinemaShieldLogger.error("WKContentRuleList prewarm failed: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+        }
     }
 
     @MainActor
@@ -404,11 +573,17 @@ struct CinemaEmbedWebView: UIViewRepresentable {
         to userContentController: WKUserContentController,
         completion: @escaping @MainActor () -> Void
     ) {
+        if let cached = cachedRuleList {
+            userContentController.add(cached)
+            completion()
+            return
+        }
         let store: WKContentRuleListStore? = WKContentRuleListStore.default()
         guard let store else { completion(); return }
         let identifier = CinemaAdBlockRules.ruleListIdentifier
         store.lookUpContentRuleList(forIdentifier: identifier) { existingList, _ in
             if let existingList {
+                Self.cachedRuleList = existingList
                 userContentController.add(existingList)
                 completion()
                 return
@@ -418,6 +593,7 @@ struct CinemaEmbedWebView: UIViewRepresentable {
                 encodedContentRuleList: CinemaAdBlockRules.contentRuleListJSON
             ) { compiledList, error in
                 if let compiledList {
+                    Self.cachedRuleList = compiledList
                     userContentController.add(compiledList)
                 } else if let error {
                     cinemaShieldLogger.error("WKContentRuleList compile failed: \(error.localizedDescription, privacy: .public)")

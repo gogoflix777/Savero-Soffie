@@ -90,12 +90,15 @@ struct MapReplayControlsView: View {
                     onStop()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.caption.weight(.bold))
                         .foregroundStyle(theme.secondaryInk)
-                        .frame(width: 30, height: 30)
+                        .frame(width: 32, height: 32)
                         .background(theme.surface2, in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(AppStrings.t("Tutup putar jejak", en: "Stop replay"))
             }
 
             // Progress Bar
@@ -182,7 +185,7 @@ struct MapReplayControlsView: View {
                 .buttonStyle(GelatinousPressStyle(scale: 0.95))
             }
         }
-        .padding(12)
-        .liquidGlassCard(cornerRadius: 22)
+        .padding(14)
+        .adaptiveAppChrome(shape: .roundedRect(20), interactive: false, emphasis: .highContrast)
     }
 }

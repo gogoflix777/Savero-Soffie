@@ -10,9 +10,10 @@ struct CinemaTitleDetailModalView: View {
 
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
 
     private enum DetailTab: String, Identifiable, Hashable {
-        case episodes, moreLikeThis, comments, info
+        case episodes, moreLikeThis, reviews, comments, info
         var id: String { rawValue }
     }
 
@@ -23,6 +24,8 @@ struct CinemaTitleDetailModalView: View {
     @State private var isSharingToChat = false
     @State private var didShareToChat = false
     @State private var showCreditsSheet = false
+    @State private var showCamConfirmDialog = false
+    @State private var pendingCamWatchTogether = false
     @State private var animeAudio: AnimeAudioTrack = .sub
     @State private var selectedTab: DetailTab = .moreLikeThis
 
@@ -68,13 +71,14 @@ struct CinemaTitleDetailModalView: View {
 
     private var availableTabs: [DetailTab] {
         (activeTarget.mediaType == .tv || activeTarget.mediaType == .anime)
-            ? [.episodes, .moreLikeThis, .comments, .info]
-            : [.moreLikeThis, .comments, .info]
+            ? [.episodes, .reviews, .moreLikeThis, .comments, .info]
+            : [.reviews, .moreLikeThis, .comments, .info]
     }
 
     private func tabTitle(_ tab: DetailTab) -> String {
         switch tab {
         case .episodes: return AppStrings.t("Episode", en: "Episodes")
+        case .reviews: return AppStrings.t("Ulasan", en: "Reviews")
         case .moreLikeThis: return AppStrings.t("Serupa", en: "More Like This")
         case .comments:
             let count = resolvedExternalId.map { cinema.comments(for: activeTarget.mediaType, externalId: $0).count } ?? 0
@@ -122,6 +126,23 @@ struct CinemaTitleDetailModalView: View {
     }
 
     private var resolvedTitle: String { detail?.title ?? activeTarget.title }
+    private var resolvedTmdbId: Int? { detail?.tmdbId ?? activeTarget.tmdbId ?? savedMovieMatch?.tmdbId }
+    private var theatricalEntry: CinemaTheatricalEntry? {
+        guard activeTarget.mediaType == .movie else { return nil }
+        return cinema.theatricalEntry(forTmdbId: resolvedTmdbId)
+    }
+    private var resolvedQualityLabel: String? {
+        if let tq = theatricalEntry?.qualityLabel, !tq.isEmpty { return tq }
+        if let aq = activeTarget.qualityLabel, !aq.isEmpty { return aq }
+        return nil
+    }
+    private var isCamWarningRequired: Bool {
+        guard activeTarget.mediaType == .movie else { return false }
+        return cinema.isLikelyCam(tmdbId: resolvedTmdbId, qualityHint: resolvedQualityLabel)
+    }
+    private var resolvedTixURL: URL {
+        theatricalEntry?.effectiveTixURL ?? CinemaTheatricalEntry.tixSemarangHomeURL
+    }
     private var resolvedYear: Int? { detail?.year ?? activeTarget.year ?? savedMovieMatch?.year ?? savedAnimeMatch?.year }
     private var resolvedGenres: [String] { detail?.genres ?? savedMovieMatch?.genres ?? [] }
     private var resolvedPosterURL: URL? { detail?.posterURL ?? Self.resolveImageURL(activeTarget.posterURL ?? savedMovieMatch?.posterUrl ?? savedAnimeMatch?.posterUrl, tmdbSize: "w500") }
@@ -209,7 +230,10 @@ struct CinemaTitleDetailModalView: View {
             isTrailerSuppressed = true
             isTrailerReady = false
         }
-        .task(id: activeTarget.id) { await loadRichDetailAndRelated() }
+        .task(id: activeTarget.id) {
+            CinemaWatchStore.shared.prewarmForFastPlayback()
+            await loadRichDetailAndRelated()
+        }
         .sheet(isPresented: $showCreditsSheet) {
             CinemaCastCreditsSheet(
                 title: resolvedTitle,
@@ -223,6 +247,32 @@ struct CinemaTitleDetailModalView: View {
             )
             .presentationDetents([.medium, .large])
             .applyAppTheme()
+        }
+        .confirmationDialog(
+            theatricalEntry != nil
+                ? AppStrings.t("Sedang Tayang di Bioskop Indonesia", en: "Now Playing in Indonesian Theaters")
+                : AppStrings.t("Peringatan Kualitas CAM", en: "Possible CAM Quality"),
+            isPresented: $showCamConfirmDialog,
+            titleVisibility: .visible
+        ) {
+            Button(AppStrings.t("Pesan di Bioskop (TIX ID)", en: "Book Tickets (TIX ID)")) {
+                Haptics.tap()
+                openURL(resolvedTixURL)
+            }
+            Button(AppStrings.t("Tetap Putar (Kemungkinan CAM)", en: "Play Anyway (Likely CAM)")) {
+                Haptics.tap()
+                if pendingCamWatchTogether {
+                    executeWatchTogetherPlayback()
+                } else {
+                    executeSoloPlayback()
+                }
+            }
+            Button(AppStrings.t("Batal", en: "Cancel"), role: .cancel) {}
+        } message: {
+            Text(AppStrings.t(
+                "Film ini sedang tayang di bioskop dan belum memiliki rilis digital resmi, sehingga stream berpotensi berkualitas CAM.",
+                en: "This movie is currently in theaters with no official digital release yet, so streams are likely CAM quality."
+            ))
         }
         .applyAppTheme()
     }
@@ -320,7 +370,9 @@ struct CinemaTitleDetailModalView: View {
     // MARK: - 2. Title, Real Streaming Platforms & Production Studios
 
     private var titleAndMetaHeader: some View {
-        let platforms = detail?.streamingPlatforms ?? activeTarget.platforms
+        let rawPlatforms = detail?.streamingPlatforms ?? activeTarget.platforms
+        var seenPlatformIds = Set<String>()
+        let platforms = rawPlatforms.filter { seenPlatformIds.insert($0.id).inserted }
         let studios = detail?.productionStudios ?? []
 
         return VStack(alignment: .leading, spacing: 6) {
@@ -351,6 +403,54 @@ struct CinemaTitleDetailModalView: View {
                     .font(.system(size: 12.5).monospacedDigit())
                     .foregroundStyle(theme.secondaryInk)
                     .lineLimit(1)
+            }
+
+            if let tid = resolvedTmdbId, tid > 0 {
+                let cKey = CinemaWatchStore.criticKey(mediaType: activeTarget.mediaType, tmdbId: tid)
+                CinemaMultiScoreStrip(
+                    reviews: cinema.criticReviews(mediaType: activeTarget.mediaType, tmdbId: tid),
+                    isLoading: cinema.loadingCriticKeys.contains(cKey)
+                )
+            }
+
+            if theatricalEntry != nil || resolvedQualityLabel != nil || activeTarget.latestEpisodeBadge != nil {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        if theatricalEntry != nil {
+                            Label(AppStrings.t("Sedang Tayang Bioskop", en: "In ID Theaters"), systemImage: "ticket.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color(red: 1.0, green: 0.80, blue: 0.36))
+                                .padding(.horizontal, 9)
+                                .frame(height: 24)
+                                .background(Color.orange.opacity(0.16), in: Capsule())
+                                .overlay(Capsule().strokeBorder(Color.orange.opacity(0.45), lineWidth: 0.5))
+                        }
+                        if let q = resolvedQualityLabel {
+                            Text(q)
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(isCamWarningRequired ? Color(red: 1.0, green: 0.80, blue: 0.36) : theme.ink)
+                                .padding(.horizontal, 8)
+                                .frame(height: 24)
+                                .background(
+                                    isCamWarningRequired ? Color.orange.opacity(0.14) : theme.surface2,
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .strokeBorder(isCamWarningRequired ? Color.orange.opacity(0.48) : theme.separator, lineWidth: 0.5)
+                                )
+                        }
+                        if let epBadge = activeTarget.latestEpisodeBadge {
+                            Text(epBadge)
+                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(theme.accent)
+                                .padding(.horizontal, 9)
+                                .frame(height: 24)
+                                .background(theme.accent.opacity(0.14), in: Capsule())
+                        }
+                    }
+                    .padding(.top, 2)
+                }
             }
 
             if !platforms.isEmpty || !studios.isEmpty {
@@ -429,6 +529,29 @@ struct CinemaTitleDetailModalView: View {
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.separator.opacity(0.65), lineWidth: 0.5))
             }
             .buttonStyle(CinemaQuietPressStyle(scale: 0.98))
+
+            if theatricalEntry != nil || isCamWarningRequired {
+                Button {
+                    Haptics.tap()
+                    openURL(resolvedTixURL)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "ticket.fill").font(.system(size: 13.5, weight: .semibold))
+                        Text(AppStrings.t("Pesan di Bioskop (TIX ID)", en: "Book in Theaters (TIX ID)"))
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    .foregroundStyle(Color(red: 0.08, green: 0.09, blue: 0.12))
+                    .frame(maxWidth: .infinity).frame(height: 42)
+                    .background(
+                        LinearGradient(
+                            colors: [Color(red: 0.97, green: 0.83, blue: 0.48), Color(red: 0.91, green: 0.68, blue: 0.26)],
+                            startPoint: .top, endPoint: .bottom
+                        ),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+                }
+                .buttonStyle(CinemaQuietPressStyle(scale: 0.98))
+            }
         }
     }
 
@@ -495,10 +618,10 @@ struct CinemaTitleDetailModalView: View {
         }
     }
 
-    // MARK: - 6. 3-Column Netflix Action Row (Save/Remove Watchlist + Inline Trailer + Real Working Share Menu)
+    // MARK: - 6. Focused Zero-Duplicate Action Row (My List + Real Working Share Menu — Comments Lives Exclusively in Tab Bar Below)
 
     private var threeColumnActionRow: some View {
-        HStack(spacing: 24) {
+        HStack(spacing: 28) {
             if canSaveToWatchlist {
                 verticalActionButton(
                     icon: isSavedInWatchlist ? "checkmark" : "plus",
@@ -508,11 +631,6 @@ struct CinemaTitleDetailModalView: View {
                 ) {
                     toggleWatchlist()
                 }
-            }
-
-            verticalActionButton(icon: "text.bubble", label: AppStrings.t("Komentar", en: "Comments"), tint: theme.ink) {
-                Haptics.selection()
-                withAnimation(.easeOut(duration: 0.20)) { selectedTab = .comments }
             }
 
             Menu {
@@ -577,6 +695,14 @@ struct CinemaTitleDetailModalView: View {
                     scrollProxy.scrollTo("detail-top", anchor: .top)
                 }
             }
+        case .reviews:
+            CinemaCriticReviewsTabView(
+                mediaType: activeTarget.mediaType,
+                tmdbId: resolvedTmdbId,
+                imdbId: detail?.imdbId,
+                title: resolvedTitle,
+                releaseYear: resolvedYear
+            )
         case .comments:
             if let extId = resolvedExternalId {
                 CinemaCommentsTabView(
@@ -631,6 +757,10 @@ struct CinemaTitleDetailModalView: View {
                     Spacer()
                 }
 
+                if let tid = detail?.tmdbId ?? activeTarget.tmdbId, let filler = cinema.animeFillerByTmdb[tid] {
+                    CinemaAnimeFillerSummaryBar(filler: filler)
+                }
+
                 if isLoadingSeason {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small).tint(theme.mutedInk)
@@ -638,14 +768,20 @@ struct CinemaTitleDetailModalView: View {
                     }.padding(.vertical, 10)
                 } else if let episodes = seasonDetail?.episodes, !episodes.isEmpty {
                     let watchedSet = Set(savedSeriesMatch?.watchedEpisodeKeys ?? [])
+                    let fillerData = (detail?.tmdbId ?? activeTarget.tmdbId).flatMap { cinema.animeFillerByTmdb[$0] }
+                    let visibleEpisodes = episodes.filter { ep in
+                        guard cinema.hideAnimeFiller, let kind = fillerData?.kind(forSeason: ep.seasonNumber, episode: ep.episodeNumber) else { return true }
+                        return !kind.isSkippableFiller
+                    }
                     LazyVStack(spacing: 12) {
-                        ForEach(episodes) { ep in
+                        ForEach(visibleEpisodes) { ep in
                             let key = "S\(ep.seasonNumber)E\(ep.episodeNumber)"
                             let isActiveEp = myHistoryRow?.season == ep.seasonNumber && myHistoryRow?.episode == ep.episodeNumber
                             let epProgress: Double? = (isActiveEp && (myHistoryRow?.durationSec ?? 0) > 1)
                                 ? min(1.0, max(0.04, (myHistoryRow?.positionSec ?? 0) / max(1, myHistoryRow?.durationSec ?? 1))) : nil
+                            let fKind = fillerData?.kind(forSeason: ep.seasonNumber, episode: ep.episodeNumber)
                             CinemaNetflixEpisodeRow(
-                                episode: ep, isCurrent: isActiveEp, isWatched: watchedSet.contains(key), progressFraction: epProgress,
+                                episode: ep, isCurrent: isActiveEp, isWatched: watchedSet.contains(key), progressFraction: epProgress, fillerKind: fKind,
                                 onPlay: { playSpecificEpisode(season: ep.seasonNumber, episode: ep.episodeNumber, watchTogether: false) },
                                 onWatchTogether: { playSpecificEpisode(season: ep.seasonNumber, episode: ep.episodeNumber, watchTogether: true) },
                                 onToggleWatched: savedSeriesMatch.map { series in { Task { await store.toggleSeriesEpisode(series, key: key) } } }
@@ -829,6 +965,18 @@ struct CinemaTitleDetailModalView: View {
         if let extId = resolvedExternalId {
             Task { await cinema.loadComments(mediaType: activeTarget.mediaType, externalId: extId) }
         }
+        if let tid = resolvedTmdbId, tid > 0 {
+            cinema.ensureCriticReviewsLoaded(
+                mediaType: activeTarget.mediaType,
+                tmdbId: tid,
+                imdbId: detail?.imdbId,
+                title: resolvedTitle,
+                releaseYear: resolvedYear
+            )
+            if activeTarget.mediaType == .tv || activeTarget.mediaType == .anime {
+                cinema.ensureAnimeFillerLoaded(tmdbId: tid, title: resolvedTitle, totalSeasons: detail?.totalSeasons ?? 1)
+            }
+        }
 
         guard !Task.isCancelled && activeTarget.id == currentId else { return }
         var exclude: Set<String> = [activeTarget.id]
@@ -871,9 +1019,27 @@ struct CinemaTitleDetailModalView: View {
         )
     }
 
-    private func startSoloPlayback() { isTrailerSuppressed = true; isTrailerReady = false; let item = makePlaybackItem(); dismiss(); onDidStartPlayback?(); cinema.playSolo(item) }
+    private func startSoloPlayback() {
+        if isCamWarningRequired {
+            pendingCamWatchTogether = false
+            showCamConfirmDialog = true
+            return
+        }
+        executeSoloPlayback()
+    }
 
     private func startWatchTogetherPlayback() {
+        if isCamWarningRequired {
+            pendingCamWatchTogether = true
+            showCamConfirmDialog = true
+            return
+        }
+        executeWatchTogetherPlayback()
+    }
+
+    private func executeSoloPlayback() { isTrailerSuppressed = true; isTrailerReady = false; let item = makePlaybackItem(); dismiss(); onDidStartPlayback?(); cinema.playSolo(item) }
+
+    private func executeWatchTogetherPlayback() {
         isTrailerSuppressed = true; isTrailerReady = false; let item = makePlaybackItem(); dismiss(); onDidStartPlayback?()
         let inCall = cinema.isPartnerCallActive
         cinema.startWatchTogether(item, fromActiveCall: inCall, sendChatInvite: !inCall)

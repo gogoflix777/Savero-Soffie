@@ -129,6 +129,12 @@ actor SpotifySmartShuffleEngine {
         cachedSnapshot.recentlyPlayedIds.insert(vid)
     }
 
+    /// Exposes the current per-profile BaRT taste snapshot (topArtists, preferredBpm, scores)
+    /// so Browse categories personalize automatically per active profile (Savero vs Soffie).
+    func currentTasteSnapshot() -> TasteSnapshot {
+        cachedSnapshot
+    }
+
     /// Martin Fiedler Balanced Shuffle + Spotify "Fewer Repeats" + BaRT Taste Bias!
     /// Guarantees same-artist tracks are evenly spaced across the timeline instead of clustering back-to-back.
     func balancedShuffle(

@@ -33,6 +33,20 @@ struct LyricsMeaningSheetView: View {
         return !(store.musicSongNotesByVideo[vid] ?? []).isEmpty
     }
 
+    /// Strips raw LRC metadata header lines like `"BirthdaySex(Up-Tempo|BonusTrack)-Jeremih"` at the top of lyrics.
+    private static func sanitizedLyricLines(_ lines: [LyricLine], track: MusicTrack) -> [LyricLine] {
+        guard let first = lines.first, lines.count > 1 else { return lines }
+        let normLine = first.text.lowercased().filter { $0.isLetter || $0.isNumber }
+        let normTitle = track.title.lowercased().filter { $0.isLetter || $0.isNumber }
+        let normArtist = track.artist.lowercased().filter { $0.isLetter || $0.isNumber }
+        let looksLikeRawHeader =
+            (!normTitle.isEmpty && !normArtist.isEmpty && normLine.contains(normTitle) && normLine.contains(normArtist))
+            || first.text.contains("|")
+            || first.text.lowercased().contains("bonustrack")
+            || first.text.lowercased().contains("up-tempo")
+        return looksLikeRawHeader ? Array(lines.dropFirst()) : lines
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // Drag indicator + Compact Song Header (Apple Music Lyrics style)
@@ -78,8 +92,8 @@ struct LyricsMeaningSheetView: View {
 
                     Spacer(minLength: 4)
 
-                    // Icon-Only Action Cluster: Translate | Karaoke | Song Notes | Mimo Glyph | Close
-                    HStack(spacing: 6) {
+                    // Clean 3-Control Header Cluster (Translate · More [Karaoke/Notes/Mimo] · Close — Zero 5-Button Squeeze!)
+                    HStack(spacing: 8) {
                         if music.lyrics != nil {
                             Button {
                                 Haptics.selection()
@@ -90,47 +104,52 @@ struct LyricsMeaningSheetView: View {
                                         ProgressView().controlSize(.mini).tint(music.showTranslatedLyrics ? .black : .white)
                                     } else {
                                         Image(systemName: "translate")
-                                            .font(.system(size: 13, weight: .semibold))
+                                            .font(.footnote.weight(.semibold))
                                     }
                                 }
-                                .foregroundStyle(music.showTranslatedLyrics ? .black : .white.opacity(0.88))
-                                .frame(width: 32, height: 32)
+                                .foregroundStyle(music.showTranslatedLyrics ? .black : .white.opacity(0.90))
+                                .frame(width: 36, height: 36)
                                 .background(music.showTranslatedLyrics ? Color.white : Color.white.opacity(0.12), in: Circle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("Terjemahkan")
+                            .accessibilityLabel(AppStrings.t("Terjemahkan", en: "Translate"))
                         }
 
-                        Button {
-                            Haptics.medium()
-                            music.toggleKaraokeMode()
-                        } label: {
-                            Group {
-                                if music.isPreparingKaraoke {
-                                    ProgressView().controlSize(.mini).tint(music.isKaraokeMode ? .black : .white)
-                                } else {
-                                    Image(systemName: "music.mic")
-                                        .font(.system(size: 13, weight: .semibold))
-                                }
+                        Menu {
+                            Button {
+                                Haptics.medium()
+                                music.toggleKaraokeMode()
+                            } label: {
+                                Label(
+                                    music.isKaraokeMode
+                                        ? AppStrings.t("Matikan Karaoke", en: "Turn Off Karaoke")
+                                        : AppStrings.t("Mode Karaoke", en: "Karaoke Mode"),
+                                    systemImage: "music.mic"
+                                )
                             }
-                            .foregroundStyle(music.isKaraokeMode ? .black : .white.opacity(0.88))
-                            .frame(width: 32, height: 32)
-                            .background(music.isKaraokeMode ? accentColor : Color.white.opacity(0.12), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Karaoke")
 
-                        Button {
-                            Haptics.tap()
-                            showSongNotes = true
+                            Button {
+                                Haptics.tap()
+                                showSongNotes = true
+                            } label: {
+                                Label(AppStrings.t("Catatan Lagu", en: "Song Notes"), systemImage: "note.text")
+                            }
+
+                            Button {
+                                Haptics.tap()
+                                askMimoSeedLyric = selectedLineText
+                                showAskMimo = true
+                            } label: {
+                                Label(AppStrings.t("Tanya Mimo soal Lirik", en: "Ask Mimo About Lyrics"), systemImage: "sparkles")
+                            }
                         } label: {
                             ZStack(alignment: .topTrailing) {
-                                Image(systemName: "note.text")
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(songHasNotes ? accentColor : .white.opacity(0.88))
-                                    .frame(width: 32, height: 32)
-                                    .background(.white.opacity(0.12), in: Circle())
-                                if songHasNotes {
+                                Image(systemName: "ellipsis")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle((music.isKaraokeMode || songHasNotes) ? accentColor : .white.opacity(0.90))
+                                    .frame(width: 36, height: 36)
+                                    .background(Color.white.opacity(0.12), in: Circle())
+                                if music.isKaraokeMode || songHasNotes {
                                     Circle()
                                         .fill(accentColor)
                                         .frame(width: 6, height: 6)
@@ -138,33 +157,20 @@ struct LyricsMeaningSheetView: View {
                                 }
                             }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Catatan Lagu")
-
-                        Button {
-                            Haptics.tap()
-                            askMimoSeedLyric = selectedLineText
-                            showAskMimo = true
-                        } label: {
-                            MimoGlyphIcon(size: 16, bodyColor: .white.opacity(0.92), eyeColor: Color(red: 0.08, green: 0.08, blue: 0.10))
-                                .frame(width: 32, height: 32)
-                                .background(.white.opacity(0.14), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Tanya Mimo")
+                        .accessibilityLabel(AppStrings.t("Opsi lirik", en: "Lyrics options"))
 
                         Button {
                             Haptics.tap()
                             dismiss()
                         } label: {
                             Image(systemName: "xmark")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.84))
-                                .frame(width: 32, height: 32)
-                                .background(.white.opacity(0.12), in: Circle())
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.88))
+                                .frame(width: 36, height: 36)
+                                .background(Color.white.opacity(0.12), in: Circle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Tutup")
+                        .accessibilityLabel(AppStrings.t("Tutup", en: "Close"))
                     }
                 }
                 .padding(.horizontal, 16)
@@ -178,8 +184,10 @@ struct LyricsMeaningSheetView: View {
                             withAnimation(.easeOut(duration: 0.22)) { showStoryExpanded.toggle() }
                         } label: {
                             HStack {
-                                Text(ins.hasGeniusData == true ? "Tentang Lagu · Genius" : "Tentang Lagu Ini")
-                                    .font(.system(size: 12.5, weight: .semibold))
+                                Text(ins.hasGeniusData == true
+                                     ? AppStrings.t("Tentang Lagu · Genius", en: "About · Genius")
+                                     : AppStrings.t("Tentang Lagu Ini", en: "About This Song"))
+                                    .font(.caption.weight(.semibold))
                                     .foregroundStyle(accentColor)
                                 Spacer()
                                 if let yr = ins.releaseDate, !yr.isEmpty {
@@ -203,13 +211,13 @@ struct LyricsMeaningSheetView: View {
                         if showStoryExpanded {
                             VStack(alignment: .leading, spacing: 3) {
                                 if let writers = ins.writers, !writers.isEmpty {
-                                    Text("Penulis: \(writers)")
-                                        .font(.system(size: 11.5))
+                                    Text("\(AppStrings.t("Penulis", en: "Writers")): \(writers)")
+                                        .font(.caption)
                                         .foregroundStyle(.white.opacity(0.62))
                                 }
                                 if let producers = ins.producers, !producers.isEmpty {
-                                    Text("Produser: \(producers)")
-                                        .font(.system(size: 11.5))
+                                    Text("\(AppStrings.t("Produser", en: "Producers")): \(producers)")
+                                        .font(.caption)
                                         .foregroundStyle(.white.opacity(0.62))
                                 }
                             }
@@ -223,18 +231,19 @@ struct LyricsMeaningSheetView: View {
                     .padding(.bottom, 6)
                 }
 
-                // Main 60-120fps Community-Favorite Apple Music Lyrics Canvas (Zero Per-Row Blur, O(1) Annotations, Manual Scroll Pause!)
+                // Zero-Overlap Apple Music Synced Lyrics Canvas (Constant Line Height + Clean Leading Metadata Strip)
                 if music.isLoadingLyrics {
                     Spacer()
                     ProgressView().tint(.white)
                     Spacer()
                 } else if let lyr = music.lyrics, !lyr.lines.isEmpty {
                     let activeIdx = lyr.isSynced ? lyr.activeLineIndex(atSeconds: music.currentTimeSeconds) : nil
+                    let displayLines = Self.sanitizedLyricLines(lyr.lines, track: track)
                     ScrollViewReader { proxy in
                         ZStack(alignment: .bottomTrailing) {
                             ScrollView(showsIndicators: false) {
-                                LazyVStack(alignment: .leading, spacing: 20) {
-                                    ForEach(lyr.lines) { line in
+                                VStack(alignment: .leading, spacing: 20) {
+                                    ForEach(displayLines) { line in
                                         let isSyncedMode = lyr.isSynced && activeIdx != nil
                                         let isActive = (activeIdx == line.id)
                                         let isPast = activeIdx.map { line.id < $0 } ?? false
@@ -245,7 +254,7 @@ struct LyricsMeaningSheetView: View {
                                         let primaryOpacity: Double = {
                                             if !isSyncedMode { return 0.90 }
                                             if isActive { return 1.0 }
-                                            if isPast { return 0.30 }
+                                            if isPast { return 0.28 }
                                             if distance == 1 { return 0.50 }
                                             return 0.32
                                         }()
@@ -263,22 +272,22 @@ struct LyricsMeaningSheetView: View {
                                                     LiveWordSyncedLyricText(line: line)
                                                 } else {
                                                     Text(line.text)
-                                                        .font(.system(size: isActive ? 25 : (isSyncedMode ? 21 : 20), weight: isActive ? .semibold : .medium))
-                                                        .lineSpacing(3)
+                                                        .font(.system(size: 22, weight: isActive ? .bold : .semibold))
+                                                        .lineSpacing(4)
                                                         .foregroundStyle(Color.white.opacity(primaryOpacity))
                                                 }
 
                                                 if music.showTranslatedLyrics, let tr = line.translatedText, !tr.isEmpty {
                                                     Text(tr)
-                                                        .font(.system(size: isActive ? 14 : 13, weight: .regular))
+                                                        .font(.footnote)
                                                         .lineSpacing(2)
-                                                        .foregroundStyle(Color.white.opacity(isActive ? 0.78 : (isSyncedMode ? 0.38 : 0.62)))
+                                                        .foregroundStyle(Color.white.opacity(isActive ? 0.80 : (isSyncedMode ? 0.38 : 0.62)))
                                                 }
                                             }
                                             .frame(maxWidth: .infinity, alignment: .leading)
+                                            .fixedSize(horizontal: false, vertical: true)
                                         }
-                                        .scaleEffect(isActive ? 1.0 : 0.97, anchor: .leading)
-                                        .animation(.easeOut(duration: 0.24), value: isActive)
+                                        .animation(.easeOut(duration: 0.22), value: isActive)
                                         .contentShape(Rectangle())
                                         .onTapGesture {
                                             Haptics.selection()
@@ -491,8 +500,8 @@ struct LyricsMeaningSheetView: View {
             TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !music.isPlaying)) { _ in
                 let liveMs = music.livePlaybackSeconds() * 1000.0 + 40.0
                 Text(Self.attributedLine(for: line, currentMs: liveMs))
-                    .font(.system(size: 25, weight: .semibold))
-                    .lineSpacing(3)
+                    .font(.system(size: 22, weight: .bold))
+                    .lineSpacing(4)
             }
         }
 

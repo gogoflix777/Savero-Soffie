@@ -46,11 +46,7 @@ impl SkipSegmentSource {
     #[must_use]
     pub const fn short_label(self) -> &'static str {
         match self {
-            Self::TheIntroDb => "TheIntroDB",
-            Self::AniSkip => "AniSkip",
-            Self::SubtitleDialogueEnd => "Deteksi Dialog",
-            Self::StreamEnd => "Akhir Video",
-            Self::None => "",
+            Self::TheIntroDb | Self::AniSkip | Self::SubtitleDialogueEnd | Self::StreamEnd | Self::None => "",
         }
     }
 }
@@ -73,6 +69,14 @@ pub struct MediaSkipSegments {
     pub credits: Vec<MediaSegment>,
     #[serde(default)]
     pub preview: Vec<MediaSegment>,
+    /// Mid-episode commercial break / anime eyecatch transition intervals (e.g. Anime-Skip `Transition`),
+    /// used by automatic multi-segment subtitle sync to locate exact A-Part / B-Part split points.
+    #[serde(default)]
+    pub transitions: Vec<MediaSegment>,
+    /// Distinguishes legacy cached entries (saved before Anime-Skip transition lookup existed)
+    /// from episodes already checked against Anime-Skip (even when 0 transitions exist).
+    #[serde(default)]
+    pub transitions_checked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -142,7 +146,9 @@ impl MediaSkipSegments {
 
     /// Resolves the exact video playback timestamp where end-credits begin for Netflix Post-Play
     /// Auto-Next. Never mis-triggers on opening credits (e.g. Stranger Things S1E2 has two
-    /// `credits` entries: opening credits at 04:35 and terminal end credits at 53:13).
+    /// `credits` entries: opening credits at 04:35 and terminal end credits at 53:13) and NEVER
+    /// mis-triggers on Segment 1 credits inside a paired 2-in-1 episode (e.g. Gumball 11m credits
+    /// inside a 23m dual-segment stream).
     #[must_use]
     pub fn effective_credits_start_sec(
         &self,
@@ -150,16 +156,47 @@ impl MediaSkipSegments {
         sub_offset_sec: f64,
         sub_cues: &[CinemaSubtitleCue],
     ) -> Option<(f64, SkipSegmentSource)> {
+        self.effective_credits_start_sec_with_floor(duration_sec, sub_offset_sec, sub_cues, None)
+    }
+
+    /// Same as [`Self::effective_credits_start_sec`], with an optional `min_credits_sec` floor
+    /// (used for paired 2-in-1 episodes where end-credits MUST fall inside Segment 2's ending,
+    /// e.g. `split_sec + (duration_sec - split_sec) * 0.78`, never Segment 1's midpoint!).
+    #[must_use]
+    pub fn effective_credits_start_sec_with_floor(
+        &self,
+        duration_sec: f64,
+        sub_offset_sec: f64,
+        sub_cues: &[CinemaSubtitleCue],
+        min_credits_sec: Option<f64>,
+    ) -> Option<(f64, SkipSegmentSource)> {
         let shift = sanitize_offset(sub_offset_sec);
+
+        // Strict terminal floor: NEVER let `end_sec: None` bypass the minimum duration ratio!
+        // A 23-min paired cartoon stream queried against a single 11-min TheIntroDB entry
+        // returns `{ start_ms: 660000, end_ms: null }` (~47% of runtime), which MUST be rejected.
+        let default_floor = if duration_sec > 300.0 {
+            duration_sec * 0.78
+        } else if duration_sec > 60.0 {
+            duration_sec * 0.62
+        } else {
+            300.0
+        };
+        let floor_sec = min_credits_sec
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .map_or(default_floor, |explicit| default_floor.max(explicit));
 
         // Layer 1 & 2: Verified API end-credits segment (TheIntroDB / AniSkip)
         if !self.credits.is_empty() {
             let mut best: Option<f64> = None;
             for seg in &self.credits {
                 let adj_start = (seg.start_sec - shift).max(0.0);
-                let is_terminal = seg.end_sec.is_none()
-                    || (duration_sec > 60.0 && adj_start >= duration_sec * 0.55)
-                    || (duration_sec <= 60.0 && adj_start >= 300.0);
+                let is_terminal = adj_start >= floor_sec
+                    && (seg.end_sec.is_none()
+                        || duration_sec <= 60.0
+                        || seg
+                            .end_sec
+                            .is_some_and(|e| (e - shift) >= duration_sec - 45.0));
                 if !is_terminal {
                     continue;
                 }
@@ -173,14 +210,15 @@ impl MediaSkipSegments {
             }
         }
 
-        // Layer 3: Subtitle dialogue-end heuristic (when APIs returned 404 for brand-new episodes)
+        // Layer 3: Subtitle dialogue-end heuristic (when APIs returned 404 or single-segment data)
         if let Some(sub_credits_start) =
             infer_credits_start_from_subtitles(sub_cues, duration_sec, shift)
+            && sub_credits_start >= floor_sec
         {
             return Some((sub_credits_start, SkipSegmentSource::SubtitleDialogueEnd));
         }
 
-        // Layer 4: Exact stream-end safe fallback (never cuts off actual scenes)
+        // Layer 4: Exact stream-end safe fallback (never cuts off actual scenes or Segment 2)
         if duration_sec.is_finite() && duration_sec >= 60.0 {
             return Some(((duration_sec - 3.0).max(0.0), SkipSegmentSource::StreamEnd));
         }
@@ -238,7 +276,123 @@ pub fn parse_theintrodb_json(json: &Value) -> MediaSkipSegments {
         intro,
         credits,
         preview,
+        transitions: Vec::new(),
+        transitions_checked: false,
     }
+}
+
+/// Parses Anime-Skip GraphQL (`api.anime-skip.com/graphql`) `searchShows` JSON response
+/// to extract exact mid-episode `Transition` (eyecatch / commercial bumper) intervals for `(season, episode)`.
+#[must_use]
+pub fn parse_animeskip_transitions(
+    json: &Value,
+    target_title: &str,
+    season: i32,
+    episode: i32,
+) -> Vec<MediaSegment> {
+    let Some(shows) = json
+        .pointer("/data/searchShows")
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    if shows.is_empty() {
+        return Vec::new();
+    }
+
+    let norm_title = |s: &str| -> String {
+        s.to_ascii_lowercase()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .collect()
+    };
+    let want_norm = norm_title(target_title);
+
+    // Prefer exact normalized title match; fall back to first returned show
+    let picked_show = shows
+        .iter()
+        .find(|sh| {
+            sh.get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|n| !want_norm.is_empty() && norm_title(n) == want_norm)
+        })
+        .or_else(|| {
+            shows.iter().find(|sh| {
+                sh.get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|n| {
+                        let nn = norm_title(n);
+                        !want_norm.is_empty() && (nn.contains(&want_norm) || want_norm.contains(&nn))
+                    })
+            })
+        })
+        .or_else(|| shows.first());
+
+    let Some(show) = picked_show else {
+        return Vec::new();
+    };
+    let Some(episodes) = show.get("episodes").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+
+    let want_season = season.max(1).to_string();
+    let want_ep = episode.max(1).to_string();
+
+    let ep_obj = episodes
+        .iter()
+        .find(|e| {
+            e.get("season").and_then(Value::as_str) == Some(want_season.as_str())
+                && e.get("number").and_then(Value::as_str) == Some(want_ep.as_str())
+        })
+        .or_else(|| {
+            episodes.iter().find(|e| {
+                e.get("absoluteNumber").and_then(Value::as_str) == Some(want_ep.as_str())
+            })
+        });
+
+    let Some(ep) = ep_obj else {
+        return Vec::new();
+    };
+    let Some(raw_ts) = ep.get("timestamps").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+
+    let mut ordered: Vec<(f64, String)> = raw_ts
+        .iter()
+        .filter_map(|t| {
+            let at = t.get("at").and_then(Value::as_f64)?;
+            if !at.is_finite() || at < 0.0 {
+                return None;
+            }
+            let kind = t
+                .pointer("/type/name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            Some((at, kind))
+        })
+        .collect();
+    ordered.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut transitions = Vec::new();
+    for i in 0..ordered.len() {
+        let (start, ref kind) = ordered[i];
+        if kind != "transition" || start < 120.0 {
+            continue;
+        }
+        let next_at = ordered.get(i + 1).map(|(t, _)| *t);
+        if let Some(end) = next_at {
+            let dur = end - start;
+            if (1.5..=60.0).contains(&dur) {
+                transitions.push(MediaSegment {
+                    start_sec: start,
+                    end_sec: Some(end),
+                });
+            }
+        }
+    }
+    transitions
 }
 
 /// Parses AniSkip v2 (`api.aniskip.com/v2/skip-times/{mal_id}/{ep}`) JSON response.
@@ -485,5 +639,101 @@ mod tests {
             .expect("stream end fallback");
         assert_eq!(src, SkipSegmentSource::StreamEnd);
         assert!((cred_sec - 2697.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn gumball_paired_episode_never_triggers_autonext_at_segment_one_end() {
+        // Real Gumball 2-in-1 stream (23:27 = 1407s) where TheIntroDB returns single 11-min
+        // Segment 1 credits `{ start_ms: 660000, end_ms: null }` (~46.9% of runtime).
+        let payload = json!({
+            "intro": [{"start_ms": 0, "end_ms": 18000}],
+            "credits": [{"start_ms": 660000, "end_ms": null}]
+        });
+        let segs = parse_theintrodb_json(&payload);
+
+        // Even WITHOUT an explicit floor, 660s is < 78% of 1407s -> MUST reject & fall back to stream end!
+        let (cred_default, src_default) = segs
+            .effective_credits_start_sec(1407.0, 0.0, &[])
+            .expect("fallback to stream end");
+        assert_eq!(src_default, SkipSegmentSource::StreamEnd);
+        assert!(
+            cred_default > 1400.0,
+            "must never trigger at Segment 1 end (660s), got {cred_default}"
+        );
+
+        // With explicit paired Segment 2 floor (split=703.5s -> floor = 703.5 + 703.5*0.78 = 1252.23s)
+        // AND stitched Segment 2 subtitle cues ending at 1365s -> triggers cleanly at Segment 2's end!
+        let mut cues = Vec::new();
+        for i in 0..24 {
+            let t = 20.0 + f64::from(i) * 55.0;
+            cues.push(CinemaSubtitleCue {
+                start: t,
+                end: t + 3.0,
+                text: format!("Gumball line {i}"),
+            });
+        }
+        cues.push(CinemaSubtitleCue {
+            start: 1360.0,
+            end: 1365.0,
+            text: "Ayo pulang, Darwin!".into(),
+        });
+
+        let seg2_floor = 703.5 + (1407.0 - 703.5) * 0.78;
+        let (cred_paired, src_paired) = segs
+            .effective_credits_start_sec_with_floor(1407.0, 0.0, &cues, Some(seg2_floor))
+            .expect("triggers at Segment 2 end");
+        assert_eq!(src_paired, SkipSegmentSource::SubtitleDialogueEnd);
+        assert!(
+            (cred_paired - 1371.0).abs() < 0.01,
+            "expected Segment 2 credits at 1371s, got {cred_paired}"
+        );
+    }
+
+    #[test]
+    fn paired_floor_rejects_early_theintrodb_credits_inside_segment_two_middle() {
+        // Even if an API returned credits at 80% of total (1125s = middle of Segment 2),
+        // the paired Segment 2 floor (~89% = 1252s) strictly protects Segment 2!
+        let payload = json!({
+            "credits": [{"start_ms": 1125000, "end_ms": null}]
+        });
+        let segs = parse_theintrodb_json(&payload);
+        let seg2_floor = 703.5 + (1407.0 - 703.5) * 0.78;
+        let (cred, src) = segs
+            .effective_credits_start_sec_with_floor(1407.0, 0.0, &[], Some(seg2_floor))
+            .expect("safe stream end");
+        assert_eq!(src, SkipSegmentSource::StreamEnd);
+        assert!((cred - 1404.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn animeskip_parses_jujutsu_kaisen_eyecatch_transition() {
+        let payload = json!({
+            "data": {
+                "searchShows": [
+                    {
+                        "id": "show-jjk",
+                        "name": "JUJUTSU KAISEN",
+                        "episodes": [
+                            {
+                                "season": "1",
+                                "number": "3",
+                                "name": "Girl of Steel",
+                                "timestamps": [
+                                    {"at": 0.0, "type": {"name": "Recap"}},
+                                    {"at": 192.02, "type": {"name": "Intro"}},
+                                    {"at": 670.01, "type": {"name": "Transition"}},
+                                    {"at": 680.09, "type": {"name": "Canon"}},
+                                    {"at": 1275.05, "type": {"name": "Credits"}}
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        });
+        let trs = parse_animeskip_transitions(&payload, "Jujutsu Kaisen", 1, 3);
+        assert_eq!(trs.len(), 1);
+        assert!((trs[0].start_sec - 670.01).abs() < 0.01);
+        assert!((trs[0].end_sec.unwrap_or(0.0) - 680.09).abs() < 0.01);
     }
 }

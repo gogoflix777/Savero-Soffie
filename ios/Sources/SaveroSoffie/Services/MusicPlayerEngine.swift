@@ -82,6 +82,9 @@ final class MusicPlayerEngine {
     var telemetry: AudioOutputTelemetry = AudioOutputTelemetry()
     var isScrubbingVinyl: Bool = false
 
+    // Sleep Timer (Spotify-style bedtime countdown -> graceful pause)
+    var sleepTimerEndsAt: Date? = nil
+
     // Global Sheet Presentation Triggers
     var isFullPlayerPresented: Bool = false
     var isMusicHubPresented: Bool = false
@@ -163,6 +166,7 @@ final class MusicPlayerEngine {
     var metadataTask: Task<Void, Never>?
     var radioTask: Task<Void, Never>?
     var karaokeTask: Task<Void, Never>?
+    var sleepTimerTask: Task<Void, Never>?
     var cacheDownloadTasks: [String: Task<Void, Never>] = [:]
     var jamHeartbeatTask: Task<Void, Never>?
     var noteClipEndSeconds: Double?
@@ -303,6 +307,38 @@ final class MusicPlayerEngine {
         let clamped = max(5.0, min(14.0, seconds))
         autoMixDurationSeconds = clamped
         UserDefaults.standard.set(clamped, forKey: autoMixDurKey)
+    }
+
+    var sleepTimerRemainingLabel: String? {
+        guard let endsAt = sleepTimerEndsAt else { return nil }
+        let rem = max(0, Int(ceil(endsAt.timeIntervalSinceNow / 60.0)))
+        guard rem > 0 else { return nil }
+        return "\(rem)m"
+    }
+
+    func setSleepTimer(minutes: Int?) {
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+        guard let minutes, minutes > 0 else {
+            sleepTimerEndsAt = nil
+            return
+        }
+        let targetDate = Date().addingTimeInterval(Double(minutes) * 60.0)
+        sleepTimerEndsAt = targetDate
+        sleepTimerTask = Task { @MainActor [weak self] in
+            let duration = max(1.0, targetDate.timeIntervalSinceNow)
+            try? await Task.sleep(for: .seconds(duration))
+            guard !Task.isCancelled, let self else { return }
+            self.sleepTimerEndsAt = nil
+            self.sleepTimerTask = nil
+            if self.isPlaying {
+                self.pausePlayback(broadcast: true)
+            }
+        }
+    }
+
+    func cancelSleepTimer() {
+        setSleepTimer(minutes: nil)
     }
 
     func selectEqualizerPreset(_ preset: EqualizerPreset) {

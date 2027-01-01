@@ -1085,6 +1085,68 @@ actor TmdbService {
         )
     }
 
+    func fetchDiscoverFiltered(
+        kind: CinemaMediaType,
+        genreIds: [Int],
+        sortBy: String = "popularity.desc",
+        minRating: Double = 0,
+        year: Int? = nil,
+        page: Int = 1
+    ) async -> [CinemaRecommendationItem] {
+        let segment = kind == .movie ? "movie" : "tv"
+        let mappedKind: CinemaMediaType = kind == .movie ? .movie : .tv
+        var query: [URLQueryItem] = [
+            URLQueryItem(name: "sort_by", value: sortBy),
+            URLQueryItem(name: "vote_count.gte", value: minRating >= 7.0 ? "180" : "60"),
+            URLQueryItem(name: "page", value: "\(max(1, page))")
+        ]
+        if !genreIds.isEmpty {
+            query.append(URLQueryItem(name: "with_genres", value: genreIds.map(String.init).joined(separator: ",")))
+        }
+        if minRating > 0 {
+            query.append(URLQueryItem(name: "vote_average.gte", value: String(format: "%.1f", minRating)))
+        }
+        if let year, year >= 1950 {
+            let key = kind == .movie ? "primary_release_year" : "first_air_date_year"
+            query.append(URLQueryItem(name: key, value: "\(year)"))
+        }
+        let cacheKey = "discoverF:\(segment):\(genreIds.map(String.init).joined(separator: "-")):\(sortBy):\(Int(minRating * 10)):\(year ?? 0):p\(page)"
+        let raw = await fetchRecommendationList(
+            cacheKey: cacheKey,
+            path: "/discover/\(segment)",
+            mediaType: mappedKind,
+            extraQueryItems: query
+        )
+        return raw.map { Self.mapCandidateToRecommendation($0, reasonTag: nil) }
+    }
+
+    func fetchReviews(mediaType: CinemaMediaType, tmdbId: Int) async -> [TmdbUserReview] {
+        guard tmdbId > 0 else { return [] }
+        struct ReviewAuthorDetails: Decodable, Sendable { let rating: Double? }
+        struct ReviewItem: Decodable, Sendable {
+            let author: String?
+            let content: String?
+            let created_at: String?
+            let author_details: ReviewAuthorDetails?
+        }
+        struct ReviewsResp: Decodable, Sendable { let results: [ReviewItem]? }
+        let seg = mediaType == .movie ? "movie" : "tv"
+        guard let resp: ReviewsResp = await fetchOptional(path: "/\(seg)/\(tmdbId)/reviews", language: "en-US") else {
+            return []
+        }
+        return (resp.results ?? []).prefix(8).compactMap { row in
+            let body = (row.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard body.count >= 20 else { return nil }
+            let author = (row.author ?? "Penonton").trimmingCharacters(in: .whitespacesAndNewlines)
+            return TmdbUserReview(
+                author: author.isEmpty ? "Penonton" : author,
+                rating: row.author_details?.rating,
+                content: String(body.prefix(900)),
+                createdAt: row.created_at
+            )
+        }
+    }
+
     func fetchDiscoverByPlatform(_ platform: CinemaStreamingPlatform, kind: CinemaMediaType) async -> [CinemaRecommendationItem] {
         guard kind == .movie || kind == .tv else { return [] }
         let minVotes = String(platform.minDiscoverVotes)
@@ -1230,7 +1292,10 @@ actor TmdbService {
         if let hit = recommendationCache[cacheKey], hit.expiry > now {
             return hit.items
         }
-        var items = [URLQueryItem(name: "page", value: "1")]
+        var items: [URLQueryItem] = []
+        if !extraQueryItems.contains(where: { $0.name == "page" }) {
+            items.append(URLQueryItem(name: "page", value: "1"))
+        }
         items.append(contentsOf: extraQueryItems)
         guard let resp: TmdbRecommendationListResponse = await fetchOptional(
             path: path,

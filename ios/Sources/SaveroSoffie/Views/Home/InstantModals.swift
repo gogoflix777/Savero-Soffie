@@ -1074,7 +1074,18 @@ private struct LocketMonthCard: View {
     let onRewind: () -> Void
 
     private var theme: ThemeEngine { ThemeEngine.shared }
-    private let weekdays = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"]
+    private var weekdays: [String] {
+        AppStrings.isIndonesian
+            ? ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"]
+            : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    }
+
+    private static let monthYearFormatterEN: DateFormatter = {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US")
+        df.dateFormat = "MMMM yyyy"
+        return df
+    }()
 
     private var monthMeta: (daysInMonth: Int, leadingBlanks: Int, title: String) {
         let firstYMD = "\(monthKey)-01"
@@ -1085,7 +1096,10 @@ private struct LocketMonthCard: View {
         let days = cal.range(of: .day, in: .month, for: date)?.count ?? 30
         let weekdaySun1 = cal.component(.weekday, from: date) // 1=Sun..7=Sat
         let monFirstOffset = (weekdaySun1 + 5) % 7
-        return (days, monFirstOffset, JakartaDate.formatMonthYear(firstYMD))
+        let title = AppStrings.isIndonesian
+            ? JakartaDate.formatMonthYear(firstYMD)
+            : Self.monthYearFormatterEN.string(from: date).capitalized
+        return (days, monFirstOffset, title)
     }
 
     private var byDay: [Int: [DailyCheckin]] {
@@ -1110,8 +1124,10 @@ private struct LocketMonthCard: View {
                     Text(meta.title)
                         .font(.system(size: 18, weight: .bold))
                         .foregroundStyle(theme.ink)
-                    Text(bothDaysCount > 0 ? "\(items.count) foto · \(bothDaysCount) hari berdua" : "\(items.count) momen tersimpan")
-                        .font(.system(size: 11.5, weight: .medium))
+                    Text(bothDaysCount > 0
+                         ? AppStrings.t("\(items.count) foto · \(bothDaysCount) hari berdua", en: "\(items.count) photos · \(bothDaysCount) shared days")
+                         : AppStrings.t("\(items.count) momen tersimpan", en: "\(items.count) saved moments"))
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(theme.secondaryInk)
                 }
                 Spacer()
@@ -1282,7 +1298,7 @@ private struct LocketRewindOverlay: View {
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(.white)
                         Spacer()
-                        Button("Selesai") {
+                        Button(AppStrings.done) {
                             timer?.invalidate()
                             onFinish()
                         }
@@ -1380,35 +1396,30 @@ struct StreakInfoSheet: View {
                                 .fill(store.currentStreakTier.outerEnd.opacity(store.isTodayQualified ? 0.22 : 0.08))
                                 .frame(width: 108, height: 108)
                                 .blur(radius: 18)
-                            Image(systemName: "flame.fill")
-                                .font(.system(size: 54))
-                                .foregroundStyle(
-                                    store.isTodayQualified
-                                        ? LinearGradient(
-                                            colors: [store.currentStreakTier.outerStart, store.currentStreakTier.outerEnd],
-                                            startPoint: .top,
-                                            endPoint: .bottom
-                                        )
-                                        : LinearGradient(colors: [.gray, .secondary], startPoint: .top, endPoint: .bottom)
-                                )
+                            AnimatedStreakFlameView(
+                                tier: store.currentStreakTier,
+                                isLit: store.isTodayQualified,
+                                size: 58
+                            )
                         }
 
-                        Text("\(store.streakDays) Hari")
-                            .font(.system(size: 36, weight: .black, design: .rounded))
+                        Text(AppStrings.t("\(store.streakDays) Hari", en: store.streakDays == 1 ? "1 Day" : "\(store.streakDays) Days"))
+                            .font(.system(size: 36, weight: .black, design: .rounded).monospacedDigit())
                             .contentTransition(.numericText())
 
                         Text(
                             store.isTodayQualified
-                                ? "Streak hari ini menyala — \(store.currentStreakTier.name)"
-                                : "Lengkapi foto Instant & Hati 100% berdua hari ini"
+                                ? AppStrings.t("Streak hari ini menyala — \(store.currentStreakTier.name)", en: "Today's streak is lit — \(store.currentStreakTier.name)")
+                                : AppStrings.t("Lengkapi foto Instant & Hati 100% berdua hari ini", en: "Complete today's Instant photo & 100% Heart together")
                         )
                         .font(.caption)
                         .foregroundStyle(ThemeEngine.shared.secondaryInk)
                         .multilineTextAlignment(.center)
+                        .padding(.horizontal, 14)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)
-                    .appleContentCard(cornerRadius: 26)
+                    .appQuietCard(cornerRadius: 22)
 
                     // Restore Yesterday Streak Card (if available)
                     if store.isStreakRestoreAvailable {
@@ -1417,9 +1428,9 @@ struct StreakInfoSheet: View {
                                 .font(.title2)
                                 .foregroundStyle(SemanticPalette.warning)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Streak Kemarin Terlewat")
+                                Text(AppStrings.t("Streak Kemarin Terlewat", en: "Yesterday's Streak Missed"))
                                     .font(.subheadline.weight(.bold))
-                                Text("Pulihkan 1× setiap 7 hari agar nyala tidak putus.")
+                                Text(AppStrings.t("Pulihkan 1× setiap 7 hari agar nyala tidak putus.", en: "Restore once every 7 days to keep your flame alive."))
                                     .font(.caption2)
                                     .foregroundStyle(ThemeEngine.shared.secondaryInk)
                             }
@@ -1434,7 +1445,7 @@ struct StreakInfoSheet: View {
                                 if isRestoring {
                                     ProgressView().tint(.white)
                                 } else {
-                                    Text("Pulihkan")
+                                    Text(AppStrings.t("Pulihkan", en: "Restore"))
                                         .font(.caption.weight(.bold))
                                 }
                             }
@@ -1445,15 +1456,15 @@ struct StreakInfoSheet: View {
                             .disabled(isRestoring)
                         }
                         .padding(14)
-                        .background(SemanticPalette.warning.opacity(0.14), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .background(SemanticPalette.warning.opacity(0.14), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     }
 
                     // 6-Node Interactive Milestone Timeline
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Tingkat Api Streak")
+                        Text(AppStrings.t("Tingkat Api Streak", en: "Streak Flame Tiers"))
                             .font(.subheadline.weight(.bold))
 
-                        HStack(spacing: 8) {
+                        HStack(spacing: 6) {
                             ForEach(StreakTier.allTiers) { tier in
                                 let unlocked = store.streakDays >= tier.minDays
                                 let isSel = selectedLevel == tier.level
@@ -1464,25 +1475,27 @@ struct StreakInfoSheet: View {
                                     }
                                 } label: {
                                     VStack(spacing: 5) {
-                                        Image(systemName: unlocked ? "flame.fill" : "lock.fill")
-                                            .font(.system(size: 16))
-                                            .foregroundStyle(
-                                                unlocked
-                                                    ? AnyShapeStyle(LinearGradient(colors: [tier.outerStart, tier.outerEnd], startPoint: .top, endPoint: .bottom))
-                                                    : AnyShapeStyle(Color.secondary.opacity(0.5))
-                                            )
+                                        if unlocked {
+                                            AnimatedStreakFlameView(tier: tier, isLit: true, size: 17)
+                                        } else {
+                                            Image(systemName: "lock.fill")
+                                                .font(.callout)
+                                                .foregroundStyle(Color.secondary.opacity(0.5))
+                                        }
                                         Text("\(tier.minDays)d")
-                                            .font(.system(size: 10.5, weight: .bold).monospacedDigit())
+                                            .font(.caption2.weight(.bold).monospacedDigit())
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.8)
                                             .foregroundStyle(isSel ? ThemeEngine.shared.accent : ThemeEngine.shared.secondaryInk)
                                     }
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 10)
                                     .background(
                                         isSel ? ThemeEngine.shared.accent.opacity(0.12) : ThemeEngine.shared.surface2,
-                                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                                     )
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
                                             .strokeBorder(isSel ? ThemeEngine.shared.accent : .clear, lineWidth: 1.5)
                                     )
                                 }
@@ -1493,35 +1506,45 @@ struct StreakInfoSheet: View {
                         // Selected Tier Detail
                         let unlocked = store.streakDays >= selectedTier.minDays
                         VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(unlocked ? selectedTier.name : "Tingkat \(selectedTier.level): Rahasia Terkunci")
+                            HStack(spacing: 8) {
+                                Text(unlocked
+                                     ? selectedTier.name
+                                     : AppStrings.t("Tingkat \(selectedTier.level): Rahasia Terkunci", en: "Tier \(selectedTier.level): Locked"))
                                     .font(.subheadline.weight(.bold))
-                                Spacer()
-                                Text(unlocked ? "Terbuka" : "Syarat \(selectedTier.minDays) hari")
-                                    .font(.caption2.weight(.bold))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                                Spacer(minLength: 4)
+                                Text(unlocked
+                                     ? AppStrings.t("Terbuka", en: "Unlocked")
+                                     : AppStrings.t("Syarat \(selectedTier.minDays) hari", en: "\(selectedTier.minDays) days"))
+                                    .font(.caption2.weight(.bold).monospacedDigit())
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
                                     .foregroundStyle(unlocked ? .green : ThemeEngine.shared.secondaryInk)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
                                     .background((unlocked ? Color.green : Color.secondary).opacity(0.14), in: Capsule())
                             }
-                            Text(unlocked ? selectedTier.lore : "Terus jaga nyala api harian berdua untuk membuka bentuk api tingkat ini.")
+                            Text(unlocked
+                                 ? selectedTier.lore
+                                 : AppStrings.t("Terus jaga nyala api harian berdua untuk membuka bentuk api tingkat ini.", en: "Keep your daily flame alive together to unlock this streak tier."))
                                 .font(.caption)
                                 .foregroundStyle(ThemeEngine.shared.secondaryInk)
                         }
                         .padding(14)
-                        .background(ThemeEngine.shared.surface2, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .background(ThemeEngine.shared.surface2, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .padding(16)
-                    .appleContentCard(cornerRadius: 26)
+                    .appQuietCard(cornerRadius: 22)
                 }
                 .padding(18)
             }
             .background { AmbientLiquidBackdrop() }
-            .navigationTitle("Streak Cinta")
+            .navigationTitle(AppStrings.t("Streak Cinta", en: "Love Streak"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Selesai") { dismiss() }
+                    Button(AppStrings.done) { dismiss() }
                         .fontWeight(.semibold)
                 }
             }

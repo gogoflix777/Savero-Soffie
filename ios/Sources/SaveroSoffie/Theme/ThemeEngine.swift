@@ -389,6 +389,8 @@ final class ThemeEngine {
         ThemePreset(id: "warm-charcoal", name: "Charcoal", primary: RGBColor(20, 19, 18), accent: RGBColor(235, 92, 114), secondary: RGBColor(218, 162, 86)),
         ThemePreset(id: "ios-light", name: "Porcelain", primary: RGBColor(255, 255, 255), accent: RGBColor(0, 122, 255), secondary: RGBColor(88, 86, 214)),
         ThemePreset(id: "ios-dark", name: "Obsidian", primary: RGBColor(10, 10, 12), accent: RGBColor(10, 132, 255), secondary: RGBColor(94, 92, 230)),
+        ThemePreset(id: "netflix", name: "Netflix", primary: RGBColor(20, 20, 20), accent: RGBColor(229, 9, 20), secondary: RGBColor(184, 29, 36)),
+        ThemePreset(id: "spotify", name: "Spotify", primary: RGBColor(18, 18, 18), accent: RGBColor(29, 185, 84), secondary: RGBColor(30, 215, 96)),
         ThemePreset(id: "forest", name: "Pine", primary: RGBColor(16, 26, 22), accent: RGBColor(52, 199, 112), secondary: RGBColor(198, 154, 78)),
         ThemePreset(id: "sand", name: "Sandstone", primary: RGBColor(244, 239, 230), accent: RGBColor(208, 92, 72), secondary: RGBColor(74, 138, 118))
     ]

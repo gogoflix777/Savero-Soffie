@@ -1085,14 +1085,15 @@ extension ChatThreadView {
             ? (card.actionLabel ?? AppStrings.t("Gabung Nonton", en: "Join Watch"))
             : AppStrings.t("Gabung Nonton", en: "Join Watch")
 
-        return VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: 10) {
+            // Compact Header Row: Watch Together + Provider + Time
             HStack(spacing: 6) {
                 Image(systemName: "play.tv.fill")
-                    .font(.system(size: 11.5, weight: .bold))
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(theme.accent)
 
                 Text(card.kickerLeft.isEmpty ? AppStrings.t("Nonton Bareng", en: "Watch Together") : card.kickerLeft)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(theme.secondaryInk)
                     .lineLimit(1)
 
@@ -1100,68 +1101,56 @@ extension ChatThreadView {
 
                 if let providerLabel, !providerLabel.isEmpty {
                     Text(providerLabel)
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(theme.accent)
-                        .padding(.horizontal, 7.5)
-                        .padding(.vertical, 2.5)
-                        .background(theme.accent.opacity(0.12), in: Capsule())
                         .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
                 }
 
                 Text(Self.timeString(sourceMessage.createdDate))
-                    .font(.system(size: 10.5).monospacedDigit())
+                    .font(.caption2.monospacedDigit())
                     .foregroundStyle(theme.mutedInk)
             }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 10)
 
-            Rectangle().fill(theme.separator.opacity(0.65)).frame(height: 0.5)
-
-            HStack(alignment: .top, spacing: 11) {
+            // Sleek Horizontal Media Body (Compact Poster + Metadata)
+            HStack(alignment: .top, spacing: 12) {
                 watchTogetherPosterView(url: parsed.resolvedPosterURL)
 
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(card.title)
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(theme.ink)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
 
-                    HStack(spacing: 5) {
+                    HStack(spacing: 6) {
                         Text(episodeBadge)
-                            .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                            .font(.caption2.weight(.semibold).monospacedDigit())
                             .foregroundStyle(theme.ink)
                             .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
+                            .padding(.vertical, 2)
                             .background(theme.surface2, in: Capsule())
 
-                        if let cap = parsed.provider?.capability {
-                            Text(cap.label)
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(cap == .twoWayLiveSync ? SemanticPalette.callActiveGreen : theme.secondaryInk)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
-                                .background(
-                                    (cap == .twoWayLiveSync ? SemanticPalette.callActiveGreen.opacity(0.14) : theme.surface2),
-                                    in: Capsule()
-                                )
+                        if let cap = parsed.provider?.capability, cap == .twoWayLiveSync {
+                            HStack(spacing: 3) {
+                                Circle()
+                                    .fill(SemanticPalette.callActiveGreen)
+                                    .frame(width: 5, height: 5)
+                                Text(cap.label)
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(SemanticPalette.callActiveGreen)
+                            }
                         }
                     }
 
                     if !card.subtitle.isEmpty {
                         Text(card.subtitle)
-                            .font(.system(size: 12))
+                            .font(.caption)
                             .foregroundStyle(theme.secondaryInk)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
+                            .lineLimit(1)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 13)
-            .padding(.top, 11)
-            .padding(.bottom, 12)
 
             Button {
                 Haptics.tap()
@@ -1171,60 +1160,55 @@ extension ChatThreadView {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "play.fill")
-                        .font(.system(size: 11.5, weight: .bold))
+                        .font(.caption.weight(.bold))
                     Text(joinTitle)
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                 }
                 .foregroundStyle(theme.accentInk)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .background(theme.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .frame(height: 36)
+                .background(theme.accent, in: RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
                 .contentShape(Rectangle())
             }
             .buttonStyle(GelatinousPressStyle(scale: 0.96))
-            .padding(.horizontal, 12)
-            .padding(.bottom, 12)
         }
-        .frame(width: 286, alignment: .leading)
-        .background(theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(theme.separator.opacity(0.65), lineWidth: 0.6)
-        )
+        .padding(AppSpacing.md)
+        .frame(width: 280, alignment: .leading)
+        .appQuietCard(cornerRadius: AppRadius.card)
     }
 
     @ViewBuilder
     private func watchTogetherPosterView(url: URL?) -> some View {
         if let url {
-            CachedRemoteImage(url: url, maxPixelSize: 220) { img in
+            CachedRemoteImage(url: url, maxPixelSize: 200) { img in
                 img.resizable().scaledToFill()
             } placeholder: {
                 ZStack {
                     theme.surface2
                     Image(systemName: "film")
-                        .font(.system(size: 16, weight: .medium))
+                        .font(.subheadline)
                         .foregroundStyle(theme.mutedInk)
                 }
             }
-            .frame(width: 56, height: 84)
+            .frame(width: 50, height: 74)
             .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(theme.separator.opacity(0.55), lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(theme.separator.opacity(0.5), lineWidth: 0.5)
             )
         } else {
             ZStack {
                 theme.surface2
                 Image(systemName: "film.stack")
-                    .font(.system(size: 18, weight: .medium))
+                    .font(.subheadline)
                     .foregroundStyle(theme.mutedInk)
             }
-            .frame(width: 56, height: 84)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .frame(width: 50, height: 74)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(theme.separator.opacity(0.55), lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(theme.separator.opacity(0.5), lineWidth: 0.5)
             )
         }
     }
@@ -1394,207 +1378,149 @@ extension ChatThreadView {
             season: 1, episode: 1, animeAudio: mediaType == .anime ? .sub : nil
         )
         let hasPlayableId = (tmdbId ?? 0) > 0 || (malId ?? 0) > 0
-        let subMetaParts: [String] = [
-            year.map { "\($0)" },
-            duration.flatMap { $0.isEmpty ? nil : $0 }
-        ].compactMap { $0 }
-        let heroSubtitle = subMetaParts.isEmpty ? card.subtitle : subMetaParts.joined(separator: " · ")
+        let thumbURL = posterURL ?? heroURL
+        let metaLine: String = {
+            var parts: [String] = [mediaType.label]
+            if let year { parts.append("\(year)") }
+            if let duration, !duration.isEmpty { parts.append(duration) }
+            return parts.joined(separator: " · ")
+        }()
 
-        return VStack(alignment: .leading, spacing: 0) {
-            // 16:9 Full-Bleed Cinema Backdrop + Floating Mini Poster Inset
-            ZStack(alignment: .bottomLeading) {
-                CachedRemoteImage(url: heroURL, maxPixelSize: 560) { $0.resizable().scaledToFill() } placeholder: {
-                    theme.surface2.overlay(Image(systemName: mediaType == .tv ? "tv" : "film").font(.system(size: 22)).foregroundStyle(theme.mutedInk))
+        // Compact Apple TV / iMessage Media Card (Reclaims ~50% vertical chat height vs old tall banner!)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                Button {
+                    Haptics.tap()
+                    store.pendingSharedCinemaDetail = target
+                } label: {
+                    CachedRemoteImage(url: thumbURL, maxPixelSize: 240) { $0.resizable().scaledToFill() } placeholder: {
+                        theme.surface2.overlay(
+                            Image(systemName: mediaType == .tv ? "tv" : "film")
+                                .font(.body)
+                                .foregroundStyle(theme.mutedInk)
+                        )
+                    }
+                    .frame(width: 64, height: 96)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(theme.separator.opacity(0.55), lineWidth: 0.5)
+                    )
                 }
-                .frame(width: 292, height: 158)
-                .contentShape(Rectangle())
-                .clipped()
+                .buttonStyle(.plain)
 
-                LinearGradient(
-                    stops: [
-                        .init(color: Color.black.opacity(0.32), location: 0.0),
-                        .init(color: Color.black.opacity(0.08), location: 0.36),
-                        .init(color: Color.black.opacity(0.86), location: 1.0)
-                    ],
-                    startPoint: .top, endPoint: .bottom
-                )
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .top, spacing: 4) {
+                        Text(card.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.ink)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
 
-                // Top Frosted Pills (Media Type + Rating)
-                VStack {
-                    HStack(spacing: 6) {
-                        Text(mediaType.label)
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 8).frame(height: 22)
-                            .background(Color.black.opacity(0.54), in: Capsule())
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.5))
-
-                        Spacer(minLength: 4)
-
-                        if let rating, rating > 0 {
-                            HStack(spacing: 3) {
-                                Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(SemanticPalette.gold(isLight: false))
-                                Text(String(format: "%.1f", rating))
-                                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                                    .foregroundStyle(.white)
-                            }
-                            .padding(.horizontal, 8).frame(height: 22)
-                            .background(Color.black.opacity(0.54), in: Capsule())
-                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.5))
-                        }
+                        Spacer(minLength: 2)
 
                         slashCardDismissButton(for: sourceMessage)
                     }
-                    .padding(10)
-                    Spacer()
-                }
 
-                // Bottom-Left Mini 2:3 Poster Inset + Title Overlay
-                HStack(alignment: .bottom, spacing: 10) {
-                    if let posterURL {
-                        CachedRemoteImage(url: posterURL, maxPixelSize: 180) { $0.resizable().scaledToFill() } placeholder: {
-                            theme.surface2
-                        }
-                        .frame(width: 44, height: 64)
-                        .contentShape(Rectangle())
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.28), lineWidth: 0.7))
-                        .shadow(color: Color.black.opacity(0.45), radius: 5, y: 2)
-                    }
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(card.title)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
-                            .shadow(color: Color.black.opacity(0.65), radius: 3, y: 1)
-
-                        Text(heroSubtitle)
-                            .font(.system(size: 11.5).monospacedDigit())
-                            .foregroundStyle(Color.white.opacity(0.84))
+                    HStack(spacing: 5) {
+                        Text(metaLine)
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(theme.secondaryInk)
                             .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 10)
-            }
-            .frame(width: 292, height: 158)
-            .contentShape(Rectangle())
-            .clipped()
-            .onTapGesture {
-                Haptics.tap()
-                store.pendingSharedCinemaDetail = target
-            }
 
-            // Body: Glowing SVG Platforms + Studio + 2-Line Synopsis + Timestamp
-            VStack(alignment: .leading, spacing: 8) {
-                if !platforms.isEmpty || (studio?.isEmpty == false) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
+                        if let rating, rating > 0 {
+                            HStack(spacing: 2) {
+                                Image(systemName: "star.fill")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(SemanticPalette.gold(isLight: theme.isLight))
+                                Text(String(format: "%.1f", rating))
+                                    .font(.caption2.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(theme.ink)
+                            }
+                        }
+                    }
+
+                    if !platforms.isEmpty {
+                        HStack(spacing: 5) {
                             ForEach(platforms.prefix(2)) { platform in
                                 CinemaPlatformBadgeChip(platform: platform, compact: true)
                             }
-                            if let studio, !studio.isEmpty {
-                                Text(studio)
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(theme.secondaryInk)
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 8).frame(height: 24)
-                                    .background(theme.surface2, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(theme.separator.opacity(0.5), lineWidth: 0.5))
-                            }
                         }
+                    }
+
+                    if let overview, !overview.isEmpty {
+                        Text(overview)
+                            .font(.caption)
+                            .foregroundStyle(theme.mutedInk)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
                     }
                 }
-
-                if let overview, !overview.isEmpty {
-                    Text(overview)
-                        .font(.system(size: 12))
-                        .foregroundStyle(theme.secondaryInk)
-                        .lineSpacing(2.5)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                }
-
-                HStack {
-                    Text(card.kickerLeft)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(theme.mutedInk)
-                    Spacer()
-                    Text(Self.timeString(sourceMessage.createdDate))
-                        .font(.system(size: 10.5).monospacedDigit())
-                        .foregroundStyle(theme.mutedInk)
-                }
-
-                // 3 Compact Native Actions (Putar · Bareng · Detail)
-                HStack(spacing: 7) {
-                    Button {
-                        Haptics.tap()
-                        dismissKeyboard()
-                        activeTray = .none
-                        if hasPlayableId {
-                            CinemaWatchStore.shared.playSolo(playbackItem)
-                        } else {
-                            store.pendingSharedCinemaDetail = target
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "play.fill").font(.system(size: 10.5, weight: .medium))
-                            Text(AppStrings.t("Putar", en: "Play")).font(.system(size: 12.5, weight: .semibold))
-                        }
-                        .foregroundStyle(theme.accentInk)
-                        .frame(maxWidth: .infinity).frame(height: 34)
-                        .background(theme.accent, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    }
-                    .buttonStyle(GelatinousPressStyle(scale: 0.96))
-
-                    Button {
-                        Haptics.tap()
-                        dismissKeyboard()
-                        activeTray = .none
-                        if hasPlayableId {
-                            let inCall = CinemaWatchStore.shared.isPartnerCallActive
-                            CinemaWatchStore.shared.startWatchTogether(playbackItem, fromActiveCall: inCall, sendChatInvite: !inCall)
-                        } else {
-                            store.pendingSharedCinemaDetail = target
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "person.2").font(.system(size: 11, weight: .medium))
-                            Text(AppStrings.t("Bareng", en: "Together")).font(.system(size: 12, weight: .medium))
-                        }
-                        .foregroundStyle(theme.ink)
-                        .frame(maxWidth: .infinity).frame(height: 34)
-                        .background(theme.surface2, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(theme.separator.opacity(0.6), lineWidth: 0.5))
-                    }
-                    .buttonStyle(GelatinousPressStyle(scale: 0.96))
-
-                    Button {
-                        Haptics.tap()
-                        dismissKeyboard()
-                        activeTray = .none
-                        store.pendingSharedCinemaDetail = target
-                    } label: {
-                        Image(systemName: "info.circle")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(theme.secondaryInk)
-                            .frame(width: 36, height: 34)
-                            .background(theme.surface2, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(theme.separator.opacity(0.6), lineWidth: 0.5))
-                    }
-                    .buttonStyle(GelatinousPressStyle(scale: 0.94))
-                    .accessibilityLabel(AppStrings.t("Lihat Detail", en: "View Details"))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    Haptics.tap()
+                    store.pendingSharedCinemaDetail = target
                 }
             }
-            .padding(12)
+
+            HStack(spacing: 8) {
+                Button {
+                    Haptics.tap()
+                    dismissKeyboard()
+                    activeTray = .none
+                    if hasPlayableId {
+                        CinemaWatchStore.shared.playSolo(playbackItem)
+                    } else {
+                        store.pendingSharedCinemaDetail = target
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "play.fill").font(.caption2.weight(.bold))
+                        Text(AppStrings.t("Putar", en: "Play")).font(.footnote.weight(.semibold))
+                    }
+                    .foregroundStyle(theme.accentInk)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 36)
+                    .background(theme.accent, in: RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
+                }
+                .buttonStyle(GelatinousPressStyle(scale: 0.96))
+
+                Button {
+                    Haptics.tap()
+                    dismissKeyboard()
+                    activeTray = .none
+                    if hasPlayableId {
+                        let inCall = CinemaWatchStore.shared.isPartnerCallActive
+                        CinemaWatchStore.shared.startWatchTogether(playbackItem, fromActiveCall: inCall, sendChatInvite: !inCall)
+                    } else {
+                        store.pendingSharedCinemaDetail = target
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "person.2").font(.caption.weight(.medium))
+                        Text(AppStrings.t("Bareng", en: "Together")).font(.footnote.weight(.medium))
+                    }
+                    .foregroundStyle(theme.ink)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 36)
+                    .background(theme.surface2, in: RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: AppRadius.control, style: .continuous)
+                            .strokeBorder(theme.separator.opacity(0.6), lineWidth: 0.5)
+                    )
+                }
+                .buttonStyle(GelatinousPressStyle(scale: 0.96))
+
+                Text(Self.timeString(sourceMessage.createdDate))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(theme.mutedInk)
+            }
         }
-        .frame(width: 292, alignment: .leading)
-        .background(theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(theme.separator.opacity(0.65), lineWidth: 0.6))
-        .shadow(color: .black.opacity(theme.isLight ? 0.06 : 0.22), radius: 8, y: 2)
+        .padding(AppSpacing.md)
+        .frame(width: 284, alignment: .leading)
+        .appQuietCard(cornerRadius: AppRadius.card)
     }
 
     private func resolvedCinemaMovies(from card: ChatRichCard) -> [CinemaCardMovie] {
@@ -1818,8 +1744,23 @@ extension ChatThreadView {
                         }
 
                         if !movie.details.isEmpty {
-                            Text(movie.details)
-                                .font(.system(size: 11.5).monospacedDigit())
+                            let cleanDetails: String = {
+                                let segments = movie.details
+                                    .components(separatedBy: " · ")
+                                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                                    .filter { !$0.isEmpty }
+                                var seen: Set<String> = []
+                                var unique: [String] = []
+                                for seg in segments {
+                                    let key = seg.lowercased()
+                                    if seen.insert(key).inserted {
+                                        unique.append(seg)
+                                    }
+                                }
+                                return unique.joined(separator: " · ")
+                            }()
+                            Text(cleanDetails)
+                                .font(.caption.monospacedDigit())
                                 .foregroundStyle(theme.secondaryInk)
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
@@ -1877,20 +1818,22 @@ extension ChatThreadView {
             }
 
         return VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Image(systemName: "sun.horizon.fill")
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.caption.weight(.bold))
                         .foregroundStyle(SemanticPalette.warning)
-                    Text(card.kickerLeft)
-                        .font(.system(size: 11, weight: .semibold))
+                    Text(AppStrings.t("Briefing Pagi", en: "Morning Briefing"))
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(theme.secondaryInk)
                         .lineLimit(1)
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 6)
                     if let right = card.kickerRight, !right.isEmpty {
                         Text(right)
-                            .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                            .font(.caption2.weight(.semibold).monospacedDigit())
                             .foregroundStyle(theme.accent)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(theme.accent.opacity(0.12), in: Capsule())
@@ -1898,8 +1841,21 @@ extension ChatThreadView {
                 }
 
                 Text(card.title)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if !card.kickerLeft.isEmpty && !card.kickerLeft.localizedCaseInsensitiveContains("briefing pagi") {
+                    Text(card.kickerLeft)
+                        .font(.caption2)
+                        .foregroundStyle(theme.mutedInk)
+                        .lineLimit(1)
+                } else if let dateSuffix = card.kickerLeft.components(separatedBy: "·").dropFirst().first?.trimmingCharacters(in: .whitespaces), !dateSuffix.isEmpty {
+                    Text(dateSuffix)
+                        .font(.caption2)
+                        .foregroundStyle(theme.mutedInk)
+                        .lineLimit(1)
+                }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
@@ -1954,6 +1910,8 @@ extension ChatThreadView {
         case "CUACA": return "cloud.sun.fill"
         case "SHIFT": return "stethoscope"
         case "AGENDA": return "calendar.badge.clock"
+        case "KAFE": return "cup.and.saucer.fill"
+        case "PROMO": return "tag.fill"
         default: return "sparkles"
         }
     }
@@ -1963,6 +1921,8 @@ extension ChatThreadView {
         case "CUACA": return SemanticPalette.info
         case "SHIFT": return theme.accent
         case "AGENDA": return SemanticPalette.warning
+        case "KAFE": return SemanticPalette.warning
+        case "PROMO": return SemanticPalette.success
         default: return SemanticPalette.success
         }
     }
@@ -1972,6 +1932,8 @@ extension ChatThreadView {
         case "CUACA": return AppStrings.t("Cuaca Hari Ini", en: "Today's Weather")
         case "SHIFT": return AppStrings.t("Shift Soffie", en: "Soffie's Shift")
         case "AGENDA": return AppStrings.t("Agenda & Pengingat", en: "Agenda & Reminders")
+        case "KAFE": return AppStrings.t("Rekomendasi Kafe", en: "Cafe Pick Today")
+        case "PROMO": return AppStrings.t("Promo & Diskon", en: "Today's Deal")
         default: return AppStrings.t("Catatan Mimo", en: "Mimo's Note")
         }
     }

@@ -60,14 +60,15 @@ enum EmbedProviderRegistry {
     static let allowedMainFrameHosts: Set<String> = {
         var hosts: Set<String> = [
             "player.vidfast.vc", "vidfast.vc", "vidfast.pro",
-            "vidsrc.mov", "www.vidsrc.mov",
+            "vidsrc.mov", "www.vidsrc.mov", "keepfast.st", "www.keepfast.st",
             "vidlink.pro", "www.vidlink.pro",
-            "vidcore.io", "www.vidcore.io", "vidcore.net", "www.vidcore.net",
-            "embedwave.cc", "www.embedwave.cc",
-            "vidsrc.me", "www.vidsrc.me",
+            "vidcore.to", "www.vidcore.to", "vidcore.io", "www.vidcore.io", "vidcore.net", "www.vidcore.net",
+            "embedwave.cc", "www.embedwave.cc", "nxsha.app", "web.nxsha.app",
+            "vidsrc.me", "www.vidsrc.me", "vidsrc.buzz", "www.vidsrc.buzz",
             "multiembed.mov", "www.multiembed.mov",
             "streamingnow.mov", "www.streamingnow.mov",
-            "www.2embed.cc", "2embed.cc"
+            "www.2embed.cc", "2embed.cc",
+            "cloudnestra.com", "stellarconductornexus.com"
         ]
         for mirror in vidSrcShHosts {
             hosts.insert(mirror)
@@ -78,11 +79,11 @@ enum EmbedProviderRegistry {
 
     private static let allowedRootDomains: [String] = [
         "vidfast.vc", "vidfast.pro",
-        "vidsrc.mov", "vidlink.pro",
-        "vidcore.io", "vidcore.net",
-        "embedwave.cc", "vidsrc.me",
+        "vidsrc.mov", "keepfast.st", "vidlink.pro",
+        "vidcore.to", "vidcore.io", "vidcore.net",
+        "embedwave.cc", "nxsha.app", "vidsrc.me", "vidsrc.buzz",
         "multiembed.mov", "streamingnow.mov",
-        "2embed.cc"
+        "2embed.cc", "cloudnestra.com", "stellarconductornexus.com"
     ] + vidSrcShHosts
 
     static func isAllowedMainFrameHost(_ host: String?) -> Bool {
@@ -190,7 +191,7 @@ enum EmbedProviderRegistry {
             ]
             if let startSec { q.append(URLQueryItem(name: "startAt", value: String(startSec))) }
             if isEpisodic { q.append(URLQueryItem(name: "nextButton", value: "true")) }
-            return makeURL(host: "vidcore.io", path: isEpisodic ? "/tv/\(id)/\(s)/\(e)" : "/movie/\(id)", query: q)
+            return makeURL(host: "vidcore.to", path: isEpisodic ? "/tv/\(id)/\(s)/\(e)" : "/movie/\(id)", query: q)
 
         case .embedwave:
             guard let tmdb = positiveTmdb(item) else { return nil }

@@ -31,6 +31,7 @@ struct MessagesInboxView: View {
     let onOpenSettings: () -> Void
 
     @State private var activeSheet: InboxActiveSheet?
+    @State private var pendingClearThread: ChatThreadKind?
 
     private var theme: ThemeEngine { ThemeEngine.shared }
 
@@ -68,110 +69,24 @@ struct MessagesInboxView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    // Unified Tab Header: Left 26pt Semibold Title | Right 36pt Glass Action Pills
-                    HStack(spacing: 8) {
+                    // Clean Single-Row Tab Header (Apple HIG: 44x44pt Chrome Target, Zero Duplicate Theme/Settings/Music Icons)
+                    HStack(spacing: AppSpacing.sm) {
                         Text(AppStrings.tabMessages)
-                            .font(.system(size: 26, weight: .semibold))
-                            .tracking(-0.35)
+                            .font(AppType.screenTitle)
+                            .tracking(-0.3)
                             .foregroundStyle(theme.ink)
 
                         Spacer()
 
-                        // 1-Tap Small Phone Icon -> Recent Calls History (Semua | Tak Terjawab)
-                        Button {
-                            Haptics.tap()
+                        AppIconChromeButton(
+                            systemName: "phone",
+                            accessibilityLabel: AppStrings.t("Riwayat Panggilan", en: "Call History")
+                        ) {
                             activeSheet = .callHistory
-                        } label: {
-                            Image(systemName: "phone")
-                                .font(.system(size: 14.5, weight: .medium))
-                                .foregroundStyle(theme.ink)
-                                .frame(width: 36, height: 36)
-                                .liquidGlassPill(interactive: true)
                         }
-                        .buttonStyle(GelatinousPressStyle(scale: 0.94))
-                        .accessibilityLabel(AppStrings.t("Riwayat Panggilan", en: "Call History"))
-
-                        // 1-Tap Spinning Mini-Vinyl Music Shortcut (Pauses automatically when tab is hidden!)
-                        let musicEngine = MusicPlayerEngine.shared
-                        Button {
-                            Haptics.tap()
-                            if musicEngine.isPlaying && musicEngine.hasActiveTrack {
-                                musicEngine.isFullPlayerPresented = true
-                            } else {
-                                withAnimation(GraviMotion.ui) {
-                                    store.openMusicTab()
-                                }
-                            }
-                        } label: {
-                            ZStack(alignment: .topTrailing) {
-                                TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !(musicEngine.isPlaying && isTimelineActive))) { timeline in
-                                    let spin = musicEngine.isPlaying
-                                        ? timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 6.0) * 60.0
-                                        : 0.0
-                                    ZStack {
-                                        if let track = musicEngine.currentTrack, let u = track.resolvedArtworkURL {
-                                            CachedRemoteImage(url: u, maxPixelSize: 96) { img in
-                                                img.resizable().scaledToFill()
-                                            } placeholder: {
-                                                Image(systemName: "music.note")
-                                                    .font(.system(size: 14, weight: .medium))
-                                                    .foregroundStyle(theme.ink)
-                                            }
-                                            .frame(width: 24, height: 24)
-                                            .clipShape(Circle())
-                                            .overlay(Circle().strokeBorder(Color.black.opacity(0.45), lineWidth: 2))
-                                            .overlay(Circle().fill(theme.canvas).frame(width: 5, height: 5))
-                                            .rotationEffect(.degrees(spin))
-                                        } else {
-                                            Image(systemName: "music.note")
-                                                .font(.system(size: 15, weight: .medium))
-                                                .foregroundStyle(theme.ink)
-                                        }
-                                    }
-                                    .frame(width: 36, height: 36)
-                                    .liquidGlassPill(interactive: true)
-                                }
-
-                                if musicEngine.isPlaying || musicEngine.isJamActive {
-                                    Circle()
-                                        .fill(musicEngine.isJamActive ? SemanticPalette.success : ThemeEngine.shared.accent)
-                                        .frame(width: 8, height: 8)
-                                        .overlay(Circle().strokeBorder(theme.canvas, lineWidth: 1.5))
-                                        .offset(x: 1, y: -1)
-                                }
-                            }
-                        }
-                        .buttonStyle(GelatinousPressStyle(scale: 0.94))
-                        .accessibilityLabel(AppStrings.t("Musik Kita", en: "Our Music"))
-
-                        Button {
-                            Haptics.tap()
-                            onOpenTheme()
-                        } label: {
-                            Image(systemName: "paintpalette")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(theme.ink)
-                                .frame(width: 36, height: 36)
-                                .liquidGlassPill(interactive: true)
-                        }
-                        .buttonStyle(GelatinousPressStyle(scale: 0.94))
-                        .accessibilityLabel(AppStrings.theme)
-
-                        Button {
-                            Haptics.tap()
-                            onOpenSettings()
-                        } label: {
-                            Image(systemName: "gearshape")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(theme.ink)
-                                .frame(width: 36, height: 36)
-                                .liquidGlassPill(interactive: true)
-                        }
-                        .buttonStyle(GelatinousPressStyle(scale: 0.94))
-                        .accessibilityLabel(AppStrings.t("Pengaturan", en: "Settings"))
                     }
-                    .padding(.top, 8)
-                    .padding(.bottom, 12)
+                    .padding(.top, AppSpacing.xs)
+                    .padding(.bottom, AppSpacing.md)
 
                     // 3-Avatar Instagram-Style Top Row: [My Chibi] | [Mimo Center] | [Partner Chibi]
                     HStack(alignment: .top, spacing: 12) {
@@ -225,27 +140,46 @@ struct MessagesInboxView: View {
                         .padding(.bottom, 12)
                     }
 
-                    // Clear Visual Separation: Section Header + Grouped Conversation Card
+                    // Clear Visual Separation: Section Header + Apple Inset-Grouped Conversations (Swipe Left -> Guarded Clear!)
                     Text(AppStrings.t("Percakapan", en: "Conversations"))
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(theme.secondaryInk)
                         .padding(.leading, 4)
                         .padding(.top, 4)
                         .padding(.bottom, 8)
 
                     VStack(spacing: 0) {
-                        partnerConversationRow
+                        SwipeToDeleteContainer(
+                            cornerRadius: 0,
+                            deleteLabel: AppStrings.t("Hapus", en: "Clear"),
+                            allowFullSwipeImmediate: false,
+                            onDeleteAction: {
+                                pendingClearThread = .partner
+                            }
+                        ) {
+                            partnerConversationRow
+                                .background(theme.surface)
+                        }
+
                         conversationDivider
-                            .padding(.leading, 76)
-                        mimoConversationRow
+                            .padding(.leading, 78)
+
+                        SwipeToDeleteContainer(
+                            cornerRadius: 0,
+                            deleteLabel: AppStrings.t("Hapus", en: "Clear"),
+                            allowFullSwipeImmediate: false,
+                            onDeleteAction: {
+                                pendingClearThread = .mimo
+                            }
+                        ) {
+                            mimoConversationRow
+                                .background(theme.surface)
+                        }
                     }
-                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(theme.separator.opacity(0.60), lineWidth: 0.6)
-                    )
+                    .clipShape(RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous))
+                    .appQuietCard(cornerRadius: AppRadius.card)
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, AppSpacing.screenHorizontal)
                 .tabContentBottomInset()
             }
             .scrollIndicators(.hidden)
@@ -253,6 +187,32 @@ struct MessagesInboxView: View {
             .refreshable {
                 await store.refreshMimoOSData()
             }
+        }
+        .confirmationDialog(
+            pendingClearThread == .mimo
+                ? AppStrings.t("Hapus riwayat chat Mimo?", en: "Clear Mimo chat history?")
+                : AppStrings.t("Hapus riwayat chat \(store.partnerDisplayName)?", en: "Clear \(store.partnerDisplayName) chat history?"),
+            isPresented: Binding(
+                get: { pendingClearThread != nil },
+                set: { if !$0 { pendingClearThread = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let thread = pendingClearThread {
+                Button(AppStrings.t("Hapus Riwayat Chat", en: "Clear Chat History"), role: .destructive) {
+                    pendingClearThread = nil
+                    Task { await store.chat.clearThreadForMe(thread) }
+                }
+            }
+            Button(AppStrings.cancel, role: .cancel) {
+                pendingClearThread = nil
+            }
+        } message: {
+            Text(
+                pendingClearThread == .mimo
+                    ? AppStrings.t("Seluruh pesan di chat Mimo akan dihapus dari tampilanmu.", en: "All messages in your Mimo chat will be removed from your view.")
+                    : AppStrings.t("Seluruh pesan di chat ini akan dihapus dari tampilanmu saja. Pasangan masih bisa melihat riwayatnya.", en: "All messages in this chat will be removed for you only. Your partner will still keep their copy.")
+            )
         }
         .sheet(item: $activeSheet) { sheet in
             Group {
@@ -416,37 +376,42 @@ struct MessagesInboxView: View {
             VStack(spacing: 6) {
                 ZStack(alignment: .bottom) {
                     Circle()
-                        .fill(theme.surface)
-                        .frame(width: 78, height: 78)
+                        .fill(theme.surface2)
+                        .frame(width: 76, height: 76)
                         .overlay {
-                            MimoBlobView(mode: .mini, size: 60)
+                            MimoBlobView(mode: .mini, size: 62)
                         }
                         .overlay(
                             Circle().strokeBorder(
-                                store.isDreaming ? theme.accent.opacity(0.8) : theme.separator.opacity(0.55),
-                                lineWidth: store.isDreaming ? 1.8 : 0.8
+                                store.isDreaming ? theme.accent.opacity(0.85) : theme.accent.opacity(0.28),
+                                lineWidth: store.isDreaming ? 1.8 : 1.0
                             )
                         )
 
-                    Text(store.isDreaming ? AppStrings.t("Mimpi...", en: "Dreaming...") : AppStrings.active)
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(store.isDreaming ? theme.accent : theme.secondaryInk)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2.5)
-                        .background(theme.canvas, in: Capsule())
-                        .overlay(Capsule().strokeBorder(theme.separator, lineWidth: 0.5))
-                        .offset(y: 4)
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(store.isDreaming ? theme.accent : SemanticPalette.success)
+                            .frame(width: 5.5, height: 5.5)
+                        Text(store.isDreaming ? AppStrings.t("Mimpi", en: "Dreaming") : AppStrings.active)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(store.isDreaming ? theme.accent : theme.secondaryInk)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2.5)
+                    .background(theme.canvas, in: Capsule())
+                    .overlay(Capsule().strokeBorder(theme.separator.opacity(0.8), lineWidth: 0.5))
+                    .offset(y: 4)
                 }
                 .padding(.top, 26)
 
                 VStack(spacing: 2) {
                     Text("Mimo")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(theme.ink)
                         .lineLimit(1)
 
                     Text(AppStrings.t("Asisten AI", en: "AI Assistant"))
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(theme.mutedInk)
                         .lineLimit(1)
                 }
@@ -629,18 +594,18 @@ struct MessagesInboxView: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(theme.mutedInk)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
             .background(
                 store.isCoupleNearbyNow
-                    ? theme.accent.opacity(theme.isLight ? 0.10 : 0.18)
+                    ? theme.accent.opacity(theme.isLight ? 0.10 : 0.16)
                     : theme.surface,
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                in: RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(
-                    store.isCoupleNearbyNow ? ThemeEngine.shared.accent.opacity(0.36) : theme.separator.opacity(0.65),
-                    lineWidth: 0.6
+                RoundedRectangle(cornerRadius: AppRadius.card, style: .continuous).strokeBorder(
+                    store.isCoupleNearbyNow ? ThemeEngine.shared.accent.opacity(0.32) : theme.separator.opacity(0.60),
+                    lineWidth: 0.5
                 )
             )
         }
@@ -725,8 +690,8 @@ struct MessagesInboxView: View {
         } label: {
             HStack(spacing: 12) {
                 Circle()
-                    .fill(theme.surface)
-                    .frame(width: 50, height: 50)
+                    .fill(theme.surface2)
+                    .frame(width: 52, height: 52)
                     .overlay {
                         AnimatedChibiView(
                             profile: store.activeProfile.partner,
@@ -737,24 +702,32 @@ struct MessagesInboxView: View {
                     }
 
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack {
+                    HStack(spacing: 6) {
                         Text(store.partnerDisplayName)
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(theme.ink)
                             .lineLimit(1)
+                        if store.streakDays > 0 {
+                            StreakFlameBadgePill(
+                                days: store.streakDays,
+                                tier: store.currentStreakTier,
+                                isLit: store.isTodayQualified,
+                                compact: true
+                            )
+                        }
                         Spacer()
                         if !lastPartnerTime.isEmpty {
                             Text(lastPartnerTime)
-                                .font(.system(size: 12.5).monospacedDigit())
+                                .font(.caption.monospacedDigit())
                                 .foregroundStyle(theme.mutedInk)
                         }
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.caption2.weight(.semibold))
                             .foregroundStyle(theme.mutedInk.opacity(0.7))
                     }
 
                     Text(lastPartnerPreview)
-                        .font(.system(size: 14))
+                        .font(.footnote)
                         .foregroundStyle(theme.secondaryInk)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
@@ -774,8 +747,8 @@ struct MessagesInboxView: View {
         } label: {
             HStack(spacing: 12) {
                 Circle()
-                    .fill(theme.canvas.opacity(0.75))
-                    .frame(width: 50, height: 50)
+                    .fill(theme.surface2)
+                    .frame(width: 52, height: 52)
                     .overlay {
                         MimoBlobView(mode: .mini, size: 42)
                     }
@@ -783,10 +756,10 @@ struct MessagesInboxView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text("Mimo")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(theme.ink)
                         Text(AppStrings.t("Asisten", en: "Assistant"))
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.caption2.weight(.medium))
                             .foregroundStyle(theme.accent)
                             .padding(.horizontal, 6.5)
                             .padding(.vertical, 2)
@@ -794,16 +767,16 @@ struct MessagesInboxView: View {
                         Spacer()
                         if !lastMimoTime.isEmpty {
                             Text(lastMimoTime)
-                                .font(.system(size: 12.5).monospacedDigit())
+                                .font(.caption.monospacedDigit())
                                 .foregroundStyle(theme.mutedInk)
                         }
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.caption2.weight(.semibold))
                             .foregroundStyle(theme.mutedInk.opacity(0.7))
                     }
 
                     Text(lastMimoPreview)
-                        .font(.system(size: 14))
+                        .font(.footnote)
                         .foregroundStyle(theme.secondaryInk)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
@@ -832,67 +805,79 @@ struct MessagesInboxView: View {
     @ViewBuilder
     private var inboxMorningBriefingSection: some View {
         if store.shouldShowInboxMorningBriefingCard, let msg = store.todayMorningBriefing, let card = msg.cardJson {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 7) {
-                    Image(systemName: "sun.horizon.fill")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(SemanticPalette.warning)
-                    Text(card.kickerLeft)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(theme.secondaryInk)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if let chip = card.kickerRight, !chip.isEmpty {
-                        Text(chip)
-                            .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(theme.accent)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(theme.accent.opacity(0.12), in: Capsule())
-                    }
-                    Button {
-                        Haptics.tap()
-                        withAnimation(GraviMotion.ui) {
-                            store.dismissTodayMorningBriefingCard()
-                        }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(theme.mutedInk)
-                            .frame(width: 24, height: 24)
-                    }
-                    .buttonStyle(.plain)
+            let localizedHeader: String = {
+                if !AppStrings.isIndonesian {
+                    return AppStrings.t("Briefing Pagi", en: "Morning Briefing")
                 }
+                return card.kickerLeft
+            }()
 
+            // Swipe Left to Delete Immediately (Zero Confirmation Alert!)
+            SwipeToDeleteContainer(
+                cornerRadius: AppRadius.card,
+                deleteLabel: AppStrings.t("Hapus", en: "Delete"),
+                allowFullSwipeImmediate: true,
+                onDeleteAction: {
+                    withAnimation(GraviMotion.ui) {
+                        store.dismissTodayMorningBriefingCard()
+                    }
+                }
+            ) {
                 Button {
                     Haptics.tap()
                     store.activeChatThread = .mimo
                 } label: {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: AppSpacing.sm) {
+                        HStack(alignment: .center, spacing: 8) {
+                            Image(systemName: "sun.horizon.fill")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(SemanticPalette.warning)
+
+                            Text(localizedHeader)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(theme.ink)
+                                .lineLimit(1)
+
+                            Spacer(minLength: 6)
+
+                            if let chip = card.kickerRight, !chip.isEmpty {
+                                Text(chip)
+                                    .font(.caption2.weight(.medium).monospacedDigit())
+                                    .foregroundStyle(theme.accent)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(theme.accent.opacity(0.12), in: Capsule())
+                                    .lineLimit(1)
+                            }
+                        }
+
                         Text(msg.body)
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(theme.ink)
+                            .font(.footnote)
+                            .foregroundStyle(theme.secondaryInk)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
 
                         HStack(spacing: 4) {
-                            Text(AppStrings.t("Baca selengkapnya di Chat Mimo", en: "Read full briefing in Mimo"))
-                                .font(.system(size: 11.5, weight: .semibold))
+                            Text(AppStrings.t("Baca selengkapnya di Mimo", en: "Open in Mimo"))
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(theme.accent)
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 9.5, weight: .bold))
+                                .font(.caption2.weight(.semibold))
                                 .foregroundStyle(theme.accent)
+                            Spacer()
+                            Text(AppStrings.t("Geser untuk hapus", en: "Swipe to dismiss"))
+                                .font(.caption2)
+                                .foregroundStyle(theme.mutedInk)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(AppSpacing.md)
+                    .appQuietCard(cornerRadius: AppRadius.card)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
-            .padding(12)
-            .background(theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(theme.separator.opacity(0.60), lineWidth: 0.6))
-            .padding(.bottom, 12)
+            .padding(.bottom, AppSpacing.md)
             .transition(.opacity.combined(with: .move(edge: .top)))
         } else if isJakartaMorningWindow && store.todayMorningBriefing == nil {
             Button {
@@ -904,28 +889,27 @@ struct MessagesInboxView: View {
                         ProgressView().scaleEffect(0.75)
                     } else {
                         Image(systemName: "sun.horizon.fill")
-                            .font(.system(size: 13.5, weight: .medium))
+                            .font(.footnote.weight(.medium))
                             .foregroundStyle(SemanticPalette.warning)
                     }
                     Text(store.isGeneratingBriefing
                          ? AppStrings.t("Mimo sedang menyiapkan briefing pagi...", en: "Mimo is preparing your morning briefing...")
                          : AppStrings.t("Minta Briefing Pagi dari Mimo", en: "Get Today's Morning Briefing"))
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.footnote.weight(.medium))
                         .foregroundStyle(theme.ink)
                         .lineLimit(1)
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(theme.mutedInk)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.separator.opacity(0.60), lineWidth: 0.6))
+                .padding(.horizontal, AppSpacing.md)
+                .padding(.vertical, 12)
+                .appQuietCard(cornerRadius: AppRadius.card)
             }
             .buttonStyle(GelatinousPressStyle(scale: 0.97))
             .disabled(store.isGeneratingBriefing)
-            .padding(.bottom, 12)
+            .padding(.bottom, AppSpacing.md)
         }
     }
 

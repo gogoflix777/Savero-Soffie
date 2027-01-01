@@ -1,7 +1,6 @@
 import SwiftUI
-import UIKit
 
-// MARK: - Map 2.2 Zero-CPU Hardware GPU Weather & Solar Atmosphere Overlay (CAEmitterLayer — 0% SwiftUI Tick Overhead!)
+// MARK: - Map 2.3 Full-Viewport Deterministic Rain & Solar Atmosphere Overlay (Thermal-Safe Paused TimelineView + Metal Canvas)
 
 struct MapAtmosphereOverlayView: View {
     let solarPhase: SolarPhase
@@ -11,7 +10,7 @@ struct MapAtmosphereOverlayView: View {
 
     private var thermal: ThermalGuard { ThermalGuard.shared }
 
-    private var shouldRunRainEmitter: Bool {
+    private var shouldRunRain: Bool {
         isWeatherEffectsEnabled
             && isTimelineActive
             && !thermal.isCritical
@@ -24,45 +23,39 @@ struct MapAtmosphereOverlayView: View {
 
     var body: some View {
         ZStack {
-            // 1. Static GPU Solar Horizon Tint (0% ongoing CPU, never obscures roads!)
+            // 1. Static GPU Solar Horizon Tint (0% ongoing CPU, never obscures roads)
             solarHorizonLayer
 
-            // 2. Subtle Overcast / Storm Atmospheric Veil (Full-screen gentle rain contrast so streaks stay clear top-to-bottom!)
+            // 2. Subtle Overcast / Storm Atmospheric Veil
             if shouldShowCloudMist {
+                let mistColor = solarPhase == .night ? SemanticPalette.solarNightTop : SemanticPalette.solarDawnTop.opacity(0.45)
                 LinearGradient(
                     colors: weatherKind.hasRainParticles
                         ? [
-                            (solarPhase == .night
-                                ? Color(red: 0.06, green: 0.11, blue: 0.22).opacity(0.42)
-                                : Color(red: 0.30, green: 0.39, blue: 0.52).opacity(0.24)),
-                            (solarPhase == .night
-                                ? Color(red: 0.06, green: 0.11, blue: 0.22).opacity(0.16)
-                                : Color(red: 0.30, green: 0.39, blue: 0.52).opacity(0.10)),
-                            (solarPhase == .night
-                                ? Color(red: 0.06, green: 0.11, blue: 0.22).opacity(0.12)
-                                : Color(red: 0.30, green: 0.39, blue: 0.52).opacity(0.08))
+                            mistColor.opacity(solarPhase == .night ? 0.30 : 0.13),
+                            mistColor.opacity(solarPhase == .night ? 0.10 : 0.04),
+                            .clear
                         ]
                         : [
-                            (solarPhase == .night
-                                ? Color(red: 0.08, green: 0.13, blue: 0.25).opacity(0.26)
-                                : Color(red: 0.42, green: 0.50, blue: 0.62).opacity(0.20)),
+                            mistColor.opacity(solarPhase == .night ? 0.20 : 0.09),
                             .clear
                         ],
                     startPoint: .top,
-                    endPoint: weatherKind.hasRainParticles ? .bottom : UnitPoint(x: 0.5, y: 0.34)
+                    endPoint: UnitPoint(x: 0.5, y: 0.44)
                 )
             }
 
-            // 3. Hardware CoreAnimation GPU Rain Streaks + Ground Ripples (Zero SwiftUI TimelineView — Full-Screen 60fps!)
+            // 3. Full-Viewport Deterministic Rain Streaks & Ripples (Guaranteed 100% Top-to-Bottom Coverage!)
             if isWeatherEffectsEnabled && weatherKind.hasRainParticles {
-                HardwareRainEmitterView(
+                FullScreenMapRainCanvasView(
                     kind: weatherKind,
                     isDarkSky: solarPhase == .night || solarPhase == .dusk,
-                    isActive: shouldRunRainEmitter,
+                    isActive: shouldRunRain,
                     isConstrained: thermal.isConstrained
                 )
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
         .allowsHitTesting(false)
     }
@@ -106,253 +99,191 @@ struct MapAtmosphereOverlayView: View {
     }
 }
 
-// MARK: - CoreAnimation Hardware CAEmitterLayer Rain Engine (Runs on iOS RenderServer GPU — Zero Main-Thread CPU!)
+// MARK: - Full-Screen Deterministic Rain & Splash Ripple Canvas (Zero CoreAnimation Top-Band Bugs!)
 
-private struct HardwareRainEmitterView: UIViewRepresentable {
+private struct RainDropSeed: Sendable {
+    let baseX: Double        // 0...1 across viewport width
+    let phase: Double        // 0...1 initial vertical progress -> uniform full-screen coverage from frame 1
+    let speed: Double        // full-viewport cycles per second
+    let length: Double       // streak length in pt
+    let width: Double        // stroke width in pt
+    let alpha: Double        // relative brightness
+    let isForeground: Bool
+}
+
+private struct RainRippleSeed: Sendable {
+    let xFrac: Double
+    let yFrac: Double        // 0.18...0.92 across full screen height
+    let phase: Double
+    let period: Double
+    let maxRadius: Double
+}
+
+private struct FullScreenMapRainCanvasView: View {
     let kind: MapWeatherKind
     let isDarkSky: Bool
     let isActive: Bool
     let isConstrained: Bool
 
-    func makeUIView(context: Context) -> RainEmitterHostUIView {
-        let v = RainEmitterHostUIView()
-        v.isUserInteractionEnabled = false
-        v.backgroundColor = .clear
-        v.clipsToBounds = false
-        v.apply(kind: kind, isDarkSky: isDarkSky, isActive: isActive, isConstrained: isConstrained)
-        return v
+    private static let dropSeeds: [RainDropSeed] = (0..<84).map { i in
+        let f = Double(i)
+        let h1 = Self.hash(f * 1.17 + 0.31)
+        let h2 = Self.hash(f * 2.73 + 1.49)
+        let h3 = Self.hash(f * 4.19 + 0.77)
+        let h4 = Self.hash(f * 5.61 + 2.13)
+        let fg = (i % 3 != 0)
+        return RainDropSeed(
+            baseX: h1,
+            phase: h2,
+            speed: fg ? (0.95 + h3 * 0.42) : (0.62 + h3 * 0.28),
+            length: fg ? (19.0 + h4 * 15.0) : (12.0 + h4 * 8.0),
+            width: fg ? (1.25 + h4 * 0.45) : 0.90,
+            alpha: fg ? (0.58 + h3 * 0.32) : (0.30 + h3 * 0.18),
+            isForeground: fg
+        )
     }
 
-    func updateUIView(_ uiView: RainEmitterHostUIView, context: Context) {
-        uiView.apply(kind: kind, isDarkSky: isDarkSky, isActive: isActive, isConstrained: isConstrained)
-    }
-}
-
-private final class RainEmitterHostUIView: UIView {
-    private let fallEmitter = CAEmitterLayer()
-    private let splashEmitter = CAEmitterLayer()
-    private var lastConfigKey: String = ""
-    private var lastLaidOutSize: CGSize = .zero
-
-    private var currentKind: MapWeatherKind = .clear
-    private var currentIsDarkSky: Bool = false
-    private var currentIsActive: Bool = false
-    private var currentIsConstrained: Bool = false
-
-    private static let lightDropSprite: CGImage? = makeRaindropSprite(isDarkSky: false)
-    private static let darkDropSprite: CGImage? = makeRaindropSprite(isDarkSky: true)
-    private static let lightSplashSprite: CGImage? = makeSplashRingSprite(isDarkSky: false)
-    private static let darkSplashSprite: CGImage? = makeSplashRingSprite(isDarkSky: true)
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        fallEmitter.emitterShape = .line
-        fallEmitter.renderMode = .unordered
-        layer.addSublayer(fallEmitter)
-
-        splashEmitter.emitterShape = .rectangle
-        splashEmitter.renderMode = .unordered
-        layer.addSublayer(splashEmitter)
+    private static let rippleSeeds: [RainRippleSeed] = (0..<14).map { i in
+        let f = Double(i)
+        return RainRippleSeed(
+            xFrac: 0.08 + Self.hash(f * 3.11 + 0.52) * 0.84,
+            yFrac: 0.18 + Self.hash(f * 5.37 + 1.29) * 0.72,
+            phase: Self.hash(f * 7.13 + 0.17),
+            period: 0.75 + Self.hash(f * 2.41 + 0.88) * 0.55,
+            maxRadius: 9.0 + Self.hash(f * 4.83 + 0.41) * 7.0
+        )
     }
 
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+    private static func hash(_ x: Double) -> Double {
+        let s = sin(x * 12.9898 + 78.233) * 43758.5453
+        return s - floor(s)
     }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        guard bounds.width > 10, bounds.height > 10 else { return }
-        let sizeChanged = abs(bounds.width - lastLaidOutSize.width) > 1 || abs(bounds.height - lastLaidOutSize.height) > 1
-        lastLaidOutSize = bounds.size
-
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        fallEmitter.frame = bounds
-        fallEmitter.emitterPosition = CGPoint(x: bounds.midX + 64, y: -32)
-        fallEmitter.emitterSize = CGSize(width: bounds.width + 220, height: 1)
-
-        splashEmitter.frame = bounds
-        splashEmitter.emitterPosition = CGPoint(x: bounds.midX, y: bounds.height * 0.56)
-        splashEmitter.emitterSize = CGSize(width: bounds.width * 0.96, height: bounds.height * 0.80)
-        CATransaction.commit()
-
-        if sizeChanged {
-            rebuildEmitterCells(forcePrewarm: true)
-        }
-    }
-
-    func apply(kind: MapWeatherKind, isDarkSky: Bool, isActive: Bool, isConstrained: Bool) {
-        currentKind = kind
-        currentIsDarkSky = isDarkSky
-        currentIsActive = isActive
-        currentIsConstrained = isConstrained
-
-        let key = "\(kind.rawValue)|\(isDarkSky)|\(isActive)|\(isConstrained)"
-        guard key != lastConfigKey else { return }
-        lastConfigKey = key
-
-        // Defer cell creation until real viewport bounds exist so CoreAnimation never spawns at (0,0)!
-        guard bounds.width > 10, bounds.height > 10 else { return }
-        rebuildEmitterCells(forcePrewarm: true)
-    }
-
-    private func rebuildEmitterCells(forcePrewarm: Bool) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
-
-        guard currentIsActive, bounds.height > 10 else {
-            fallEmitter.birthRate = 0
-            fallEmitter.speed = 0
-            splashEmitter.birthRate = 0
-            splashEmitter.speed = 0
-            return
-        }
-
-        let dropSprite = currentIsDarkSky ? Self.darkDropSprite : Self.lightDropSprite
-        let splashSprite = currentIsDarkSky ? Self.darkSplashSprite : Self.lightSplashSprite
-        let densityScale: Float = currentIsConstrained ? 0.55 : 1.0
-        let baseBirth: Float = {
-            switch currentKind {
-            case .drizzle: return 38
-            case .rain: return 68
-            case .heavyRain: return 104
-            case .thunderstorm: return 126
+    private var activeDropCount: Int {
+        let base: Int = {
+            switch kind {
+            case .drizzle: return 34
+            case .rain: return 54
+            case .heavyRain: return 70
+            case .thunderstorm: return 84
             default: return 0
             }
         }()
-
-        // Guarantee every particle crosses 100% of screen height + generous margin (zero mid-screen vanishing!)
-        let minTravelDistance = max(bounds.height + 160, 1100)
-        let fgVelocity: CGFloat = currentKind == .drizzle ? 760 : (currentKind == .rain ? 960 : 1180)
-        let bgVelocity: CGFloat = currentKind == .drizzle ? 560 : (currentKind == .rain ? 720 : 880)
-        let fgLifetime = Float(minTravelDistance / max(fgVelocity - 120, 420)) + 0.35
-        let bgLifetime = Float(minTravelDistance / max(bgVelocity - 90, 340)) + 0.45
-
-        // Layer 1: Crisp Full-Height Foreground Rain Streaks (angled to match 9° wind slant)
-        let foreground = CAEmitterCell()
-        foreground.name = "fgRain"
-        foreground.contents = dropSprite
-        foreground.birthRate = baseBirth * densityScale
-        foreground.lifetime = fgLifetime
-        foreground.lifetimeRange = 0.25
-        foreground.velocity = fgVelocity
-        foreground.velocityRange = 140
-        foreground.yAcceleration = 180
-        foreground.emissionLongitude = CGFloat.pi * 0.55 // Downward + 9° natural wind slant
-        foreground.scale = currentKind == .drizzle ? 0.86 : 1.04
-        foreground.scaleRange = 0.22
-        foreground.alphaSpeed = 0 // Stay crisp all the way to the bottom edge!
-
-        // Layer 2: Mid-Depth Parallax Rain Streaks covering full screen height
-        let background = CAEmitterCell()
-        background.name = "bgRain"
-        background.contents = dropSprite
-        background.birthRate = baseBirth * 0.72 * densityScale
-        background.lifetime = bgLifetime
-        background.lifetimeRange = 0.30
-        background.velocity = bgVelocity
-        background.velocityRange = 100
-        background.yAcceleration = 120
-        background.emissionLongitude = CGFloat.pi * 0.55
-        background.scale = 0.66
-        background.scaleRange = 0.16
-        background.color = UIColor.white.withAlphaComponent(currentIsDarkSky ? 0.68 : 0.78).cgColor
-        background.alphaSpeed = 0
-
-        // Layer 3: Subtle Map-Surface Raindrop Splash Ripples across middle & bottom 80% of screen
-        let splash = CAEmitterCell()
-        splash.name = "rainSplash"
-        splash.contents = splashSprite
-        splash.birthRate = (baseBirth * 0.28) * densityScale
-        splash.lifetime = 0.44
-        splash.lifetimeRange = 0.12
-        splash.velocity = 0
-        splash.scale = 0.22
-        splash.scaleRange = 0.10
-        splash.scaleSpeed = 1.45
-        splash.alphaSpeed = -2.1
-
-        if forcePrewarm {
-            // Pre-warm beginTime in the past so full top-to-bottom rain curtains appear immediately on frame 1!
-            fallEmitter.beginTime = CACurrentMediaTime() - Double(bgLifetime)
-            splashEmitter.beginTime = CACurrentMediaTime() - 0.5
-        }
-
-        fallEmitter.emitterCells = [background, foreground]
-        fallEmitter.birthRate = 1.0
-        fallEmitter.speed = 1.0
-
-        splashEmitter.emitterCells = [splash]
-        splashEmitter.birthRate = 1.0
-        splashEmitter.speed = 1.0
+        return isConstrained ? max(18, base / 2) : base
     }
 
-    /// Pre-renders ONE crisp high-contrast slanted raindrop streak sprite (rotated 9° to align with velocity vector).
-    private static func makeRaindropSprite(isDarkSky: Bool) -> CGImage? {
-        let size = CGSize(width: 14, height: 54)
-        let renderer = UIGraphicsImageRenderer(size: size)
-        let img = renderer.image { ctx in
-            let cg = ctx.cgContext
-            let cs = CGColorSpaceCreateDeviceRGB()
-
-            // Align sprite angle with `emissionLongitude = 0.55 * pi` (~9° slant toward bottom-left)
-            cg.translateBy(x: size.width * 0.5, y: size.height * 0.5)
-            cg.rotate(by: CGFloat.pi * 0.05)
-            cg.translateBy(x: -size.width * 0.5, y: -size.height * 0.5)
-
-            // High-contrast rain-slate outline on daytime light maps so streaks stay clearly visible over white roads!
-            let outerColors: [CGColor] = isDarkSky
-                ? [
-                    UIColor(red: 0.45, green: 0.78, blue: 1.00, alpha: 0.0).cgColor,
-                    UIColor(red: 0.58, green: 0.86, blue: 1.00, alpha: 0.62).cgColor,
-                    UIColor(red: 0.85, green: 0.96, blue: 1.00, alpha: 0.92).cgColor
-                ]
-                : [
-                    UIColor(red: 0.10, green: 0.28, blue: 0.58, alpha: 0.0).cgColor,
-                    UIColor(red: 0.12, green: 0.34, blue: 0.66, alpha: 0.74).cgColor,
-                    UIColor(red: 0.08, green: 0.24, blue: 0.50, alpha: 0.94).cgColor
-                ]
-            if let grad = CGGradient(colorsSpace: cs, colors: outerColors as CFArray, locations: [0.0, 0.62, 1.0]) {
-                cg.saveGState()
-                let outerPath = UIBezierPath(roundedRect: CGRect(x: 4.5, y: 2.0, width: 5.0, height: 50.0), cornerRadius: 2.5)
-                cg.addPath(outerPath.cgPath)
-                cg.clip()
-                cg.drawLinearGradient(grad, start: CGPoint(x: 7, y: 2), end: CGPoint(x: 7, y: 52), options: [])
-                cg.restoreGState()
+    private var activeRippleCount: Int {
+        let base: Int = {
+            switch kind {
+            case .drizzle: return 5
+            case .rain: return 8
+            case .heavyRain: return 11
+            case .thunderstorm: return 14
+            default: return 0
             }
-
-            // Bright glistening raindrop core highlight
-            let coreColors: [CGColor] = [
-                UIColor(white: 1.0, alpha: 0.0).cgColor,
-                UIColor(red: 0.86, green: 0.95, blue: 1.0, alpha: isDarkSky ? 0.84 : 0.86).cgColor,
-                UIColor(white: 1.0, alpha: 0.98).cgColor
-            ]
-            if let coreGrad = CGGradient(colorsSpace: cs, colors: coreColors as CFArray, locations: [0.0, 0.70, 1.0]) {
-                cg.saveGState()
-                let corePath = UIBezierPath(roundedRect: CGRect(x: 6.0, y: 4.0, width: 2.0, height: 47.0), cornerRadius: 1.0)
-                cg.addPath(corePath.cgPath)
-                cg.clip()
-                cg.drawLinearGradient(coreGrad, start: CGPoint(x: 7, y: 4), end: CGPoint(x: 7, y: 51), options: [])
-                cg.restoreGState()
-            }
-        }
-        return img.cgImage
+        }()
+        return isConstrained ? max(3, base / 2) : base
     }
 
-    /// Subtle concentric raindrop impact ripple for lower/mid map viewport depth.
-    private static func makeSplashRingSprite(isDarkSky: Bool) -> CGImage? {
-        let size = CGSize(width: 24, height: 14)
-        let renderer = UIGraphicsImageRenderer(size: size)
-        let img = renderer.image { ctx in
-            let cg = ctx.cgContext
-            let stroke = isDarkSky
-                ? UIColor(red: 0.75, green: 0.90, blue: 1.0, alpha: 0.72)
-                : UIColor(red: 0.14, green: 0.36, blue: 0.68, alpha: 0.56)
-            cg.setStrokeColor(stroke.cgColor)
-            cg.setLineWidth(1.5)
-            cg.strokeEllipse(in: CGRect(x: 2, y: 2, width: 20, height: 10))
+    private var speedMultiplier: Double {
+        switch kind {
+        case .drizzle: return 0.78
+        case .rain: return 1.00
+        case .heavyRain: return 1.22
+        case .thunderstorm: return 1.38
+        default: return 1.0
         }
-        return img.cgImage
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: isConstrained ? 1.0 / 24.0 : 1.0 / 48.0, paused: !isActive)) { timeline in
+            Canvas(opaque: false, colorMode: .linear, rendersAsynchronously: false) { ctx, size in
+                guard size.width > 10, size.height > 10 else { return }
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                let w = Double(size.width)
+                let h = Double(size.height)
+                let spanH = h + 90.0
+                let slantRatio = kind == .thunderstorm ? 0.15 : 0.10
+                let windDriftTotal = spanH * slantRatio
+                let wrapW = w + windDriftTotal + 40.0
+
+                let dropCount = min(activeDropCount, Self.dropSeeds.count)
+                let speedMult = speedMultiplier
+
+                // Color tuned to remain crisp over BOTH bright daylight map tiles and dark dusk/night map tiles
+                let fgBase = isDarkSky
+                    ? Color(red: 0.84, green: 0.92, blue: 1.0)
+                    : Color(red: 0.22, green: 0.36, blue: 0.56)
+                let bgBase = isDarkSky
+                    ? Color(red: 0.72, green: 0.84, blue: 0.98)
+                    : Color(red: 0.30, green: 0.44, blue: 0.62)
+
+                var fgPath = Path()
+                var bgPath = Path()
+
+                for idx in 0..<dropCount {
+                    let seed = Self.dropSeeds[idx]
+                    let rawP = (t * seed.speed * speedMult + seed.phase)
+                    let p = rawP - floor(rawP)
+
+                    let y = -45.0 + p * spanH
+                    let rawX = seed.baseX * wrapW - p * windDriftTotal
+                    let wrappedX = ((rawX.truncatingRemainder(dividingBy: wrapW)) + wrapW).truncatingRemainder(dividingBy: wrapW) - 20.0
+
+                    let dx = seed.length * slantRatio
+                    let dy = seed.length
+                    let start = CGPoint(x: wrappedX + dx, y: y - dy)
+                    let end = CGPoint(x: wrappedX, y: y)
+
+                    if seed.isForeground {
+                        fgPath.move(to: start)
+                        fgPath.addLine(to: end)
+                    } else {
+                        bgPath.move(to: start)
+                        bgPath.addLine(to: end)
+                    }
+                }
+
+                // Batch-stroke background and foreground streaks (2 draw calls total -> silky 60fps!)
+                ctx.stroke(
+                    bgPath,
+                    with: .color(bgBase.opacity(isDarkSky ? 0.30 : 0.34)),
+                    style: StrokeStyle(lineWidth: 0.95, lineCap: .round)
+                )
+                ctx.stroke(
+                    fgPath,
+                    with: .color(fgBase.opacity(isDarkSky ? 0.62 : 0.56)),
+                    style: StrokeStyle(lineWidth: 1.45, lineCap: .round)
+                )
+
+                // Subtle expanding water-impact ripples distributed across full viewport height
+                let rippleCount = min(activeRippleCount, Self.rippleSeeds.count)
+                let rippleColor = isDarkSky
+                    ? Color(red: 0.82, green: 0.92, blue: 1.0)
+                    : Color(red: 0.25, green: 0.40, blue: 0.60)
+
+                for idx in 0..<rippleCount {
+                    let rSeed = Self.rippleSeeds[idx]
+                    let rawCycle = (t / rSeed.period + rSeed.phase)
+                    let cycleIndex = floor(rawCycle)
+                    let p = rawCycle - cycleIndex
+
+                    // Shift ripple coordinates gently each cycle so splashes never feel static
+                    let rx = (0.08 + Self.hash(rSeed.xFrac * 17.3 + cycleIndex * 1.91) * 0.84) * w
+                    let ry = (0.16 + Self.hash(rSeed.yFrac * 23.7 + cycleIndex * 2.57) * 0.74) * h
+                    let radX = max(1.5, p * rSeed.maxRadius)
+                    let radY = radX * 0.42
+                    let alpha = (1.0 - p) * (isDarkSky ? 0.38 : 0.34)
+                    if alpha > 0.03 {
+                        let rect = CGRect(x: rx - radX, y: ry - radY, width: radX * 2, height: radY * 2)
+                        ctx.stroke(
+                            Path(ellipseIn: rect),
+                            with: .color(rippleColor.opacity(alpha)),
+                            lineWidth: 0.9
+                        )
+                    }
+                }
+            }
+        }
     }
 }

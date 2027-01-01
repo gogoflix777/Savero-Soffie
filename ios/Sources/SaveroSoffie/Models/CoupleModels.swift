@@ -34,12 +34,12 @@ enum MoodExpression: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var label: String {
         switch self {
-        case .bahagia: return "Senang"
-        case .rindu: return "Rindu"
-        case .tenang: return "Tenang"
-        case .semangat: return "Semangat"
-        case .lelah: return "Lelah"
-        case .sedih: return "Sedih"
+        case .bahagia: return AppStrings.t("Senang", en: "Happy")
+        case .rindu: return AppStrings.t("Rindu", en: "Missing You")
+        case .tenang: return AppStrings.t("Tenang", en: "Calm")
+        case .semangat: return AppStrings.t("Semangat", en: "Energized")
+        case .lelah: return AppStrings.t("Lelah", en: "Tired")
+        case .sedih: return AppStrings.t("Sedih", en: "Down")
         }
     }
 
@@ -93,19 +93,19 @@ enum PinCategory: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var label: String {
         switch self {
-        case .kafe: return "Kafe"
-        case .restoran: return "Restoran"
+        case .kafe: return AppStrings.t("Kafe", en: "Cafe")
+        case .restoran: return AppStrings.t("Restoran", en: "Restaurant")
         case .hotel: return "Hotel"
         case .motel: return "Motel"
-        case .rekreasi: return "Rekreasi"
-        case .pantai: return "Pantai"
-        case .gunung: return "Gunung"
-        case .bioskop: return "Bioskop"
-        case .taman: return "Taman"
-        case .rumah: return "Rumah"
-        case .kos: return "Kos"
-        case .jalan: return "Jalan / Rute"
-        case .lainnya: return "Lainnya"
+        case .rekreasi: return AppStrings.t("Rekreasi", en: "Leisure")
+        case .pantai: return AppStrings.t("Pantai", en: "Beach")
+        case .gunung: return AppStrings.t("Gunung", en: "Mountain")
+        case .bioskop: return AppStrings.t("Bioskop", en: "Cinema")
+        case .taman: return AppStrings.t("Taman", en: "Park")
+        case .rumah: return AppStrings.t("Rumah", en: "Home")
+        case .kos: return AppStrings.t("Kos", en: "Boarding")
+        case .jalan: return AppStrings.t("Jalan / Rute", en: "Route")
+        case .lainnya: return AppStrings.t("Lainnya", en: "Other")
         }
     }
 

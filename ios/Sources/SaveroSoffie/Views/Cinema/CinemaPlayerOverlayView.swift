@@ -21,12 +21,13 @@ struct CinemaPlayerOverlayView: View {
     @State private var showLandscapeCommentsDrawer = false
     @State private var showSourceSheet = false
     @State private var showAudioSubtitleSheet = false
+    @State private var showSettingsSheet = false
 
     // Background-Loading Curtain State
     @State private var isStartupCurtainDismissed = false
     @State private var startupCurtainTask: Task<Void, Never>?
 
-    // Gesture States (Edge-Only Meters, YouTube Curved Seek Arc, Tracking Scrub Bubble)
+    // Gesture States (Edge-Only Meters, YouTube Curved Seek Arc, Tracking Scrub Bubble, YouTube Swipe-Down Mini-Player)
     @State private var volumeController = CinemaSystemVolumeController()
     @State private var activeMeterKind: CinemaEdgeMeterKind? = nil
     @State private var activeMeterLevel: CGFloat = 0.5
@@ -39,8 +40,16 @@ struct CinemaPlayerOverlayView: View {
     @State private var scrubStartSeconds: Double = 0
     @State private var scrubThumbFraction: CGFloat = 0
 
+    // YouTube-Style Swipe-Down Mini-Player State
+    @State private var minimizeDragY: CGFloat = 0
+    @State private var miniCornerRight: Bool = true
+    @State private var miniCornerBottom: Bool = true
+    @State private var miniDragTranslation: CGSize = .zero
+    @State private var showMiniControls: Bool = true
+    @State private var miniControlsHideTask: Task<Void, Never>?
+
     // Internal Drag Axis & Gesture Timers
-    private enum DragAxis { case undecided, horizontalScrub, leftBrightness, rightVolume }
+    private enum DragAxis { case undecided, horizontalScrub, leftBrightness, rightVolume, portraitMinimize }
     @State private var activeDragAxis: DragAxis = .undecided
     @State private var dragStartValue: CGFloat = 0
     @State private var lastTapTime: Date = .distantPast
@@ -70,52 +79,127 @@ struct CinemaPlayerOverlayView: View {
 
     var body: some View {
         let _ = theme.palette
+        let minimized = cinema.isMinimized
         let safeW = max(320, containerSize.width)
         let safeH = max(320, containerSize.height)
         let portraitStageHeight = min(safeW * 9.0 / 16.0, safeH * 0.42)
-        let stageSize = isLandscape ? CGSize(width: safeW, height: safeH) : CGSize(width: safeW, height: portraitStageHeight)
+        let miniW: CGFloat = min(204, max(168, safeW * 0.48))
+        let miniH: CGFloat = miniW * 9.0 / 16.0
+        let landscapeSplitOpen = !minimized && isLandscape && showLandscapeCommentsDrawer && !isScreenLocked && !showLandscapeEpisodeDrawer
+        let landscapeChatWidth: CGFloat = min(316, max(268, safeW * 0.36))
+        let stageSize = minimized
+            ? CGSize(width: miniW, height: miniH)
+            : (isLandscape
+                ? CGSize(width: landscapeSplitOpen ? max(280, safeW - landscapeChatWidth) : safeW, height: safeH)
+                : CGSize(width: safeW, height: portraitStageHeight))
+        let miniBase = resolvedMiniOrigin(safeW: safeW, safeH: safeH, miniW: miniW, miniH: miniH)
 
-        ZStack {
-            (isLandscape ? Color.black : theme.canvas).ignoresSafeArea()
+        ZStack(alignment: minimized ? .topLeading : .center) {
+            if !minimized {
+                (isLandscape ? Color.black : theme.canvas)
+                    .ignoresSafeArea()
+                    .opacity(max(0.0, 1.0 - Double(minimizeDragY / 260.0)))
+            }
 
             CinemaSystemVolumeBridge(controller: volumeController)
                 .frame(width: 1, height: 1)
                 .allowsHitTesting(false)
 
             VStack(spacing: 0) {
-                if !isLandscape {
+                if !minimized && !isLandscape {
                     CinemaPortraitHeaderBarView(
                         mediaBadge: activeMediaBadge,
                         onOpenSourceSheet: { showSourceSheet = true }
                     )
+                    .gesture(portraitHeaderSwipeDownGesture)
                 }
 
-                // Single persistent stage at fixed structural slot — rotating NEVER recreates WKWebView.
-                playerBoxStage(stageSize: stageSize)
-                    .id("savero-cinema-stage")
-                    .frame(maxWidth: .infinity)
-                    .frame(height: isLandscape ? nil : portraitStageHeight)
-                    .frame(maxHeight: isLandscape ? .infinity : nil)
+                // Zero-Crop Landscape Split HStack: when Live Chat/Comments drawer opens in Landscape,
+                // video shrinks cleanly side-by-side (Left or Right anchor) instead of being covered!
+                HStack(spacing: 0) {
+                    if landscapeSplitOpen && cinema.liveChatAnchor == .left {
+                        CinemaLandscapeCommentsDrawerView(
+                            isSideSplit: true,
+                            onClose: {
+                                withAnimation(.easeOut(duration: 0.22)) { showLandscapeCommentsDrawer = false }
+                                revealHud()
+                            }
+                        )
+                        .frame(width: landscapeChatWidth)
+                        .frame(maxHeight: .infinity)
+                    }
 
-                if !isLandscape {
+                    // Single persistent stage at fixed structural slot — rotating OR minimizing NEVER recreates WKWebView.
+                    playerBoxStage(stageSize: stageSize, isMinimized: minimized)
+                        .id("savero-cinema-stage")
+                        .frame(width: minimized ? miniW : nil)
+                        .frame(maxWidth: minimized ? nil : .infinity)
+                        .frame(height: minimized ? miniH : (isLandscape ? nil : portraitStageHeight))
+                        .frame(maxHeight: (!minimized && isLandscape) ? .infinity : nil)
+                        .clipShape(RoundedRectangle(cornerRadius: minimized ? 12 : (minimizeDragY > 2 ? 12 : 0), style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: minimized ? 12 : 0, style: .continuous)
+                                .strokeBorder(Color.white.opacity(minimized ? 0.18 : 0), lineWidth: 0.7)
+                        )
+                        .shadow(color: Color.black.opacity(minimized ? 0.36 : 0), radius: minimized ? 14 : 0, y: minimized ? 6 : 0)
+
+                    if landscapeSplitOpen && cinema.liveChatAnchor != .left {
+                        CinemaLandscapeCommentsDrawerView(
+                            isSideSplit: true,
+                            onClose: {
+                                withAnimation(.easeOut(duration: 0.22)) { showLandscapeCommentsDrawer = false }
+                                revealHud()
+                            }
+                        )
+                        .frame(width: landscapeChatWidth)
+                        .frame(maxHeight: .infinity)
+                    }
+                }
+                .animation(.easeOut(duration: 0.22), value: landscapeSplitOpen)
+
+                if !minimized && !isLandscape {
                     CinemaWatchPageControlsView(onOpenSourceSheet: { showSourceSheet = true })
+                        .opacity(max(0.0, 1.0 - Double(minimizeDragY / 160.0)))
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .ignoresSafeArea(edges: isLandscape ? .all : [])
+            .frame(maxWidth: minimized ? nil : .infinity, maxHeight: minimized ? nil : .infinity, alignment: .top)
+            .scaleEffect(minimized ? 1.0 : max(0.86, 1.0 - (minimizeDragY / 1500.0)), anchor: .top)
+            .offset(
+                x: minimized ? miniBase.x + miniDragTranslation.width : 0,
+                y: minimized ? miniBase.y + miniDragTranslation.height : minimizeDragY
+            )
+            .gesture(minimized ? miniPlayerDragGesture(safeW: safeW, safeH: safeH, miniW: miniW, miniH: miniH) : nil)
+            .ignoresSafeArea(edges: (!minimized && isLandscape) ? .all : [])
 
-            if isLandscape {
+            if !minimized && isLandscape {
                 landscapeModalOverlay
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: minimized ? .topLeading : .center)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
             guard newSize.width > 100 && newSize.height > 100 else { return }
             if abs(newSize.width - containerSize.width) > 1 || abs(newSize.height - containerSize.height) > 1 {
                 containerSize = newSize
             }
         }
-        .statusBarHidden(isLandscape)
-        .persistentSystemOverlays(isLandscape ? .hidden : .automatic)
+        .statusBarHidden(!minimized && isLandscape)
+        .persistentSystemOverlays((!minimized && isLandscape) ? .hidden : .automatic)
+        .onChange(of: cinema.isMinimized) { _, nowMin in
+            minimizeDragY = 0
+            miniDragTranslation = .zero
+            if nowMin {
+                showSpeedBar = false
+                showLandscapeReactions = false
+                showLandscapeEpisodeDrawer = false
+                showLandscapeCommentsDrawer = false
+                isScreenLocked = false
+                revealMiniControlsTemporarily()
+            } else {
+                miniControlsHideTask?.cancel()
+                revealHud()
+            }
+            scheduleViewportResync()
+        }
         .onChange(of: isLandscape) { _, nowLandscape in
             showLandscapeReactions = false
             showLandscapeEpisodeDrawer = false
@@ -124,9 +208,11 @@ struct CinemaPlayerOverlayView: View {
             isScreenLocked = false
             showUnlockHint = false
             if nowLandscape { revealHud() } else { hudHideTask?.cancel(); isHudVisible = true }
+            scheduleViewportResync()
         }
         .onChange(of: showSourceSheet) { _, isOpen in if !isOpen && isLandscape { scheduleHudAutoHide() } }
         .onChange(of: showAudioSubtitleSheet) { _, isOpen in if !isOpen && isLandscape { scheduleHudAutoHide() } }
+        .onChange(of: showSettingsSheet) { _, isOpen in if !isOpen && isLandscape { scheduleHudAutoHide() } }
         .onChange(of: cinema.isVideoElementReady) { _, ready in
             if ready && !cinema.showWebControlsFallback {
                 startupCurtainTask?.cancel()
@@ -147,6 +233,9 @@ struct CinemaPlayerOverlayView: View {
         }
         .sheet(isPresented: $showAudioSubtitleSheet) {
             CinemaAudioSubtitleSheet().presentationDetents([.medium, .large]).applyAppTheme()
+        }
+        .sheet(isPresented: $showSettingsSheet) {
+            CinemaPlayerSettingsSheet().presentationDetents([.medium, .large]).applyAppTheme()
         }
     }
 
@@ -173,49 +262,45 @@ struct CinemaPlayerOverlayView: View {
                 }
             )
             .transition(.opacity)
-        } else if showLandscapeCommentsDrawer {
-            CinemaLandscapeCommentsDrawerView(
-                onClose: {
-                    withAnimation(.easeOut(duration: 0.20)) { showLandscapeCommentsDrawer = false }
-                    revealHud()
-                }
-            )
-            .transition(.opacity)
         }
     }
 
-    // MARK: - Persistent Unified 16:9 / Fullscreen Cinema Stage
+    // MARK: - Persistent Unified 16:9 / Fullscreen / Mini-Player Cinema Stage
 
-    private func playerBoxStage(stageSize: CGSize) -> some View {
+    private func playerBoxStage(stageSize: CGSize, isMinimized: Bool) -> some View {
         ZStack {
             Color.black
 
             if let url = cinema.currentEmbedURL {
                 CinemaEmbedWebView(url: url, provider: cinema.activeProvider, controller: cinema.webController)
+                    .allowsHitTesting(!isMinimized)
             } else {
-                CinemaCircularSpinner(size: isLandscape ? 44 : 34, lineWidth: isLandscape ? 3.2 : 2.8)
+                CinemaCircularSpinner(size: isMinimized ? 22 : (isLandscape ? 44 : 34), lineWidth: isMinimized ? 2.2 : (isLandscape ? 3.2 : 2.8))
             }
 
-            if !cinema.showWebControlsFallback && !cinema.activeSubtitleCue.isEmpty {
-                CinemaNetflixSubtitleOverlay(
-                    cueText: cinema.activeSubtitleCue,
-                    style: cinema.subtitleStyle,
+            if !isMinimized {
+                CinemaLiveSubtitleCueHost(
                     isLandscape: isLandscape,
                     isHudVisible: isHudVisible && nativeControlsEngaged
                 )
             }
 
-            if nativeControlsEngaged && !(isLandscape && (isScreenLocked || showLandscapeEpisodeDrawer || showLandscapeCommentsDrawer)) {
-                gestureCanvas(stageSize: stageSize)
+            if isMinimized {
+                miniPlayerOverlay
+            } else {
+                if nativeControlsEngaged && !(isLandscape && (isScreenLocked || showLandscapeEpisodeDrawer || showLandscapeCommentsDrawer)) {
+                    gestureCanvas(stageSize: stageSize)
+                }
+
+                stageTransientOverlays(stageSize: stageSize)
+
+                stageChromeAndCurtainLayer(stageSize: stageSize)
             }
-
-            stageTransientOverlays(stageSize: stageSize)
-
-            stageChromeAndCurtainLayer(stageSize: stageSize)
         }
         .contentShape(Rectangle())
         .clipped()
         .animation(.easeOut(duration: 0.20), value: isHudVisible)
+        .animation(.easeOut(duration: 0.20), value: showMiniControls)
         .animation(.easeOut(duration: 0.28), value: cinema.isVideoElementReady)
         .animation(.easeOut(duration: 0.24), value: isStartupCurtainDismissed)
         .animation(.easeOut(duration: 0.16), value: activeMeterKind)
@@ -223,6 +308,171 @@ struct CinemaPlayerOverlayView: View {
         .animation(.easeOut(duration: 0.18), value: cinema.statusToast)
         .animation(.easeOut(duration: 0.16), value: cinema.isTemp2xActive)
         .animation(.easeOut(duration: 0.20), value: showSpeedBar)
+    }
+
+    private var miniPlayerOverlay: some View {
+        let frac: CGFloat = cinema.localDurationSec > 1
+            ? CGFloat(min(1, max(0, cinema.localPositionSec / cinema.localDurationSec)))
+            : 0
+        return ZStack {
+            Color.black.opacity(showMiniControls ? 0.38 : 0.001)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    Haptics.tap()
+                    cinema.expandPlayer()
+                }
+                .onTapGesture(count: 1) {
+                    if showMiniControls {
+                        miniControlsHideTask?.cancel()
+                        withAnimation(.easeOut(duration: 0.18)) { showMiniControls = false }
+                    } else {
+                        revealMiniControlsTemporarily()
+                    }
+                }
+
+            if showMiniControls {
+                VStack(spacing: 0) {
+                    HStack {
+                        Button {
+                            Haptics.tap()
+                            cinema.expandPlayer()
+                        } label: {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 28, height: 28)
+                                .background(Color.black.opacity(0.54), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(AppStrings.t("Perbesar pemutar", en: "Expand player"))
+
+                        Spacer(minLength: 4)
+
+                        Button {
+                            Haptics.tap()
+                            cinema.closePlayer()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 28, height: 28)
+                                .background(Color.black.opacity(0.54), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(AppStrings.t("Tutup pemutar", en: "Close player"))
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.top, 6)
+
+                    Spacer(minLength: 0)
+                }
+
+                Button {
+                    Haptics.tap()
+                    cinema.togglePlayPause()
+                    revealMiniControlsTemporarily()
+                } label: {
+                    Image(systemName: cinema.localIsPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(.white)
+                        .contentTransition(.symbolEffect(.replace.downUp.byLayer))
+                        .frame(width: 38, height: 38)
+                        .background(Color.black.opacity(0.58), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(cinema.localIsPlaying ? AppStrings.t("Jeda", en: "Pause") : AppStrings.t("Putar", en: "Play"))
+            }
+
+            // Thin YouTube-style bottom progress hairline
+            VStack {
+                Spacer(minLength: 0)
+                GeometryReader { barGeo in
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(Color.white.opacity(0.24))
+                        Rectangle()
+                            .fill(theme.accent)
+                            .frame(width: barGeo.size.width * frac)
+                    }
+                }
+                .frame(height: 2.5)
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    private func resolvedMiniOrigin(safeW: CGFloat, safeH: CGFloat, miniW: CGFloat, miniH: CGFloat) -> CGPoint {
+        let edgePad: CGFloat = 12
+        let topPad: CGFloat = 60
+        let hasMusicBar = MusicPlayerEngine.shared.hasActiveTrack
+        let bottomPad: CGFloat = hasMusicBar ? 152 : 94
+        let x = miniCornerRight ? max(edgePad, safeW - miniW - edgePad) : edgePad
+        let y = miniCornerBottom ? max(topPad, safeH - miniH - bottomPad) : topPad
+        return CGPoint(x: x, y: y)
+    }
+
+    private var portraitHeaderSwipeDownGesture: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                guard !isLandscape, !cinema.isMinimized else { return }
+                if value.translation.height > 0 {
+                    minimizeDragY = min(280, value.translation.height)
+                }
+            }
+            .onEnded { value in
+                guard !isLandscape, !cinema.isMinimized else { return }
+                if value.translation.height > 76 || value.predictedEndTranslation.height > 140 {
+                    Haptics.tap()
+                    minimizeDragY = 0
+                    cinema.minimizePlayer()
+                } else {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
+                        minimizeDragY = 0
+                    }
+                }
+            }
+    }
+
+    private func miniPlayerDragGesture(safeW: CGFloat, safeH: CGFloat, miniW: CGFloat, miniH: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 6)
+            .onChanged { value in
+                miniDragTranslation = value.translation
+            }
+            .onEnded { value in
+                let base = resolvedMiniOrigin(safeW: safeW, safeH: safeH, miniW: miniW, miniH: miniH)
+                let endCenterX = base.x + miniW * 0.5 + value.predictedEndTranslation.width * 0.45
+                let endCenterY = base.y + miniH * 0.5 + value.predictedEndTranslation.height * 0.45
+
+                // Swiping up strongly expands back to full player (YouTube feel!)
+                if miniCornerBottom && value.translation.height < -130 && abs(value.translation.width) < 90 {
+                    Haptics.tap()
+                    miniDragTranslation = .zero
+                    cinema.expandPlayer()
+                    return
+                }
+                // Swiping far below bottom closes mini-player cleanly
+                if miniCornerBottom && value.translation.height > 110 && abs(value.translation.width) < 90 {
+                    Haptics.tap()
+                    miniDragTranslation = .zero
+                    cinema.closePlayer()
+                    return
+                }
+
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
+                    miniCornerRight = endCenterX >= safeW * 0.5
+                    miniCornerBottom = endCenterY >= safeH * 0.48
+                    miniDragTranslation = .zero
+                }
+            }
+    }
+
+    private func revealMiniControlsTemporarily() {
+        miniControlsHideTask?.cancel()
+        withAnimation(.easeOut(duration: 0.18)) { showMiniControls = true }
+        miniControlsHideTask = Task {
+            try? await Task.sleep(for: .milliseconds(3200))
+            guard !Task.isCancelled, cinema.isMinimized, cinema.localIsPlaying else { return }
+            withAnimation(.easeOut(duration: 0.22)) { showMiniControls = false }
+        }
     }
 
     @ViewBuilder
@@ -272,6 +522,8 @@ struct CinemaPlayerOverlayView: View {
             }
             .allowsHitTesting(false)
         }
+
+        CinemaDanmakuStageOverlayView(stageSize: stageSize)
     }
 
     @ViewBuilder
@@ -291,6 +543,36 @@ struct CinemaPlayerOverlayView: View {
             )
         }
 
+        // Skip Recap / Intro / Preview Floating Fill Button (Always crisp above bottom controls!)
+        if let skipPrompt = cinema.activeSkipPrompt, cinema.isVideoElementReady,
+           !(isLandscape && (isScreenLocked || showLandscapeEpisodeDrawer || showLandscapeCommentsDrawer)) {
+            VStack {
+                Spacer(minLength: 0)
+                HStack {
+                    Spacer(minLength: 0)
+                    CinemaSkipSegmentButton(prompt: skipPrompt) {
+                        cinema.skipActiveSegment()
+                    }
+                }
+                .padding(.horizontal, isLandscape ? 24 : 12)
+                .padding(.bottom, isLandscape ? (isHudVisible ? 98 : 22) : (isHudVisible ? 56 : 12))
+            }
+            .transition(.opacity.combined(with: .scale(scale: 0.94)))
+        }
+
+        // Watch Party Partner Buffering Banner
+        if let bufName = cinema.partnerBufferingName, cinema.isWatchTogetherActive,
+           !(isLandscape && (isScreenLocked || showLandscapeEpisodeDrawer)) {
+            VStack {
+                CinemaWatchPartyBufferingPill(partnerName: bufName) {
+                    cinema.resumeSoloFromPartnerBuffering()
+                }
+                .padding(.top, isLandscape ? (isHudVisible ? 58 : 16) : 12)
+                Spacer(minLength: 0)
+            }
+            .transition(.opacity.combined(with: .scale(scale: 0.95)))
+        }
+
         if cinema.showNextEpisodePrompt, let item = cinema.activeItem, item.mediaType != .movie,
            !(isLandscape && (isScreenLocked || showLandscapeEpisodeDrawer || showLandscapeCommentsDrawer)) {
             VStack {
@@ -300,6 +582,7 @@ struct CinemaPlayerOverlayView: View {
                     let nextEpNum = cinema.nextEpisodeHint?.episode ?? (item.episode + 1)
                     CinemaNextEpisodePromptCard(
                         nextLabel: AppStrings.t("Ep \(nextEpNum) Berikutnya", en: "Next Ep \(nextEpNum)"),
+                        countdownSec: cinema.autoNextCountdownSec,
                         onWatchCredits: { cinema.dismissNextEpisodePrompt() },
                         onPlayNext: { cinema.playNextEpisode() }
                     )
@@ -310,7 +593,7 @@ struct CinemaPlayerOverlayView: View {
             .transition(.opacity)
         }
 
-        let showCurtain = !cinema.isVideoElementReady && !cinema.showWebControlsFallback && !isStartupCurtainDismissed && cinema.webController.lastErrorMessage == nil
+        let showCurtain = (!cinema.isVideoElementReady || cinema.webController.isLoading) && !cinema.showWebControlsFallback && !isStartupCurtainDismissed && cinema.webController.lastErrorMessage == nil
         if showCurtain {
             CinemaStartupCurtainView(
                 isLandscape: isLandscape,
@@ -322,11 +605,9 @@ struct CinemaPlayerOverlayView: View {
             )
             .transition(.opacity)
         } else if cinema.webController.isLoading && cinema.webController.lastErrorMessage == nil {
-            CinemaCircularSpinner(size: isLandscape ? 42 : 34, lineWidth: isLandscape ? 3.2 : 2.8)
-                .allowsHitTesting(false)
+            CinemaCenterBufferingView(isLandscape: isLandscape)
         } else if cinema.isBuffering && !isHudVisible && cinema.webController.lastErrorMessage == nil {
-            CinemaCircularSpinner(size: isLandscape ? 42 : 34, lineWidth: isLandscape ? 3.2 : 2.8)
-                .allowsHitTesting(false)
+            CinemaCenterBufferingView(isLandscape: isLandscape)
         }
 
         if let errorMsg = cinema.webController.lastErrorMessage {
@@ -369,6 +650,10 @@ struct CinemaPlayerOverlayView: View {
                             mediaBadge: activeMediaBadge,
                             onExitLandscape: { exitLandscapeMode() },
                             onOpenSourceSheet: { hudHideTask?.cancel(); showSourceSheet = true },
+                            onEnterPiP: {
+                                hideHud()
+                                cinema.triggerPictureInPicture()
+                            },
                             onUserInteraction: { scheduleHudAutoHide() }
                         )
                         .environment(store)
@@ -447,6 +732,7 @@ struct CinemaPlayerOverlayView: View {
                                 }
                             },
                             onOpenAudioSubtitle: { hudHideTask?.cancel(); showAudioSubtitleSheet = true },
+                            onOpenSettings: { hudHideTask?.cancel(); showSettingsSheet = true },
                             onOpenComments: {
                                 hudHideTask?.cancel()
                                 withAnimation(.easeOut(duration: 0.20)) {
@@ -460,6 +746,7 @@ struct CinemaPlayerOverlayView: View {
                         CinemaPortraitStageBottomBarView(
                             showSpeedBar: $showSpeedBar,
                             onOpenAudioSubtitle: { hudHideTask?.cancel(); showAudioSubtitleSheet = true },
+                            onOpenSettings: { hudHideTask?.cancel(); showSettingsSheet = true },
                             onEnterLandscape: { enterLandscapeMode() },
                             onUserInteraction: { scheduleHudAutoHide() }
                         )
@@ -585,7 +872,11 @@ struct CinemaPlayerOverlayView: View {
                 scrubThumbFraction = CGFloat(min(1, max(0, cinema.localPositionSec / max(1, cinema.localDurationSec))))
                 isScrubbingTimeline = true
                 hudHideTask?.cancel()
-            } else if abs(dy) >= 14 {
+            } else if !isLandscape && dy >= 16 && abs(dy) > abs(dx) * 1.25 {
+                // Portrait swipe-down smoothly minimizes to YouTube-style floating mini-player
+                activeDragAxis = .portraitMinimize
+                hudHideTask?.cancel()
+            } else if isLandscape && abs(dy) >= 14 {
                 let startRelX = stageSize.width > 0 ? (value.startLocation.x / stageSize.width) : 0.5
                 if startRelX < 0.46 {
                     activeDragAxis = .leftBrightness
@@ -604,6 +895,8 @@ struct CinemaPlayerOverlayView: View {
         }
 
         switch activeDragAxis {
+        case .portraitMinimize:
+            minimizeDragY = max(0, min(280, dy))
         case .leftBrightness:
             let sensitivity = max(120, stageSize.height * 0.65)
             let next = max(0.02, min(1.0, dragStartValue - (dy / sensitivity)))
@@ -629,6 +922,16 @@ struct CinemaPlayerOverlayView: View {
     private func handleStageDragEnded() {
         defer { activeDragAxis = .undecided }
         switch activeDragAxis {
+        case .portraitMinimize:
+            if minimizeDragY > 76 {
+                Haptics.tap()
+                minimizeDragY = 0
+                cinema.minimizePlayer()
+            } else {
+                withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
+                    minimizeDragY = 0
+                }
+            }
         case .leftBrightness, .rightVolume:
             meterHideTask?.cancel()
             meterHideTask = Task {
@@ -676,7 +979,7 @@ struct CinemaPlayerOverlayView: View {
         hudHideTask?.cancel()
         hudHideTask = Task {
             try? await Task.sleep(for: .milliseconds(4200))
-            guard !Task.isCancelled, !isScrubbingTimeline, !showSourceSheet, !showAudioSubtitleSheet,
+            guard !Task.isCancelled, !isScrubbingTimeline, !showSourceSheet, !showAudioSubtitleSheet, !showSettingsSheet,
                   !showLandscapeEpisodeDrawer, !showLandscapeCommentsDrawer, cinema.localIsPlaying else { return }
             withAnimation(.easeOut(duration: 0.22)) {
                 showLandscapeReactions = false
@@ -699,16 +1002,25 @@ struct CinemaPlayerOverlayView: View {
         startupCurtainTask?.cancel()
         isStartupCurtainDismissed = false
         startupCurtainTask = Task {
-            try? await Task.sleep(for: .milliseconds(5500))
+            try? await Task.sleep(for: .milliseconds(7500))
             guard !Task.isCancelled, !cinema.isVideoElementReady, !cinema.showWebControlsFallback else { return }
             withAnimation(.easeOut(duration: 0.28)) { isStartupCurtainDismissed = true }
             cinema.showToast(AppStrings.t("Ketuk pemutar untuk memulai video", en: "Tap player to start video"))
         }
     }
 
+    private func scheduleViewportResync() {
+        cinema.webController.forceViewportSync()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(240))
+            cinema.webController.forceViewportSync()
+        }
+    }
+
     private func cancelAllGestureTasks() {
         hudHideTask?.cancel(); unlockHintTask?.cancel(); singleTapTask?.cancel()
         seekArcHideTask?.cancel(); meterHideTask?.cancel(); startupCurtainTask?.cancel()
+        miniControlsHideTask?.cancel()
     }
 }
 
@@ -854,6 +1166,29 @@ private struct CinemaLandscapeEpisodeDrawer: View {
         let fetched = await TmdbService.shared.fetchTvSeason(tvId: tmdbId, seasonNumber: season)
         if !Task.isCancelled && selectedSeason == season { seasonDetail = fetched }
         isLoading = false
+    }
+}
+
+// MARK: - Isolated Live Subtitle Cue Host (Prevents 4Hz Cue Ticks From Re-Evaluating WKWebView Stage!)
+
+private struct CinemaLiveSubtitleCueHost: View {
+    let isLandscape: Bool
+    let isHudVisible: Bool
+    private var cinema: CinemaWatchStore { CinemaWatchStore.shared }
+
+    var body: some View {
+        let hasPrimary = !cinema.activeSubtitleCue.isEmpty
+        let hasSecondary = !cinema.activeSecondarySubtitleCue.isEmpty
+        if !cinema.showWebControlsFallback && (hasPrimary || hasSecondary) {
+            CinemaNetflixSubtitleOverlay(
+                cueText: cinema.activeSubtitleCue,
+                secondaryCueText: cinema.activeSecondarySubtitleCue,
+                secondaryPosition: cinema.secondarySubtitlePosition,
+                style: cinema.subtitleStyle,
+                isLandscape: isLandscape,
+                isHudVisible: isHudVisible
+            )
+        }
     }
 }
 

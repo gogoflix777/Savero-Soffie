@@ -1,11 +1,18 @@
 import SwiftUI
 
 private enum RomanticSubTab: String, CaseIterable, Identifiable {
-    case surat = "Surat"
-    case kilasBalik = "Kilas balik"
-    case wrapped = "Wrapped"
+    case surat
+    case kilasBalik
+    case wrapped
 
     var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .surat: return AppStrings.t("Surat", en: "Letters")
+        case .kilasBalik: return AppStrings.t("Kilas Balik", en: "Timeline")
+        case .wrapped: return "Wrapped"
+        }
+    }
 }
 
 private struct SemarangMilestone: Identifiable {
@@ -90,7 +97,7 @@ struct RomanticView: View {
                 LiquidGlassSegmentedControl(
                     items: RomanticSubTab.allCases,
                     selection: $subTab,
-                    title: { $0.rawValue }
+                    title: \.label
                 )
 
                 switch subTab {
@@ -153,7 +160,10 @@ struct RomanticView: View {
                                 activeSheet = .readLetter(letter)
                             } else {
                                 Haptics.warning()
-                                store.showBanner("Tersegel hingga \(JakartaDate.formatDisplay(letter.unlockDate))")
+                                store.showBanner(AppStrings.t(
+                                    "Tersegel hingga \(JakartaDate.formatDisplay(letter.unlockDate))",
+                                    en: "Sealed until \(JakartaDate.formatDisplay(letter.unlockDate))"
+                                ))
                             }
                         } label: {
                             HStack(spacing: 12) {

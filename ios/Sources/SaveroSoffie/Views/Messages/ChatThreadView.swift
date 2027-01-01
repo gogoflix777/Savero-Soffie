@@ -382,6 +382,7 @@ struct ChatThreadView: View {
                         thread: thread,
                         threadId: threadId,
                         inputState: composerInputState,
+                        isTrayOpen: activeTray.isOpen,
                         onSendText: { text in
                             sendDraftText(text)
                         },
@@ -558,7 +559,10 @@ struct ChatThreadView: View {
             handleKeyboardDidShow()
         }
         .onChange(of: activeTray) { _, next in
-            if !next.isOpen {
+            if next.isOpen {
+                composerInputState.activeSlashQuery = nil
+                composerInputState.activeMentionQuery = nil
+            } else {
                 isGiphySearchFocused = false
                 pendingTrayCloseOnKeyboardShow = false
                 trayCloseFallbackTask?.cancel()

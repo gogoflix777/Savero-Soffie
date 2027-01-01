@@ -11,8 +11,8 @@ struct CinemaPortraitHeaderBarView: View {
 
     var body: some View {
         let _ = theme.palette
-        HStack(spacing: 10) {
-            Button { Haptics.tap(); cinema.closePlayer() } label: {
+        HStack(spacing: 8) {
+            Button { Haptics.tap(); cinema.minimizePlayer() } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(theme.ink)
@@ -21,7 +21,7 @@ struct CinemaPortraitHeaderBarView: View {
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.separator, lineWidth: 0.5))
             }
             .buttonStyle(CinemaQuietPressStyle(scale: 0.95))
-            .accessibilityLabel(AppStrings.t("Tutup pemutar", en: "Close player"))
+            .accessibilityLabel(AppStrings.t("Perkecil pemutar", en: "Minimize player"))
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(cinema.activeItem?.title ?? AppStrings.t("Sinema", en: "Cinema"))
@@ -66,6 +66,17 @@ struct CinemaPortraitHeaderBarView: View {
             }
             .buttonStyle(CinemaQuietPressStyle(scale: 0.96))
             .accessibilityLabel(AppStrings.t("Pilih server", en: "Select server"))
+
+            Button { Haptics.tap(); cinema.closePlayer() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(theme.secondaryInk)
+                    .frame(width: 32, height: 32)
+                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.separator, lineWidth: 0.5))
+            }
+            .buttonStyle(CinemaQuietPressStyle(scale: 0.95))
+            .accessibilityLabel(AppStrings.t("Tutup pemutar", en: "Close player"))
         }
         .padding(.horizontal, 12).padding(.vertical, 8).background(theme.canvas)
         .overlay(alignment: .bottom) { Rectangle().fill(theme.separator.opacity(0.6)).frame(height: 0.5) }
@@ -199,13 +210,12 @@ struct CinemaTimelineScrubberView: View {
                         .frame(height: barH)
 
                     Capsule()
-                        .fill(theme.accent)
+                        .fill(cinema.effectivePlayerAccentColor)
                         .frame(width: max(0, trackW * frac), height: barH)
 
                     Circle()
-                        .fill(theme.accent)
+                        .fill(cinema.effectivePlayerAccentColor)
                         .frame(width: thumbD, height: thumbD)
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.90), lineWidth: 1.5))
                         .shadow(color: Color.black.opacity(0.45), radius: 3, y: 1)
                         .offset(x: max(0, min(trackW - thumbD, trackW * frac - thumbD / 2)))
                 }
@@ -252,6 +262,7 @@ struct CinemaLandscapeTopBarView: View {
     let mediaBadge: String?
     let onExitLandscape: () -> Void
     let onOpenSourceSheet: () -> Void
+    let onEnterPiP: () -> Void
     let onUserInteraction: () -> Void
 
     private var cinema: CinemaWatchStore { CinemaWatchStore.shared }
@@ -271,7 +282,7 @@ struct CinemaLandscapeTopBarView: View {
                     .lineLimit(1)
                     .shadow(color: Color.black.opacity(0.6), radius: 3, y: 1)
                 if let badge = mediaBadge {
-                    Text("\(badge) · \(cinema.activeProvider.displayName)")
+                    Text("\(badge) · \(cinema.activeProvider.displayName) · \(cinema.currentQualityShortLabel)")
                         .font(.system(size: 11.5).monospacedDigit())
                         .foregroundStyle(Color.white.opacity(0.76))
                         .lineLimit(1)
@@ -286,7 +297,14 @@ struct CinemaLandscapeTopBarView: View {
             }
 
             CinemaHUDIconButton(symbol: "pip.enter", size: 17, label: "Picture in Picture") {
-                Haptics.tap(); cinema.triggerPictureInPicture()
+                Haptics.tap(); onEnterPiP()
+            }
+            CinemaHUDIconButton(
+                symbol: cinema.liveChatEnabled ? "text.bubble.fill" : "text.bubble",
+                size: 16,
+                label: AppStrings.t("Live Chat", en: "Live Chat")
+            ) {
+                Haptics.selection(); cinema.toggleLiveChatEnabled(); onUserInteraction()
             }
             CinemaHUDIconButton(
                 symbol: cinema.isAspectFill ? "arrow.down.right.and.arrow.up.left" : "aspectratio",
@@ -356,6 +374,7 @@ struct CinemaLandscapeBottomBarView: View {
     let onLockScreen: () -> Void
     let onOpenEpisodes: () -> Void
     let onOpenAudioSubtitle: () -> Void
+    let onOpenSettings: () -> Void
     let onOpenComments: () -> Void
     let onExitLandscape: () -> Void
     let onUserInteraction: () -> Void
@@ -377,20 +396,10 @@ struct CinemaLandscapeBottomBarView: View {
                 }
                 .padding(.horizontal, 8).padding(.vertical, 2)
                 .background(Color.black.opacity(0.72), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5))
                 .transition(.opacity)
             }
 
             HStack(spacing: 0) {
-                CinemaBottomToolButton(
-                    icon: "gauge.with.dots.needle.67percent",
-                    title: cinema.playbackRate == 1.0 ? AppStrings.t("Kecepatan", en: "Speed") : String(format: "%.2g×", cinema.playbackRate),
-                    isActive: showSpeedBar || cinema.playbackRate != 1.0
-                ) {
-                    Haptics.selection(); onUserInteraction()
-                    withAnimation(.easeOut(duration: 0.18)) { showSpeedBar.toggle() }
-                }
-
                 CinemaBottomToolButton(icon: "lock", title: AppStrings.t("Kunci", en: "Lock")) {
                     Haptics.tap(); onLockScreen()
                 }
@@ -403,17 +412,26 @@ struct CinemaLandscapeBottomBarView: View {
 
                 CinemaBottomToolButton(
                     icon: cinema.hasActiveSubtitle ? "captions.bubble.fill" : "captions.bubble",
-                    title: AppStrings.t("Audio & Sub", en: "Audio & Sub"),
+                    title: "Subtitle",
                     isActive: cinema.hasActiveSubtitle
                 ) {
                     Haptics.tap(); onOpenAudioSubtitle()
                 }
 
-                CinemaSleepTimerToolMenu()
+                CinemaBottomToolButton(
+                    icon: "gearshape.fill",
+                    title: AppStrings.t("Pengaturan", en: "Settings"),
+                    isActive: cinema.pictureAudioConfig.isModified || cinema.playbackRate != 1.0 || cinema.hasSleepTimerActive
+                ) {
+                    Haptics.tap(); onOpenSettings()
+                }
 
                 CinemaBottomToolButton(icon: "face.smiling", title: AppStrings.t("Reaksi", en: "React"), isActive: showReactions) {
                     Haptics.selection(); onUserInteraction()
-                    withAnimation(.easeOut(duration: 0.18)) { showReactions.toggle() }
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        showSpeedBar = false
+                        showReactions.toggle()
+                    }
                 }
 
                 CinemaBottomToolButton(icon: "text.bubble", title: AppStrings.t("Komentar", en: "Comments")) {
@@ -429,18 +447,19 @@ struct CinemaLandscapeBottomBarView: View {
 }
 
 private struct CinemaSleepTimerToolMenu: View {
+    var onWillInteract: () -> Void = {}
     private var cinema: CinemaWatchStore { CinemaWatchStore.shared }
     private var theme: ThemeEngine { ThemeEngine.shared }
 
     var body: some View {
         let _ = theme.palette
         Menu {
-            Button { cinema.setSleepTimer(minutes: nil, endOfEpisode: false) } label: {
+            Button { onWillInteract(); cinema.setSleepTimer(minutes: nil, endOfEpisode: false) } label: {
                 if !cinema.hasSleepTimerActive { Label(AppStrings.t("Mati", en: "Off"), systemImage: "checkmark") }
                 else { Text(AppStrings.t("Mati", en: "Off")) }
             }
             ForEach([15, 30, 45, 60], id: \.self) { mins in
-                Button { cinema.setSleepTimer(minutes: mins, endOfEpisode: false) } label: {
+                Button { onWillInteract(); cinema.setSleepTimer(minutes: mins, endOfEpisode: false) } label: {
                     if cinema.sleepTimerMinutes == mins && !cinema.sleepTimerEndOfEpisode {
                         Label(AppStrings.t("\(mins) menit", en: "\(mins) min"), systemImage: "checkmark")
                     } else {
@@ -449,7 +468,7 @@ private struct CinemaSleepTimerToolMenu: View {
                 }
             }
             if let type = cinema.activeItem?.mediaType, type != .movie {
-                Button { cinema.setSleepTimer(minutes: nil, endOfEpisode: true) } label: {
+                Button { onWillInteract(); cinema.setSleepTimer(minutes: nil, endOfEpisode: true) } label: {
                     if cinema.sleepTimerEndOfEpisode { Label(AppStrings.t("Akhir Episode", en: "End of Episode"), systemImage: "checkmark") }
                     else { Text(AppStrings.t("Akhir Episode", en: "End of Episode")) }
                 }
@@ -468,6 +487,7 @@ private struct CinemaSleepTimerToolMenu: View {
             .padding(.vertical, 4)
             .contentShape(Rectangle())
         }
+        .simultaneousGesture(TapGesture().onEnded { onWillInteract() })
     }
 }
 
@@ -551,6 +571,7 @@ struct CinemaPortraitStageTopBarView: View {
 struct CinemaPortraitStageBottomBarView: View {
     @Binding var showSpeedBar: Bool
     let onOpenAudioSubtitle: () -> Void
+    let onOpenSettings: () -> Void
     let onEnterLandscape: () -> Void
     let onUserInteraction: () -> Void
 
@@ -560,30 +581,32 @@ struct CinemaPortraitStageBottomBarView: View {
     var body: some View {
         let _ = theme.palette
         HStack(spacing: 12) {
-            Button {
-                Haptics.selection()
-                withAnimation(.easeOut(duration: 0.18)) { showSpeedBar.toggle() }
-                onUserInteraction()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "gauge.with.dots.needle.67percent").font(.system(size: 12.5, weight: .medium))
-                    Text(String(format: "%.2g×", cinema.playbackRate)).font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                }
-                .foregroundStyle(showSpeedBar ? theme.accent : .white)
-                .frame(height: 28)
-            }
-            .buttonStyle(CinemaQuietPressStyle(scale: 0.94))
+            CinemaSyncHudPill(onTapOpenSync: onOpenAudioSubtitle)
 
             Button {
                 Haptics.tap(); onOpenAudioSubtitle()
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: cinema.hasActiveSubtitle ? "captions.bubble.fill" : "captions.bubble")
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                         .contentTransition(.symbolEffect(.replace.downUp.byLayer))
-                    Text("Sub").font(.system(size: 11.5, weight: .medium))
+                    Text("Sub")
+                        .font(.system(size: 11.5, weight: .medium))
                 }
-                .foregroundStyle(cinema.hasActiveSubtitle ? theme.accent : .white)
+                .foregroundStyle(cinema.hasActiveSubtitle ? cinema.effectivePlayerAccentColor : .white)
+                .frame(height: 28)
+            }
+            .buttonStyle(CinemaQuietPressStyle(scale: 0.94))
+
+            Button {
+                Haptics.tap(); onOpenSettings()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "gearshape.fill").font(.system(size: 12.5, weight: .medium))
+                    Text(cinema.currentQualityShortLabel)
+                        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                }
+                .foregroundStyle(cinema.pictureAudioConfig.isModified || cinema.preferredQualityHeight > 0 ? cinema.effectivePlayerAccentColor : .white)
                 .frame(height: 28)
             }
             .buttonStyle(CinemaQuietPressStyle(scale: 0.94))
@@ -726,23 +749,76 @@ struct CinemaLandscapeLockShieldView: View {
 }
 
 struct CinemaLandscapeCommentsDrawerView: View {
+    var isSideSplit: Bool = false
     let onClose: () -> Void
+    @State private var activePane: DrawerPane = .liveChat
     private var cinema: CinemaWatchStore { CinemaWatchStore.shared }
+    private var theme: ThemeEngine { ThemeEngine.shared }
+
+    private enum DrawerPane: String, CaseIterable {
+        case liveChat, comments
+        var title: String {
+            switch self {
+            case .liveChat: return "Live Chat"
+            case .comments: return AppStrings.t("Komentar", en: "Comments")
+            }
+        }
+    }
 
     var body: some View {
-        ZStack {
-            Color.black.opacity(0.84).ignoresSafeArea()
-            if let item = cinema.activeItem {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text(AppStrings.t("Komentar · \(item.title)", en: "Comments · \(item.title)"))
-                            .font(.system(size: 14, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
-                        Spacer()
-                        Button { Haptics.tap(); onClose() } label: {
-                            Image(systemName: "xmark").font(.system(size: 14, weight: .medium)).foregroundStyle(.white)
-                                .frame(width: 34, height: 34).background(Color.white.opacity(0.14), in: Circle())
-                        }.buttonStyle(CinemaQuietPressStyle(scale: 0.92))
+        let _ = theme.palette
+        Group {
+            if isSideSplit {
+                drawerPanelBody
+            } else {
+                HStack(spacing: 0) {
+                    Color.black.opacity(0.28)
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            Haptics.tap()
+                            onClose()
+                        }
+                    drawerPanelBody
+                        .frame(width: 348)
+                }
+                .ignoresSafeArea()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var drawerPanelBody: some View {
+        if let item = cinema.activeItem {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 4) {
+                        ForEach(DrawerPane.allCases, id: \.self) { pane in
+                            let selected = activePane == pane
+                            Button {
+                                Haptics.selection()
+                                activePane = pane
+                            } label: {
+                                Text(pane.title)
+                                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                    .foregroundStyle(selected ? theme.accentInk : Color.white.opacity(0.76))
+                                    .padding(.horizontal, 11)
+                                    .frame(height: 28)
+                                    .background(selected ? theme.accent : Color.white.opacity(0.10), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
+                    Spacer()
+                    Button { Haptics.tap(); onClose() } label: {
+                        Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 30, height: 30).background(Color.white.opacity(0.14), in: Circle())
+                    }.buttonStyle(CinemaQuietPressStyle(scale: 0.92))
+                }
+
+                if activePane == .liveChat {
+                    CinemaLiveChatPanelView(isCompactDarkOverlay: true, onClose: nil)
+                } else {
                     ScrollView {
                         CinemaCommentsTabView(
                             mediaType: item.mediaType, externalId: item.externalId, tmdbId: item.tmdbId, malId: item.malId,
@@ -753,7 +829,13 @@ struct CinemaLandscapeCommentsDrawerView: View {
                         )
                     }.scrollIndicators(.hidden)
                 }
-                .padding(.horizontal, 28).padding(.vertical, 18)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(red: 0.05, green: 0.05, blue: 0.07))
+            .overlay(alignment: cinema.liveChatAnchor == .left ? .trailing : .leading) {
+                Rectangle().fill(Color.white.opacity(0.14)).frame(width: 0.6)
             }
         }
     }

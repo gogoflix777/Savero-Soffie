@@ -192,7 +192,7 @@ actor YouTubeMusicEngine {
         return Self.parseUpNextResponse(data: data, excludingVideoId: videoId)
     }
 
-    // MARK: - 4B. Resolve Official Music Video (Native HLS / H.264 Stream + Watermark-Free Fallback)
+    // MARK: - 4B. Resolve Official Music Video (1:1 YTM Counterpart First -> Verified OMV Search -> Locked Fallback)
 
     func resolveMusicVideo(for track: MusicTrack) async -> ResolvedMusicVideo? {
         let cacheKey = track.youtubeVideoId ?? "\(track.title.lowercased())|\(track.artist.lowercased())"
@@ -200,68 +200,242 @@ actor YouTubeMusicEngine {
             return cached.video
         }
 
-        // 1. Search YouTube Music's "Videos" catalog for the official MV of this song
-        var candidateVideoIds: [(id: String, title: String)] = []
-        let query = "\(track.title) \(track.artist) official music video"
-        let videosBody: [String: Any] = [
-            "context": Self.webRemixContext(),
-            "query": query,
-            "params": "EgWKAQIQAWoKEAMQBBAJEAoQBQ%3D%3D",
-        ]
-        if let data = try? await postWebRemix(endpoint: "search", body: videosBody) {
-            let found = Self.parseSearchResponse(data: data)
-            let ranked = Self.rankMusicVideoCandidates(found, track: track)
-            for item in ranked.prefix(3) {
-                if let vid = item.youtubeVideoId, !vid.isEmpty {
-                    candidateVideoIds.append((vid, item.title))
-                }
-            }
-        }
-        if let fallbackId = track.youtubeVideoId, !fallbackId.isEmpty,
-           !candidateVideoIds.contains(where: { $0.id == fallbackId }) {
-            candidateVideoIds.append((fallbackId, track.title))
-        }
+        var lockedOfficialCandidate: (id: String, title: String)? = nil
 
-        guard !candidateVideoIds.isEmpty else { return nil }
-
-        // 2. Resolve direct native AVPlayer HLS / H.264 video stream (0 watermark, 0 ads, instant seek!)
-        for cand in candidateVideoIds {
-            for client in Self.streamClients.prefix(3) {
-                if let data = try? await postPlayer(videoId: cand.id, client: client),
-                   let resolved = Self.parseMusicVideoPlayerResponse(data: data, videoId: cand.id, title: cand.title, client: client) {
-                    mvCache[cacheKey] = (resolved, Date().addingTimeInterval(2 * 3600))
-                    return resolved
-                }
+        // 1. Primary Truth Source: YouTube Music `/youtubei/v1/next` official 1:1 Song <-> Video counterpart link.
+        //    This is the exact mechanism behind YTM's native "Song / Video" switch and guarantees the true label/VEVO MV.
+        if let vid = track.youtubeVideoId, !vid.isEmpty {
+            let nextBody: [String: Any] = [
+                "context": Self.webRemixContext(),
+                "videoId": vid,
+                "playlistId": "RDAMVM\(vid)",
+                "isAudioOnly": false,
+            ]
+            if let data = try? await postWebRemix(endpoint: "next", body: nextBody),
+               let counterpart = Self.extractOfficialMVCounterpart(from: data, sourceVideoId: vid, fallbackTitle: track.title) {
+                lockedOfficialCandidate = counterpart
             }
         }
 
-        // 3. Fallback: return best videoId so inline muted embed can still play the MV cleanly
-        let best = candidateVideoIds[0]
-        let embedOnly = ResolvedMusicVideo(videoId: best.id, title: best.title, streamURL: nil, headers: [:], isHLS: false)
+        // 2. Fallback: Verified YTM "Videos" search (strictly rejects karaoke, cover, lyric, fan & Pro Sound reuploads).
+        if lockedOfficialCandidate == nil {
+            let cleanTitle = Self.normalizeTrackToken(track.title)
+            let primaryArtist = Self.extractPrimaryArtist(track.artist)
+            let query = "\(cleanTitle) \(primaryArtist) official music video"
+            let videosBody: [String: Any] = [
+                "context": Self.webRemixContext(),
+                "query": query,
+                "params": "EgWKAQIQAWoKEAMQBBAJEAoQBQ==",
+            ]
+            if let data = try? await postWebRemix(endpoint: "search", body: videosBody) {
+                let found = Self.parseSearchResponse(data: data)
+                if let best = Self.pickVerifiedOfficialMV(found, track: track),
+                   let bestId = best.youtubeVideoId, !bestId.isEmpty {
+                    lockedOfficialCandidate = (bestId, best.title)
+                }
+            }
+        }
+
+        guard let verifiedMV = lockedOfficialCandidate else {
+            return nil
+        }
+
+        // 3. Resolve direct native AVPlayer HLS / H.264 stream strictly for the VERIFIED official MV videoId.
+        //    Never downgrade to an unverified fan/karaoke candidate if the label MV is ciphered — lock onto verifiedMV.id!
+        for client in Self.streamClients {
+            if let data = try? await postPlayer(videoId: verifiedMV.id, client: client),
+               let resolved = Self.parseMusicVideoPlayerResponse(data: data, videoId: verifiedMV.id, title: verifiedMV.title, client: client) {
+                mvCache[cacheKey] = (resolved, Date().addingTimeInterval(2 * 3600))
+                return resolved
+            }
+        }
+
+        // 4. Clean muted inline embed fallback locked to the EXACT verified official MV videoId.
+        let embedOnly = ResolvedMusicVideo(videoId: verifiedMV.id, title: verifiedMV.title, streamURL: nil, headers: [:], isHLS: false)
         mvCache[cacheKey] = (embedOnly, Date().addingTimeInterval(30 * 60))
         return embedOnly
     }
 
-    private nonisolated static func rankMusicVideoCandidates(_ items: [MusicTrack], track: MusicTrack) -> [MusicTrack] {
-        let titleNeedle = track.title.lowercased()
-        let artistNeedle = track.artist.lowercased()
-        return items.sorted { a, b in
-            scoreVideoCandidate(a, titleNeedle: titleNeedle, artistNeedle: artistNeedle)
-                > scoreVideoCandidate(b, titleNeedle: titleNeedle, artistNeedle: artistNeedle)
+    /// Walks `/youtubei/v1/next` response for `playlistPanelVideoWrapperRenderer` and extracts the official OMV counterpart.
+    private nonisolated static func extractOfficialMVCounterpart(
+        from data: Data,
+        sourceVideoId: String,
+        fallbackTitle: String
+    ) -> (id: String, title: String)? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) else { return nil }
+        var found: (id: String, title: String)? = nil
+
+        func musicVideoType(of renderer: [String: Any]) -> String? {
+            let nav = renderer["navigationEndpoint"] as? [String: Any]
+            let watch = nav?["watchEndpoint"] as? [String: Any]
+            let configs = watch?["watchEndpointMusicSupportedConfigs"] as? [String: Any]
+            let musicCfg = configs?["watchEndpointMusicConfig"] as? [String: Any]
+            return musicCfg?["musicVideoType"] as? String
         }
+
+        func isWidescreenThumbnail(of renderer: [String: Any]) -> Bool {
+            guard let thumbs = (renderer["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]] else {
+                return false
+            }
+            for t in thumbs {
+                let w = (t["width"] as? Int) ?? 0
+                let h = (t["height"] as? Int) ?? 0
+                if w > 0 && h > 0 && Double(w) / Double(h) >= 1.25 {
+                    return true
+                }
+            }
+            return false
+        }
+
+        func walk(_ node: Any) {
+            if found != nil { return }
+            if let dict = node as? [String: Any] {
+                if let wrapper = dict["playlistPanelVideoWrapperRenderer"] as? [String: Any] {
+                    let primary = (wrapper["primaryRenderer"] as? [String: Any])?["playlistPanelVideoRenderer"] as? [String: Any]
+                    let primaryId = primary?["videoId"] as? String
+                    if primaryId == sourceVideoId {
+                        let primaryType = primary.flatMap(musicVideoType(of:)) ?? ""
+                        if primaryType == "MUSIC_VIDEO_TYPE_OMV" {
+                            let t = extractText(from: primary?["title"]) ?? fallbackTitle
+                            found = (sourceVideoId, t)
+                            return
+                        }
+                        if let counterparts = wrapper["counterpart"] as? [[String: Any]] {
+                            for cp in counterparts {
+                                guard let cpRenderer = (cp["counterpartRenderer"] as? [String: Any])?["playlistPanelVideoRenderer"] as? [String: Any],
+                                      let cpId = cpRenderer["videoId"] as? String, !cpId.isEmpty else { continue }
+                                let cpType = musicVideoType(of: cpRenderer) ?? ""
+                                if cpType == "MUSIC_VIDEO_TYPE_OMV" || (cpType != "MUSIC_VIDEO_TYPE_ATV" && isWidescreenThumbnail(of: cpRenderer)) {
+                                    let t = extractText(from: cpRenderer["title"]) ?? fallbackTitle
+                                    found = (cpId, t)
+                                    return
+                                }
+                            }
+                        }
+                    }
+                }
+                for v in dict.values { walk(v) }
+            } else if let arr = node as? [Any] {
+                for el in arr { walk(el) }
+            }
+        }
+        walk(root)
+        return found
     }
 
-    private nonisolated static func scoreVideoCandidate(_ item: MusicTrack, titleNeedle: String, artistNeedle: String) -> Int {
-        let t = item.title.lowercased()
-        let ar = item.artist.lowercased()
+    private nonisolated static func normalizeTrackToken(_ raw: String) -> String {
+        var s = raw.lowercased()
+        // Strip bracketed/parenthetical suffixes like "(feat. X)", "[Official Audio]", "- Remastered"
+        if let r = s.range(of: #"\s*[\(\[].*?[\)\]]"#, options: .regularExpression) {
+            s.removeSubrange(r)
+        }
+        if let dash = s.range(of: " - ") {
+            s = String(s[..<dash.lowerBound])
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private nonisolated static func extractPrimaryArtist(_ raw: String) -> String {
+        let lower = raw.lowercased()
+        let separators = [",", "&", " feat.", " ft.", " featuring ", " x ", " • ", " · "]
+        var best = lower
+        for sep in separators {
+            if let r = best.range(of: sep) {
+                best = String(best[..<r.lowerBound])
+            }
+        }
+        return best.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private nonisolated static func pickVerifiedOfficialMV(_ items: [MusicTrack], track: MusicTrack) -> MusicTrack? {
+        let scored = items.map { item -> (track: MusicTrack, score: Int) in
+            (item, scoreVideoCandidate(item, track: track))
+        }
+        .filter { $0.score >= 45 }
+        .sorted { $0.score > $1.score }
+        return scored.first?.track
+    }
+
+    private nonisolated static func scoreVideoCandidate(_ item: MusicTrack, track: MusicTrack) -> Int {
+        let rawTitle = track.title.lowercased()
+        let cleanTitle = normalizeTrackToken(track.title)
+        let primaryArtist = extractPrimaryArtist(track.artist)
+
+        let candTitle = item.title.lowercased()
+        let candArtist = item.artist.lowercased()
+        let combined = "\(candTitle) \(candArtist)"
+
+        // 1. Hard-reject karaoke, covers, lyric videos, fan uploads & known third-party karaoke channels
+        let hardRejectTokens: [String] = [
+            "karaoke", "pro sound", "prosound", "minus one", "no vocal", "without vocal",
+            "cover", "lyric", "lirik", "official audio", "audio only",
+            "sped up", "slowed", "nightcore", "8d audio", "reaction",
+            "mashup", "piano version", "guitar cover", "chord", "tutorial",
+            "dance practice", "choreography", "parody", "tiktok", "fan made", "fanmade",
+            "amv", "fancam", "smule", "tribute", "singing", "midi", "orgel", "music box"
+        ]
+        for bad in hardRejectTokens {
+            if combined.contains(bad) && !rawTitle.contains(bad) {
+                return -1000
+            }
+        }
+        let conditionalRejectTokens: [String] = ["live", "concert", "konser", "remix", "acoustic", "akustik", "unplugged", "instrumental"]
+        for bad in conditionalRejectTokens {
+            if combined.contains(bad) && !rawTitle.contains(bad) {
+                return -1000
+            }
+        }
+
+        // 2. Verify strong title overlap
         var score = 0
-        if t.contains(titleNeedle) || titleNeedle.contains(t) { score += 40 }
-        if ar.contains(artistNeedle) || artistNeedle.contains(ar) || t.contains(artistNeedle) { score += 25 }
-        if t.contains("official music video") || t.contains("official video") || t.contains("official mv") { score += 50 }
-        else if t.contains("mv") || t.contains("music video") { score += 28 }
-        if t.contains("lyric") || t.contains("lirik") || t.contains("audio") { score -= 45 }
-        if t.contains("sped up") || t.contains("slowed") || t.contains("karaoke") || t.contains("cover") || t.contains("reaction") || t.contains("remix") { score -= 60 }
-        if item.durationSeconds > 60 && item.durationSeconds < 600 { score += 10 }
+        let titleWords = cleanTitle
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count >= 2 }
+        let matchedTitleWords = titleWords.filter { candTitle.contains($0) }.count
+        let titleOverlapRatio = titleWords.isEmpty ? 0.0 : Double(matchedTitleWords) / Double(titleWords.count)
+
+        if !cleanTitle.isEmpty && (candTitle.contains(cleanTitle) || cleanTitle.contains(candTitle)) {
+            score += 45
+        } else if titleOverlapRatio >= 0.70 {
+            score += 32
+        } else {
+            return -500 // Different song title
+        }
+
+        // 3. Verify artist or official label/VEVO channel ownership
+        let artistMatches = !primaryArtist.isEmpty && (
+            candArtist.contains(primaryArtist) ||
+            primaryArtist.contains(candArtist) ||
+            candTitle.contains(primaryArtist)
+        )
+        let labelHints = ["vevo", "official", "records", "musica", "aquarius", "trinity", "nagaswara", "sony", "warner", "universal", "hits", "pelangi", "music"]
+        let hasOfficialChannelHint = labelHints.contains(where: { candArtist.contains($0) })
+
+        if artistMatches {
+            score += 35
+        } else if hasOfficialChannelHint && candTitle.contains(primaryArtist) {
+            score += 25
+        } else {
+            return -500 // Unverified uploader / unrelated artist
+        }
+
+        // 4. Bonus for explicit official MV cues & realistic song duration
+        if candTitle.contains("official music video") || candTitle.contains("official video") || candTitle.contains("official mv") || candTitle.contains("video klip resmi") {
+            score += 45
+        } else if candTitle.contains("mv") || candTitle.contains("music video") || candTitle.contains("video klip") {
+            score += 22
+        }
+        if candArtist.contains("vevo") {
+            score += 20
+        }
+        if track.durationSeconds > 30 && item.durationSeconds > 30 {
+            let diff = abs(track.durationSeconds - item.durationSeconds)
+            if diff <= 45 { score += 15 }
+            else if diff > 180 { score -= 40 }
+        } else if item.durationSeconds >= 90 && item.durationSeconds <= 540 {
+            score += 8
+        }
+
         return score
     }
 
@@ -860,8 +1034,9 @@ actor YouTubeMusicEngine {
 
     func fetchCharts(regionCode: String = "ID", forceRefresh: Bool = false) async -> MusicChartsPayload? {
         let gl = regionCode.uppercased()
+        let selectedCountry = (gl == "US" || gl == "ZZ") ? "ZZ" : gl
         if !forceRefresh,
-           let cached = chartsCache[gl],
+           let cached = chartsCache[selectedCountry],
            Date().timeIntervalSince(cached.fetchedAt) < 30 * 60 {
             return cached.payload
         }
@@ -870,17 +1045,20 @@ actor YouTubeMusicEngine {
                 "client": [
                     "clientName": "WEB_REMIX",
                     "clientVersion": Self.webRemixVersion,
-                    "hl": gl == "ID" ? "id" : "en",
-                    "gl": gl,
+                    "hl": selectedCountry == "ID" ? "id" : "en",
+                    "gl": selectedCountry == "ZZ" ? "US" : selectedCountry,
                 ]
             ],
             "browseId": "FEmusic_charts",
+            "formData": [
+                "selectedValues": [selectedCountry]
+            ],
         ]
         guard let data = try? await postWebRemix(endpoint: "browse", body: body) else {
-            return chartsCache[gl]?.payload
+            return chartsCache[selectedCountry]?.payload
         }
-        let payload = Self.parseChartsBrowseResponse(data: data, regionCode: gl)
-        chartsCache[gl] = (payload, Date())
+        let payload = Self.parseChartsBrowseResponse(data: data, regionCode: selectedCountry)
+        chartsCache[selectedCountry] = (payload, Date())
         return payload
     }
 

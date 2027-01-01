@@ -282,7 +282,7 @@ struct PetaHubView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
-                .padding(.bottom, (keyboard.isKeyboardVisible || isProfileReplyFocused) ? 10 : 88)
+                .padding(.bottom, (keyboard.isKeyboardVisible || isProfileReplyFocused) ? 10 : (MusicPlayerEngine.shared.hasActiveTrack ? 148 : 84))
             }
         }
         .onAppear {
@@ -419,87 +419,91 @@ struct PetaHubView: View {
             }
             .transition(.opacity)
         } else {
-            HStack(spacing: 8) {
-                // Unified Quiet Map Title / Live OTW Status Pill (Matches 36pt header bar rhythm!)
-                HStack(spacing: 6) {
-                    if let partnerTrip = store.activeOtwTrip(for: store.activeProfile.partner) {
-                        Circle().fill(SemanticPalette.trafficSmooth).frame(width: 7, height: 7)
-                        Text("\(store.partnerDisplayName) OTW · \(partnerTrip.formattedDuration)")
-                            .font(.system(size: 13.5, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(theme.ink)
-                            .lineLimit(1)
-                    } else if isMyOtwActive, let el = locEngine.activeOtwElapsedMinutes {
-                        Circle().fill(theme.accent).frame(width: 7, height: 7)
-                        Text("OTW · \(el) mnt")
-                            .font(.system(size: 13.5, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(theme.ink)
-                    } else {
-                        Text(AppStrings.tabMap)
-                            .font(.system(size: 16, weight: .semibold))
-                            .tracking(-0.2)
-                            .foregroundStyle(theme.ink)
-                        if fogDisplayMode != .clean {
-                            Text("· \(store.visitedFogCells.count)")
-                                .font(.system(size: 12.5, weight: .medium).monospacedDigit())
-                                .foregroundStyle(theme.secondaryInk)
+            AdaptiveChromeGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    // Unified High-Contrast Map Status Pill
+                    HStack(spacing: 6) {
+                        if let partnerTrip = store.activeOtwTrip(for: store.activeProfile.partner) {
+                            Circle().fill(SemanticPalette.trafficSmooth).frame(width: 7, height: 7)
+                            Text("\(store.partnerDisplayName) OTW · \(partnerTrip.formattedDuration)")
+                                .font(.footnote.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(theme.ink)
+                                .lineLimit(1)
+                        } else if isMyOtwActive, let el = locEngine.activeOtwElapsedMinutes {
+                            Circle().fill(theme.accent).frame(width: 7, height: 7)
+                            Text(AppStrings.t("OTW · \(el) mnt", en: "OTW · \(el) min"))
+                                .font(.footnote.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(theme.ink)
+                        } else {
+                            Text(AppStrings.tabMap)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(theme.ink)
+                            if fogDisplayMode != .clean {
+                                Text("· \(store.visitedFogCells.count)")
+                                    .font(.caption.weight(.medium).monospacedDigit())
+                                    .foregroundStyle(theme.secondaryInk)
+                            }
                         }
                     }
-                }
-                .padding(.horizontal, 14)
-                .frame(height: 36)
-                .liquidGlassPill(interactive: false)
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+                    .adaptiveAppChrome(shape: .capsule, interactive: false, emphasis: .highContrast)
 
-                Spacer(minLength: 4)
+                    Spacer(minLength: 4)
 
-                // Live Weather & Solar Chip (Tap -> Layers & Atmosphere Sheet)
-                Button {
-                    Haptics.tap()
-                    activeSheet = .layers
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: activeWeatherKind.symbolName(isNight: activeSolarPhase == .night))
-                            .font(.system(size: 13.5, weight: .medium))
-                            .symbolRenderingMode(.multicolor)
-                        Text(primaryWeather?.roundedTempText ?? activeSolarPhase.title)
-                            .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(theme.ink)
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(height: 36)
-                    .liquidGlassPill(interactive: true)
-                }
-                .buttonStyle(GelatinousPressStyle(scale: 0.94))
-
-                // Quick "+" Menu (Add Memory Pin / Save 3D Landmark)
-                Menu {
+                    // Live Weather & Solar Chip (Tap -> Layers & Atmosphere Sheet)
                     Button {
                         Haptics.tap()
-                        activeSheet = .addMemoryPin(nil)
+                        activeSheet = .layers
                     } label: {
-                        Label(AppStrings.t("Tambah Pin Kenangan", en: "Add Memory Pin"), systemImage: "photo.badge.plus")
+                        HStack(spacing: 5) {
+                            Image(systemName: activeWeatherKind.symbolName(isNight: activeSolarPhase == .night))
+                                .font(.footnote.weight(.medium))
+                                .symbolRenderingMode(.multicolor)
+                            Text(primaryWeather?.roundedTempText ?? activeSolarPhase.title)
+                                .font(.footnote.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(theme.ink)
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(height: 40)
+                        .adaptiveAppChrome(shape: .capsule, interactive: true, emphasis: .highContrast)
                     }
+                    .buttonStyle(GelatinousPressStyle(scale: 0.94))
+                    .accessibilityLabel(AppStrings.t("Cuaca & Lapisan Peta", en: "Weather & Map Layers"))
 
-                    Button {
-                        Haptics.tap()
-                        activeSheet = .addLandmark(nil)
+                    // Quick "+" Menu (Add Memory Pin / Save 3D Landmark)
+                    Menu {
+                        Button {
+                            Haptics.tap()
+                            activeSheet = .addMemoryPin(nil)
+                        } label: {
+                            Label(AppStrings.t("Tambah Pin Kenangan", en: "Add Memory Pin"), systemImage: "photo.badge.plus")
+                        }
+
+                        Button {
+                            Haptics.tap()
+                            activeSheet = .addLandmark(nil)
+                        } label: {
+                            Label(AppStrings.t("Simpan Landmark 3D", en: "Save 3D Landmark"), systemImage: "building.2.crop.circle")
+                        }
                     } label: {
-                        Label(AppStrings.t("Simpan Landmark 3D", en: "Save 3D Landmark"), systemImage: "building.2.crop.circle")
+                        Image(systemName: "plus")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(theme.accentInk)
+                            .frame(width: 40, height: 40)
+                            .background(theme.accent, in: Circle())
+                            .shadow(color: Color.black.opacity(0.18), radius: 6, y: 2)
                     }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(theme.accentInk)
-                        .frame(width: 36, height: 36)
-                        .background(theme.accent, in: Circle())
+                    .accessibilityLabel(AppStrings.t("Tambah di Peta", en: "Add to Map"))
                 }
             }
         }
     }
 
-    // MARK: - 2. Right Vertical Control Rail (4 Compact Apple Maps Controls)
+    // MARK: - 2. Unified Apple Maps Vertical Control Rail (Single Cohesive High-Contrast Capsule)
 
     private var rightVerticalControlRail: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 0) {
             Button {
                 Haptics.selection()
                 withAnimation(.easeOut(duration: 0.2)) {
@@ -507,50 +511,66 @@ struct PetaHubView: View {
                 }
             } label: {
                 Text(is3DMode ? "3D" : "2D")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(is3DMode ? theme.accent : theme.ink)
-                    .frame(width: 36, height: 36)
-                    .liquidGlassPill(interactive: true)
+                    .frame(width: 42, height: 42)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(GelatinousPressStyle(scale: 0.95))
+            .buttonStyle(.plain)
+            .accessibilityLabel(is3DMode ? "3D" : "2D")
+
+            Rectangle()
+                .fill(theme.separator.opacity(0.65))
+                .frame(width: 24, height: 0.5)
 
             Button {
                 Haptics.tap()
                 activeSheet = .layers
             } label: {
                 Image(systemName: fogDisplayMode == .clean ? "square.3.layers.3d" : fogDisplayMode.systemImage)
-                    .font(.system(size: 14.5, weight: .medium))
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(fogDisplayMode == .clean ? theme.ink : theme.accent)
-                    .frame(width: 36, height: 36)
-                    .liquidGlassPill(interactive: true)
+                    .frame(width: 42, height: 42)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(GelatinousPressStyle(scale: 0.94))
+            .buttonStyle(.plain)
+            .accessibilityLabel(AppStrings.t("Lapisan Peta", en: "Map Layers"))
+
+            Rectangle()
+                .fill(theme.separator.opacity(0.65))
+                .frame(width: 24, height: 0.5)
 
             Button {
                 Haptics.selection()
                 locEngine.toggleGhostMode()
             } label: {
                 Image(systemName: locEngine.isGhostMode ? "eye.slash.fill" : "location.fill")
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(locEngine.isGhostMode ? .white : theme.ink)
-                    .frame(width: 36, height: 36)
-                    .background(locEngine.isGhostMode ? AnyShapeStyle(SemanticPalette.destructive) : AnyShapeStyle(.clear), in: Circle())
-                    .liquidGlassPill(interactive: true)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(locEngine.isGhostMode ? SemanticPalette.destructive : theme.ink)
+                    .frame(width: 42, height: 42)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(GelatinousPressStyle(scale: 0.94))
+            .buttonStyle(.plain)
+            .accessibilityLabel(AppStrings.ghostMode)
+
+            Rectangle()
+                .fill(theme.separator.opacity(0.65))
+                .frame(width: 24, height: 0.5)
 
             Button {
                 Haptics.tap()
                 fitMapToCouple()
             } label: {
                 Image(systemName: "scope")
-                    .font(.system(size: 14.5, weight: .medium))
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(theme.ink)
-                    .frame(width: 36, height: 36)
-                    .liquidGlassPill(interactive: true)
+                    .frame(width: 42, height: 42)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(GelatinousPressStyle(scale: 0.94))
+            .buttonStyle(.plain)
+            .accessibilityLabel(AppStrings.t("Pusatkan Peta", en: "Recenter Map"))
         }
+        .adaptiveAppChrome(shape: .roundedRect(14), interactive: true, emphasis: .highContrast)
     }
 
     // MARK: - 3. Bottom Floating Section

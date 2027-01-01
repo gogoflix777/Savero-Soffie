@@ -50,23 +50,34 @@ enum EmbedProviderID: String, Codable, Sendable, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .vidfast: return "VidFast"; case .vidsrcMov: return "VidSrc.mov"
-        case .vidlink: return "VidLink"; case .vidcore: return "VidCore"
-        case .embedwave: return "EmbedWave"; case .vidsrcSh: return "VidSrc.sh"
-        case .multiembed: return "MultiEmbed"; case .twoEmbed: return "2Embed"
+        case .vidfast: return "Server 1"
+        case .vidcore: return "Server 2"
+        case .vidlink: return "Server 3"
+        case .embedwave: return "Server 4"
+        case .vidsrcMov: return "Server 5"
+        case .vidsrcSh: return "Server 6"
+        case .multiembed: return "Server 7"
+        case .twoEmbed: return "Server 8"
         }
     }
 
     var badge: String {
         switch self {
-        case .vidfast: return AppStrings.t("#1 Utama • Auto-Save", en: "#1 Primary • Auto-Save")
-        case .vidsrcMov: return AppStrings.t("#2 Stabil • HD", en: "#2 Stable • HD")
-        case .vidlink: return "#3 Anime Sub/Dub"
-        case .vidcore: return "#4 Live Sync"
-        case .embedwave: return "#5 4K / Multi HD"
-        case .vidsrcSh: return AppStrings.t("#6 Live Sync • 8 Mirror", en: "#6 Live Sync • 8 Mirrors")
-        case .multiembed: return AppStrings.t("#7 Cadangan", en: "#7 Backup")
-        case .twoEmbed: return AppStrings.t("#8 Cadangan", en: "#8 Backup")
+        case .vidfast: return AppStrings.t("Utama • Auto-Save", en: "Primary • Auto-Save")
+        case .vidcore: return AppStrings.t("Cepat • Live Sync", en: "Fast • Live Sync")
+        case .vidlink: return AppStrings.t("Anime Sub/Dub", en: "Anime Sub/Dub")
+        case .embedwave: return AppStrings.t("Multi-Audio • HD", en: "Multi-Audio • HD")
+        case .vidsrcMov: return AppStrings.t("Cadangan • HD", en: "Backup • HD")
+        case .vidsrcSh: return AppStrings.t("Alternatif • Live Sync", en: "Alternative • Live Sync")
+        case .multiembed: return AppStrings.t("Mirror A", en: "Mirror A")
+        case .twoEmbed: return AppStrings.t("Mirror B", en: "Mirror B")
+        }
+    }
+
+    var hasBuiltinSubtitles: Bool {
+        switch self {
+        case .vidfast, .vidlink, .vidcore, .vidsrcSh: return true
+        default: return false
         }
     }
 
@@ -205,12 +216,14 @@ struct WatchTogetherPacket: Codable, Equatable, Sendable {
         static let open = "open", autoOpenCall = "auto_open_call", sync = "sync"
         static let switchProvider = "switch_provider", switchEpisode = "switch_episode"
         static let requestSync = "request_sync", reaction = "reaction", leave = "leave"
+        static let buffering = "buffering", ready = "ready", ping = "ping", pong = "pong"
     }
     var sessionId: String; var action: String; var mediaType: String; var externalId: String
     var tmdbId: Int?; var imdbId: String?; var malId: Int?; var animeAudio: String?
     var title: String; var posterPath: String?
     var season: Int; var episode: Int; var providerId: String
     var positionSec: Double; var anchorMs: Double; var isPlaying: Bool
+    var isBuffering: Bool?
     var reactionEmoji: String?; var updatedBy: String; var sentAtMs: Double
 }
 
@@ -218,6 +231,7 @@ struct CinemaWatchPresencePacket: Codable, Equatable, Sendable {
     var profile: String; var sessionId: String?; var mediaType: String; var externalId: String
     var title: String; var season: Int; var episode: Int; var providerId: String
     var positionSec: Double; var isPlaying: Bool; var isInWatchTogether: Bool; var updatedAtMs: Double
+    var isBuffering: Bool?
 }
 
 struct TmdbEpisodeItem: Codable, Equatable, Sendable, Identifiable {
@@ -360,6 +374,9 @@ struct CinemaDetailTarget: Identifiable, Equatable, Sendable {
     let durationText: String?
     let studioName: String?
     let platforms: [CinemaStreamingPlatform]
+    let qualityLabel: String?
+    let latestSeason: Int?
+    let latestEpisode: Int?
 
     init(
         mediaType: CinemaMediaType,
@@ -374,7 +391,10 @@ struct CinemaDetailTarget: Identifiable, Equatable, Sendable {
         totalEpisodes: Int? = nil,
         durationText: String? = nil,
         studioName: String? = nil,
-        platforms: [CinemaStreamingPlatform] = []
+        platforms: [CinemaStreamingPlatform] = [],
+        qualityLabel: String? = nil,
+        latestSeason: Int? = nil,
+        latestEpisode: Int? = nil
     ) {
         self.mediaType = mediaType
         self.tmdbId = tmdbId
@@ -389,6 +409,9 @@ struct CinemaDetailTarget: Identifiable, Equatable, Sendable {
         self.durationText = durationText
         self.studioName = studioName
         self.platforms = platforms
+        self.qualityLabel = qualityLabel
+        self.latestSeason = latestSeason
+        self.latestEpisode = latestEpisode
         if let malId, mediaType == .anime {
             self.id = "anime-mal-\(malId)"
         } else if let tmdbId {
@@ -396,6 +419,11 @@ struct CinemaDetailTarget: Identifiable, Equatable, Sendable {
         } else {
             self.id = "\(mediaType.rawValue)-\(title.lowercased())"
         }
+    }
+
+    var latestEpisodeBadge: String? {
+        guard let s = latestSeason, s >= 1, let e = latestEpisode, e >= 1 else { return nil }
+        return "Ep Baru · S\(s):E\(e)"
     }
 
     static func fromAnime(_ item: AnimeSearchItem) -> CinemaDetailTarget {
@@ -677,6 +705,74 @@ struct CinemaMediaTrackOption: Identifiable, Equatable, Sendable {
     var id: Int { index }
 }
 
+struct CinemaVideoQualityOption: Identifiable, Equatable, Hashable, Sendable {
+    let height: Int        // 0 = Auto, else 2160 / 1080 / 720 / 480 / 360
+    let label: String
+    let bandwidth: Int
+    var id: Int { height }
+
+    static let autoOption = CinemaVideoQualityOption(height: 0, label: "Auto", bandwidth: 0)
+
+    static let fallbackPresets: [CinemaVideoQualityOption] = [
+        .autoOption,
+        CinemaVideoQualityOption(height: 1080, label: "1080p", bandwidth: 0),
+        CinemaVideoQualityOption(height: 720, label: "720p", bandwidth: 0),
+        CinemaVideoQualityOption(height: 480, label: "480p", bandwidth: 0),
+        CinemaVideoQualityOption(height: 360, label: "360p", bandwidth: 0)
+    ]
+
+    static func labelForHeight(_ h: Int) -> String {
+        if h <= 0 { return "Auto" }
+        if h >= 2000 { return "4K" }
+        if h >= 1350 { return "1440p" }
+        if h >= 1000 { return "1080p" }
+        if h >= 680 { return "720p" }
+        if h >= 440 { return "480p" }
+        return "\(h)p"
+    }
+}
+
+struct CinemaSubtitlePreference: Codable, Equatable, Sendable {
+    var languageCode: String       // "id" (default), "en", "ms", etc.
+    var preferExternalAPI: Bool    // remembers when user explicitly picked OpenSubtitles API track
+    var isDisabled: Bool           // remembers when user explicitly turned subtitles Off
+
+    static let defaultPreference = CinemaSubtitlePreference(
+        languageCode: "id",
+        preferExternalAPI: false,
+        isDisabled: false
+    )
+
+    private static let storageKey = "savero_cinema_subtitle_pref_v1"
+
+    static func load() -> CinemaSubtitlePreference {
+        guard let data = UserDefaults.standard.data(forKey: storageKey),
+              let decoded = try? JSONDecoder().decode(CinemaSubtitlePreference.self, from: data) else {
+            return .defaultPreference
+        }
+        return decoded
+    }
+
+    func save() {
+        if let data = try? JSONEncoder().encode(self) {
+            UserDefaults.standard.set(data, forKey: Self.storageKey)
+        }
+    }
+}
+
+enum CinemaQualityPreferenceStore {
+    private static let storageKey = "savero_cinema_preferred_quality_height_v1"
+
+    /// Default is `0` ("Auto"). Persists last height picked by the user (`0`, `1080`, `720`, `480`, `360`).
+    static func loadPreferredHeight() -> Int {
+        UserDefaults.standard.integer(forKey: storageKey)
+    }
+
+    static func savePreferredHeight(_ height: Int) {
+        UserDefaults.standard.set(max(0, height), forKey: storageKey)
+    }
+}
+
 // MARK: - Saved Anime Watchlist Item (Stored in shared_media_catalog with kind = "anime")
 
 struct SavedAnimeItem: Codable, Identifiable, Equatable, Sendable {
@@ -710,6 +806,8 @@ struct CinemaCommentRow: Codable, Identifiable, Equatable, Sendable {
     let backdropPath: String?
     let season: Int?
     let episode: Int?
+    let videoTimeSec: Double?
+    let canonicalTimeSec: Double?
     let body: String
     let createdAt: String?
 
@@ -721,11 +819,32 @@ struct CinemaCommentRow: Codable, Identifiable, Equatable, Sendable {
         case malId = "mal_id"
         case posterPath = "poster_path"
         case backdropPath = "backdrop_path"
+        case videoTimeSec = "video_time_sec"
+        case canonicalTimeSec = "canonical_time_sec"
         case createdAt = "created_at"
     }
 
     var resolvedProfile: CoupleProfile { CoupleProfile(rawValue: profile) ?? .savero }
     var resolvedMediaType: CinemaMediaType { CinemaMediaType(rawValue: mediaType) ?? .movie }
+
+    func effectiveVideoSec(subOffset: Double) -> Double? {
+        if let c = canonicalTimeSec, c.isFinite, c >= 0 {
+            return CinemaLiveChatEngine.canonicalToVideo(c, subOffset: subOffset)
+        }
+        guard let t = videoTimeSec, t.isFinite, t >= 0 else { return nil }
+        return t
+    }
+
+    func formattedSceneTime(subOffset: Double) -> String? {
+        guard let t = effectiveVideoSec(subOffset: subOffset) else { return nil }
+        let total = max(0, Int(t.rounded()))
+        let h = total / 3600, m = (total % 3600) / 60, s = total % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
+    }
+
+    var formattedVideoTime: String? {
+        formattedSceneTime(subOffset: 0)
+    }
 
     var episodeTag: String? {
         switch resolvedMediaType {
@@ -752,6 +871,298 @@ struct CinemaCommentRow: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
+// MARK: - Timestamped Floating Chibi Danmaku Message (public.cinema_danmaku_messages)
+
+struct CinemaDanmakuRow: Codable, Identifiable, Equatable, Sendable {
+    let id: String
+    let profile: String
+    let mediaType: String
+    let externalId: String
+    let season: Int
+    let episode: Int
+    let videoTimeSec: Double
+    let canonicalTimeSec: Double?
+    let replyToId: String?
+    let replyToProfile: String?
+    let replyPreview: String?
+    var isPinned: Bool
+    let body: String
+    let mood: String
+    let createdAt: String?
+
+    init(
+        id: String,
+        profile: String,
+        mediaType: String,
+        externalId: String,
+        season: Int,
+        episode: Int,
+        videoTimeSec: Double,
+        canonicalTimeSec: Double? = nil,
+        replyToId: String? = nil,
+        replyToProfile: String? = nil,
+        replyPreview: String? = nil,
+        isPinned: Bool = false,
+        body: String,
+        mood: String,
+        createdAt: String?
+    ) {
+        self.id = id
+        self.profile = profile
+        self.mediaType = mediaType
+        self.externalId = externalId
+        self.season = season
+        self.episode = episode
+        self.videoTimeSec = videoTimeSec
+        self.canonicalTimeSec = canonicalTimeSec
+        self.replyToId = replyToId
+        self.replyToProfile = replyToProfile
+        self.replyPreview = replyPreview
+        self.isPinned = isPinned
+        self.body = body
+        self.mood = mood
+        self.createdAt = createdAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        profile = try c.decode(String.self, forKey: .profile)
+        mediaType = try c.decode(String.self, forKey: .mediaType)
+        externalId = try c.decode(String.self, forKey: .externalId)
+        season = try c.decodeIfPresent(Int.self, forKey: .season) ?? 1
+        episode = try c.decodeIfPresent(Int.self, forKey: .episode) ?? 1
+        videoTimeSec = try c.decodeIfPresent(Double.self, forKey: .videoTimeSec) ?? 0
+        canonicalTimeSec = try c.decodeIfPresent(Double.self, forKey: .canonicalTimeSec)
+        replyToId = try c.decodeIfPresent(String.self, forKey: .replyToId)
+        replyToProfile = try c.decodeIfPresent(String.self, forKey: .replyToProfile)
+        replyPreview = try c.decodeIfPresent(String.self, forKey: .replyPreview)
+        isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        body = try c.decode(String.self, forKey: .body)
+        mood = try c.decodeIfPresent(String.self, forKey: .mood) ?? "bahagia"
+        createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, profile, season, episode, body, mood
+        case mediaType = "media_type"
+        case externalId = "external_id"
+        case videoTimeSec = "video_time_sec"
+        case canonicalTimeSec = "canonical_time_sec"
+        case replyToId = "reply_to_id"
+        case replyToProfile = "reply_to_profile"
+        case replyPreview = "reply_preview"
+        case isPinned = "is_pinned"
+        case createdAt = "created_at"
+    }
+
+    var resolvedProfile: CoupleProfile { CoupleProfile(rawValue: profile) ?? .savero }
+    var laneIndex: Int { Int(CinemaStableHash.fnv1a64(id) % 5) }
+
+    func effectiveVideoSec(subOffset: Double) -> Double {
+        if let c = canonicalTimeSec, c.isFinite, c >= 0 {
+            return CinemaLiveChatEngine.canonicalToVideo(c, subOffset: subOffset)
+        }
+        return max(0, videoTimeSec)
+    }
+}
+
+// MARK: - 5 Magnetic Anchors, Subtitle Canonical Timeline, Pastel Palette & Bilibili Kinematic Scheduler (V12)
+
+enum LiveChatAnchor: String, Codable, Sendable, CaseIterable, Identifiable {
+    case right = "right"
+    case left = "left"
+    case bottomRight = "bottom_right"
+    case bottomLeft = "bottom_left"
+    case top = "top"
+
+    var id: String { rawValue }
+    var isFloating: Bool { self == .top }
+    var isSidePanel: Bool { self == .right || self == .left }
+    var isCornerOverlay: Bool { self == .bottomRight || self == .bottomLeft }
+
+    var shortLabel: String {
+        switch self {
+        case .right: return AppStrings.t("Kanan", en: "Right")
+        case .left: return AppStrings.t("Kiri", en: "Left")
+        case .bottomRight: return AppStrings.t("IG Kanan", en: "IG Right")
+        case .bottomLeft: return AppStrings.t("IG Kiri", en: "IG Left")
+        case .top: return AppStrings.t("Melayang", en: "Floating")
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .right: return AppStrings.t("Panel Kanan", en: "Right Panel")
+        case .left: return AppStrings.t("Panel Kiri", en: "Left Panel")
+        case .bottomRight: return AppStrings.t("Kanan Bawah · IG/TikTok", en: "Bottom Right · IG/TikTok")
+        case .bottomLeft: return AppStrings.t("Kiri Bawah · IG/TikTok", en: "Bottom Left · IG/TikTok")
+        case .top: return AppStrings.t("Atas · Melayang", en: "Top · Floating")
+        }
+    }
+}
+
+struct ScheduledFloatingDanmaku: Identifiable, Sendable {
+    let row: CinemaDanmakuRow
+    let lane: Int
+    let progress: Double
+    let topFraction: Double
+    var id: String { row.id }
+}
+
+enum CinemaLiveChatEngine {
+    static func videoToCanonical(_ videoSec: Double, subOffset: Double) -> Double {
+        let off = subOffset.isFinite ? subOffset : 0
+        let raw = max(0, videoSec) + off
+        return raw.isFinite ? (max(0, raw) * 1000.0).rounded() / 1000.0 : 0
+    }
+
+    static func canonicalToVideo(_ canonicalSec: Double, subOffset: Double) -> Double {
+        let off = subOffset.isFinite ? subOffset : 0
+        let raw = max(0, canonicalSec) - off
+        return raw.isFinite ? (max(0, raw) * 1000.0).rounded() / 1000.0 : 0
+    }
+
+    /// Random per-episode pastel hue (0.0...1.0) guaranteeing 150°–205° separation between Savero & Soffie.
+    static func pastelHueFraction(for profile: String, seed: UInt64) -> Double {
+        let baseHue = Int(seed % 360)
+        let hueDeg: Int
+        if profile.caseInsensitiveCompare("savero") == .orderedSame {
+            hueDeg = baseHue
+        } else if profile.caseInsensitiveCompare("soffie") == .orderedSame {
+            let spread = 150 + Int((seed >> 9) % 56)
+            hueDeg = (baseHue + spread) % 360
+        } else {
+            hueDeg = Int(CinemaStableHash.fnv1a64("\(seed):\(profile.lowercased())") % 360)
+        }
+        return Double(hueDeg) / 360.0
+    }
+
+    /// Bilibili Kinematic Time-Space Anti-Overlap Track Scheduler (Upper Safe Band 6%..28%).
+    static func scheduleFloatingTracks(
+        rows: [CinemaDanmakuRow],
+        curSec: Double,
+        subOffset: Double,
+        speedSec: Double,
+        stageWidth: Double,
+        laneCount: Int
+    ) -> [ScheduledFloatingDanmaku] {
+        let lanes = max(2, min(5, laneCount))
+        let dur = max(5.0, min(14.0, speedSec))
+        let w = max(320.0, stageWidth)
+        let gapPx = 34.0
+
+        let candidates: [(CinemaDanmakuRow, Double)] = rows
+            .map { ($0, $0.effectiveVideoSec(subOffset: subOffset)) }
+            .filter { let age = curSec - $0.1; return age >= -0.30 && age <= dur * 2.5 }
+            .sorted { a, b in a.1 == b.1 ? a.0.id < b.0.id : a.1 < b.1 }
+
+        struct LaneSlot { let enterT, exitT, widthPx, vel: Double }
+        var trackLast: [LaneSlot?] = Array(repeating: nil, count: lanes)
+        var out: [ScheduledFloatingDanmaku] = []
+
+        for (dm, effSec) in candidates {
+            let replyChars = dm.replyToProfile.map { $0.count + 2 } ?? 0
+            let chars = dm.profile.count + replyChars + dm.body.count + 2
+            let widthPx = max(105.0, min(420.0, 32.0 + Double(chars) * 7.8))
+            let vel = (w + widthPx) / dur
+            let enterT = effSec
+            let exitT = enterT + dur
+
+            var chosen: Int? = nil
+            for idx in 0..<lanes {
+                if let prev = trackLast[idx] {
+                    let prevClear = prev.enterT + (prev.widthPx + gapPx) / prev.vel
+                    if enterT >= prevClear && exitT >= prev.exitT + (gapPx / vel) {
+                        chosen = idx; break
+                    }
+                } else {
+                    chosen = idx; break
+                }
+            }
+            let lane = chosen ?? (0..<lanes).min(by: { a, b in
+                let ta = trackLast[a].map { $0.enterT + ($0.widthPx + gapPx) / $0.vel } ?? -.infinity
+                let tb = trackLast[b].map { $0.enterT + ($0.widthPx + gapPx) / $0.vel } ?? -.infinity
+                return ta < tb
+            }) ?? 0
+
+            trackLast[lane] = LaneSlot(enterT: enterT, exitT: exitT, widthPx: widthPx, vel: vel)
+            let age = curSec - effSec
+            if age >= -0.30 && age <= dur {
+                let progress = max(0.0, min(1.0, (age + 0.30) / (dur + 0.30)))
+                let step = lanes <= 4 ? 0.056 : 0.048
+                let topFrac = 0.06 + Double(lane) * step
+                out.append(ScheduledFloatingDanmaku(row: dm, lane: lane, progress: progress, topFraction: topFrac))
+            }
+        }
+        return Array(out.prefix(16))
+    }
+}
+
+// MARK: - Live Chat Display Modes & History Settings (Parity with Desktop Rust)
+
+enum LiveChatDisplayMode: String, Codable, Sendable, CaseIterable, Identifiable {
+    case both = "both"
+    case sidePanel = "side_panel"
+    case floating = "floating"
+    case off = "off"
+
+    var id: String { rawValue }
+    var showsFloating: Bool { self == .floating || self == .both }
+    var showsSidePanel: Bool { self == .sidePanel || self == .both }
+
+    var label: String {
+        switch self {
+        case .both: return AppStrings.t("Keduanya", en: "Both")
+        case .sidePanel: return AppStrings.t("Panel Kanan", en: "Side Panel")
+        case .floating: return AppStrings.t("Melayang", en: "Floating")
+        case .off: return AppStrings.t("Mati", en: "Off")
+        }
+    }
+}
+
+enum LiveChatHistoryScope: String, Codable, Sendable, CaseIterable, Identifiable {
+    case replaySynced = "replay_synced"
+    case allHistory = "all_history"
+    case mineOnly = "mine_only"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .replaySynced: return AppStrings.t("Rekaman Live Chat", en: "Live Chat Replay")
+        case .allHistory: return AppStrings.t("Semua Riwayat", en: "All History")
+        case .mineOnly: return AppStrings.t("Live Chat-ku", en: "My Live Chat")
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .replaySynced: return AppStrings.t("Rekaman", en: "Replay")
+        case .allHistory: return AppStrings.t("Semua", en: "All")
+        case .mineOnly: return AppStrings.t("Chat-ku", en: "Mine")
+        }
+    }
+}
+
+enum LiveChatAuthorFilter: String, Codable, Sendable, CaseIterable, Identifiable {
+    case all = "all"
+    case mine = "mine"
+    case partner = "partner"
+    case sessionOnly = "session_only"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .all: return AppStrings.t("Semua Riwayat", en: "All History")
+        case .mine: return AppStrings.t("Milikku Saja", en: "Mine Only")
+        case .partner: return AppStrings.t("Pasangan Saja", en: "Partner Only")
+        case .sessionOnly: return AppStrings.t("Hanya Sesi Ini", en: "This Session")
+        }
+    }
+}
+
 // MARK: - Unified Continue Watching Item (Merges Savero + Soffie with Chibi Indicators)
 
 struct CinemaUnifiedContinueItem: Identifiable, Equatable, Sendable {
@@ -762,4 +1173,252 @@ struct CinemaUnifiedContinueItem: Identifiable, Equatable, Sendable {
     let isPartnerLive: Bool
 
     var hasBothProfiles: Bool { saveroRow != nil && soffieRow != nil }
+}
+
+// MARK: - Server-Synced Recently Added (public.cinema_recently_added)
+
+struct CinemaRecentlyAddedRow: Codable, Identifiable, Equatable, Sendable {
+    let mediaType: String
+    let tmdbId: Int
+    let title: String
+    let overview: String?
+    let posterPath: String?
+    let backdropPath: String?
+    let titledBackdropURL: String?
+    let logoURL: String?
+    let releaseYear: Int
+    let voteAverage: Double?
+    let genreIds: [Int]?
+    let qualityLabel: String?
+    let latestSeason: Int?
+    let latestEpisode: Int?
+
+    var id: String { "\(mediaType)-\(tmdbId)" }
+
+    enum CodingKeys: String, CodingKey {
+        case title, overview
+        case mediaType = "media_type"
+        case tmdbId = "tmdb_id"
+        case posterPath = "poster_path"
+        case backdropPath = "backdrop_path"
+        case titledBackdropURL = "titled_backdrop_url"
+        case logoURL = "logo_url"
+        case releaseYear = "release_year"
+        case voteAverage = "vote_average"
+        case genreIds = "genre_ids"
+        case qualityLabel = "quality_label"
+        case latestSeason = "latest_season"
+        case latestEpisode = "latest_episode"
+    }
+
+    var resolvedMediaType: CinemaMediaType { CinemaMediaType(rawValue: mediaType) ?? .movie }
+
+    var latestEpisodeBadge: String? {
+        guard let s = latestSeason, s >= 1, let e = latestEpisode, e >= 1 else { return nil }
+        return "Ep Baru · S\(s):E\(e)"
+    }
+
+    var isExplicitCam: Bool {
+        qualityLabel?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "cam"
+    }
+
+    var resolvedBackdropOrPosterURL: URL? {
+        if let titled = titledBackdropURL, let u = URL(string: titled) { return u }
+        if let bp = backdropPath, !bp.isEmpty {
+            return bp.hasPrefix("http") ? URL(string: bp) : URL(string: "https://image.tmdb.org/t/p/w500\(bp)")
+        }
+        if let pp = posterPath, !pp.isEmpty {
+            return pp.hasPrefix("http") ? URL(string: pp) : URL(string: "https://image.tmdb.org/t/p/w342\(pp)")
+        }
+        return nil
+    }
+
+    var asDetailTarget: CinemaDetailTarget {
+        CinemaDetailTarget(
+            mediaType: resolvedMediaType,
+            tmdbId: tmdbId,
+            title: title,
+            posterURL: posterPath,
+            backdropURL: titledBackdropURL ?? backdropPath,
+            overview: overview,
+            year: releaseYear,
+            rating: voteAverage,
+            qualityLabel: qualityLabel,
+            latestSeason: latestSeason,
+            latestEpisode: latestEpisode
+        )
+    }
+}
+
+// MARK: - Live Indonesian Theatrical Catalog & TIX ID Deep Link (public.cinema_theatrical_id)
+
+struct CinemaTheatricalEntry: Codable, Identifiable, Equatable, Sendable {
+    static let tixSemarangHomeURL = URL(string: "https://app.tix.id/home?city_id=973818514206887936")!
+
+    let tmdbId: Int
+    let title: String
+    let originalTitle: String?
+    let posterPath: String?
+    let backdropPath: String?
+    let releaseDateId: String?
+    let earliestDigitalDate: String?
+    let hasDigitalProvider: Bool
+    let likelyCam: Bool
+    let qualityLabel: String
+    let tixUrl: String?
+    let tixTitle: String?
+    let syncedAt: String?
+
+    var id: Int { tmdbId }
+
+    enum CodingKeys: String, CodingKey {
+        case title
+        case tmdbId = "tmdb_id"
+        case originalTitle = "original_title"
+        case posterPath = "poster_path"
+        case backdropPath = "backdrop_path"
+        case releaseDateId = "release_date_id"
+        case earliestDigitalDate = "earliest_digital_date"
+        case hasDigitalProvider = "has_digital_provider"
+        case likelyCam = "likely_cam"
+        case qualityLabel = "quality_label"
+        case tixUrl = "tix_url"
+        case tixTitle = "tix_title"
+        case syncedAt = "synced_at"
+    }
+
+    var effectiveTixURL: URL {
+        if let raw = tixUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+           raw.hasPrefix("https://"),
+           let u = URL(string: raw) {
+            return u
+        }
+        return Self.tixSemarangHomeURL
+    }
+}
+
+// MARK: - Shared 1-Row Last-Write-Wins Subtitle Sync Record (public.cinema_subtitle_sync)
+
+struct CinemaSubtitleSyncRecord: Codable, Equatable, Sendable {
+    let mediaType: String
+    let externalId: String
+    let season: Int
+    let episode: Int
+    let providerId: String
+    let subtitleMode: String
+    let subtitleSource: String
+    let subtitleTrackId: String?
+    let subtitleUrl: String?
+    let subtitleLabel: String?
+    let subtitleLang: String
+    let subtitleFingerprint: String
+    let offsetSec: Double
+    let scale: Double
+    let syncOrigin: String
+    let updatedBy: String
+    let updatedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case season, episode, scale
+        case mediaType = "media_type"
+        case externalId = "external_id"
+        case providerId = "provider_id"
+        case subtitleMode = "subtitle_mode"
+        case subtitleSource = "subtitle_source"
+        case subtitleTrackId = "subtitle_track_id"
+        case subtitleUrl = "subtitle_url"
+        case subtitleLabel = "subtitle_label"
+        case subtitleLang = "subtitle_lang"
+        case subtitleFingerprint = "subtitle_fingerprint"
+        case offsetSec = "offset_sec"
+        case syncOrigin = "sync_origin"
+        case updatedBy = "updated_by"
+        case updatedAt = "updated_at"
+    }
+
+    var badgeLabel: String {
+        let originLabel: String
+        switch syncOrigin {
+        case "ai": originLabel = "AI Sync"
+        case "alass": originLabel = "Auto VTT"
+        default: originLabel = "Manual"
+        }
+        return "Tersimpan · \(originLabel) (\(updatedBy))"
+    }
+}
+
+// MARK: - Manual Subtitle Offset Parser & Deterministic Fingerprint (Exact Parity with Desktop Rust)
+
+enum CinemaSubtitleTimingParser {
+    static let maxOffsetSec: Double = 60.0
+
+    static func parseManualOffset(_ raw: String) -> Double? {
+        let trimmed = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: ".")
+            .lowercased()
+        guard !trimmed.isEmpty else { return nil }
+        let isMs: Bool
+        let numPart: String
+        if trimmed.hasSuffix("ms") {
+            isMs = true
+            numPart = String(trimmed.dropLast(2))
+        } else if trimmed.hasSuffix("detik") {
+            isMs = false
+            numPart = String(trimmed.dropLast(5))
+        } else if trimmed.hasSuffix("s") {
+            isMs = false
+            numPart = String(trimmed.dropLast(1))
+        } else {
+            isMs = false
+            numPart = trimmed
+        }
+        let compact = numPart.filter { !$0.isWhitespace }
+        guard let parsed = Double(compact), parsed.isFinite else { return nil }
+        let secs = isMs ? (parsed / 1000.0) : parsed
+        let clamped = max(-maxOffsetSec, min(maxOffsetSec, secs))
+        let rounded = (clamped * 1000.0).rounded() / 1000.0
+        return abs(rounded) < 0.0005 ? 0.0 : rounded
+    }
+
+    static func formatOffsetMs(_ seconds: Double) -> String {
+        let clean = (seconds.isFinite && abs(seconds) >= 0.0005)
+            ? max(-maxOffsetSec, min(maxOffsetSec, seconds))
+            : 0.0
+        if clean > 0 { return String(format: "+%.3fs", clean) }
+        if clean < 0 { return String(format: "%.3fs", clean) }
+        return "0.000s"
+    }
+
+    /// Deterministic 8-hex-char FNV-1a 32-bit fingerprint matching Desktop Rust `compute_subtitle_fingerprint`.
+    static func computeFingerprint(_ cues: [CinemaSubtitleCue]) -> String {
+        var hash: UInt32 = 0x811c9dc5
+        func feed(_ bytes: [UInt8]) {
+            for b in bytes {
+                hash ^= UInt32(b)
+                hash = hash &* 0x01000193
+            }
+        }
+        var taken = 0
+        for cue in cues {
+            let trimmed = cue.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty
+                || (trimmed.hasPrefix("[") && trimmed.hasSuffix("]"))
+                || (trimmed.hasPrefix("(") && trimmed.hasSuffix(")"))
+                || (trimmed.hasPrefix("♪") && trimmed.hasSuffix("♪")) {
+                continue
+            }
+            let norm = String(trimmed.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(24))
+            if norm.count < 3 { continue }
+            var qStart = Int64((cue.start * 10.0).rounded()).littleEndian
+            let qBytes = withUnsafeBytes(of: &qStart) { Array($0) }
+            feed(qBytes)
+            feed([58]) // ":"
+            feed(Array(norm.utf8))
+            feed([124]) // "|"
+            taken += 1
+            if taken >= 5 { break }
+        }
+        return String(format: "%08x", hash)
+    }
 }

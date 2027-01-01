@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Spotify-Inspired Artist Profile Sheet & Album Detail View (100% Real YTM Monthly Listeners, Charts Rank & Discography)
+// MARK: - Hybrid Spotify × Apple Music Artist Profile & Album Detail Sheets (100% Real YTM Data + Adaptive Glass)
 
 struct ArtistNavigationTarget: Identifiable, Hashable {
     let id: String // browseId or "resolve:<name>"
@@ -25,9 +25,28 @@ struct ArtistProfileSheetView: View {
     @State private var nestedArtist: ArtistNavigationTarget?
 
     private enum ArtistTab: String, CaseIterable {
-        case music = "Musik"
-        case albums = "Album"
-        case about = "Tentang"
+        case music
+        case albums
+        case about
+
+        var label: String {
+            switch self {
+            case .music: return AppStrings.t("Musik", en: "Music")
+            case .albums: return AppStrings.t("Album", en: "Albums")
+            case .about: return AppStrings.t("Tentang", en: "About")
+            }
+        }
+    }
+
+    private func localizedMetricText(_ raw: String) -> String {
+        if AppStrings.isIndonesian { return raw }
+        return raw
+            .replacingOccurrences(of: " audiens bulanan", with: " monthly listeners", options: .caseInsensitive)
+            .replacingOccurrences(of: " pendengar bulanan", with: " monthly listeners", options: .caseInsensitive)
+            .replacingOccurrences(of: " pemutaran", with: " plays", options: .caseInsensitive)
+            .replacingOccurrences(of: " ditonton", with: " views", options: .caseInsensitive)
+            .replacingOccurrences(of: " jt", with: "M", options: .caseInsensitive)
+            .replacingOccurrences(of: " rb", with: "K", options: .caseInsensitive)
     }
 
     var body: some View {
@@ -50,6 +69,7 @@ struct ArtistProfileSheetView: View {
                         Image(systemName: "person.crop.circle.badge.questionmark")
                             .font(.system(size: 36, weight: .light))
                             .foregroundStyle(theme.mutedInk)
+                            .accessibilityHidden(true)
                         Text(AppStrings.t("Profil artis belum ditemukan.", en: "Artist profile unavailable."))
                             .font(.system(size: 14.5, weight: .medium))
                             .foregroundStyle(theme.secondaryInk)
@@ -66,25 +86,36 @@ struct ArtistProfileSheetView: View {
                         dismiss()
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 13.5, weight: .semibold))
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(theme.ink)
-                            .frame(width: 30, height: 30)
-                            .background(theme.surface.opacity(0.85), in: Circle())
+                            .frame(width: 36, height: 36)
+                            .adaptiveMusicGlass(shape: .capsule, interactive: true)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(AppStrings.t("Tutup", en: "Close"))
                 }
             }
             .sheet(item: $selectedAlbum) { alb in
                 AlbumDetailSheetView(album: alb, onSelectArtist: { bid, name in
                     selectedAlbum = nil
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                        nestedArtist = ArtistNavigationTarget(id: bid ?? "resolve:\(name)", browseId: bid, fallbackName: name)
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(180))
+                        nestedArtist = ArtistNavigationTarget(
+                            id: bid ?? "resolve:\(name)",
+                            browseId: bid,
+                            fallbackName: name
+                        )
                     }
                 })
                 .environment(store)
+                .applyAppTheme()
             }
             .sheet(item: $nestedArtist) { next in
                 ArtistProfileSheetView(target: next)
                     .environment(store)
+                    .applyAppTheme()
             }
             .task(id: target.id) {
                 await loadProfile()
@@ -110,39 +141,64 @@ struct ArtistProfileSheetView: View {
 
         return ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
-                // 1. Spotify-style Full-Bleed Artist Hero Banner
+                // 1. Stretchy Artist Hero Banner (Compacts Gracefully When No Banner Image Exists!)
+                let hasBanner = (p.resolvedArtworkURL != nil)
+                let heroHeight: CGFloat = hasBanner ? 268 : 116
                 ZStack(alignment: .bottomLeading) {
-                    Color(white: 0.12)
-                        .overlay {
-                            if let u = p.resolvedArtworkURL {
-                                CachedRemoteImage(url: u, maxPixelSize: 960) { img in
-                                    img.resizable().scaledToFill()
-                                } placeholder: {
-                                    theme.surface2
+                    if hasBanner {
+                        GeometryReader { geo in
+                            let minY = geo.frame(in: .named("artistScroll")).minY
+                            let stretch = max(0, minY)
+                            Color(white: 0.12)
+                                .overlay {
+                                    if let u = p.resolvedArtworkURL {
+                                        CachedRemoteImage(url: u, maxPixelSize: 960) { img in
+                                            img.resizable().scaledToFill()
+                                        } placeholder: {
+                                            theme.surface2
+                                        }
+                                    }
                                 }
-                            }
+                                .frame(width: geo.size.width, height: heroHeight + stretch)
+                                .clipped()
+                                .offset(y: minY > 0 ? -minY : 0)
+                                .overlay(
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: .clear, location: 0.25),
+                                            .init(color: theme.canvas.opacity(0.45), location: 0.72),
+                                            .init(color: theme.canvas, location: 1.0)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                    .offset(y: minY > 0 ? -minY : 0)
+                                )
                         }
-                        .frame(height: 276)
-                        .clipped()
-                        .overlay(
-                            LinearGradient(
-                                colors: [.clear, theme.canvas.opacity(0.28), theme.canvas],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
+                        .frame(height: heroHeight)
+                    } else {
+                        LinearGradient(
+                            colors: [
+                                theme.accent.opacity(theme.isLight ? 0.14 : 0.24),
+                                theme.canvas
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
                         )
+                        .frame(height: heroHeight)
+                    }
 
                     VStack(alignment: .leading, spacing: 6) {
                         if let rankID = p.chartRankIndonesia {
-                            Text("#\(rankID) di Indonesia")
-                                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                            Text(AppStrings.t("#\(rankID) di Indonesia", en: "#\(rankID) in Indonesia"))
+                                .font(.caption.weight(.semibold).monospacedDigit())
                                 .foregroundStyle(theme.accentInk)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 4)
                                 .background(theme.accent, in: Capsule())
                         } else if let rankGL = p.chartRankGlobal {
                             Text("#\(rankGL) Global")
-                                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                                .font(.caption.weight(.semibold).monospacedDigit())
                                 .foregroundStyle(theme.accentInk)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 4)
@@ -150,84 +206,96 @@ struct ArtistProfileSheetView: View {
                         }
 
                         Text(p.name)
-                            .font(.system(size: 32, weight: .bold))
+                            .font(.largeTitle.weight(.bold))
                             .foregroundStyle(theme.ink)
                             .lineLimit(2)
                     }
                     .padding(.horizontal, 20)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 10)
                 }
 
-                // 2. Real Monthly Listeners + Subscribers + Action Row (Spotify Figma Clean Layout)
+                // 2. Real Monthly Listeners + Subscribers + Adaptive Glass Controls
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 8) {
                         if let monthly = p.monthlyListenersText, !monthly.isEmpty {
-                            Text(monthly)
-                                .font(.system(size: 13.5, weight: .medium).monospacedDigit())
+                            Text(localizedMetricText(monthly))
+                                .font(.footnote.weight(.medium).monospacedDigit())
                                 .foregroundStyle(theme.secondaryInk)
                         }
                         if let subs = p.subscriberCountText, !subs.isEmpty {
                             Text("·")
                                 .foregroundStyle(theme.mutedInk)
-                            Text("\(subs) subscriber")
-                                .font(.system(size: 13, weight: .regular).monospacedDigit())
+                            Text("\(localizedMetricText(subs)) \(AppStrings.t("subscriber", en: "subscribers"))")
+                                .font(.footnote.monospacedDigit())
                                 .foregroundStyle(theme.mutedInk)
                         }
                     }
 
-                    HStack(spacing: 12) {
-                        Button {
-                            Haptics.selection()
-                            Task {
-                                await store.toggleFollowArtist(
-                                    browseId: p.id,
-                                    name: p.name,
-                                    artworkUrl: p.artworkUrl,
-                                    monthlyListeners: p.monthlyListenersText
-                                )
-                            }
-                        } label: {
-                            Text(isFollowing ? AppStrings.t("Mengikuti", en: "Following") : AppStrings.t("Ikuti", en: "Follow"))
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(theme.ink)
+                    AdaptiveMusicGlassGroup(spacing: 12) {
+                        HStack(spacing: 12) {
+                            Button {
+                                Haptics.selection()
+                                Task {
+                                    await store.toggleFollowArtist(
+                                        browseId: p.id,
+                                        name: p.name,
+                                        artworkUrl: p.artworkUrl,
+                                        monthlyListeners: p.monthlyListenersText
+                                    )
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    if isFollowing {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .accessibilityHidden(true)
+                                    }
+                                    Text(isFollowing ? AppStrings.t("Mengikuti", en: "Following") : AppStrings.t("Ikuti", en: "Follow"))
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                }
+                                .foregroundStyle(isFollowing ? theme.accent : theme.ink)
                                 .padding(.horizontal, 18)
-                                .padding(.vertical, 8)
-                                .background(isFollowing ? theme.surface2 : Color.clear, in: Capsule())
-                                .overlay(Capsule().strokeBorder(theme.separator, lineWidth: 0.9))
-                        }
-                        .buttonStyle(GelatinousPressStyle(scale: 0.95))
-
-                        Spacer()
-
-                        if !p.topSongs.isEmpty {
-                            Button {
-                                Haptics.tap()
-                                let shuffled = p.topSongs.map(\.track).shuffled()
-                                music.isShuffled = true
-                                music.playQueue(shuffled, startingAt: 0, autoOpenPlayer: true)
-                                dismiss()
-                            } label: {
-                                Image(systemName: "shuffle")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(theme.secondaryInk)
-                                    .frame(width: 40, height: 40)
+                                .frame(minHeight: 40)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(GelatinousPressStyle(scale: 0.95))
+                            .adaptiveMusicGlass(shape: .capsule, tint: isFollowing ? theme.accent.opacity(0.16) : nil, interactive: true)
 
-                            Button {
-                                Haptics.medium()
-                                music.isShuffled = false
-                                music.playQueue(p.topSongs.map(\.track), startingAt: 0, autoOpenPlayer: true)
-                                dismiss()
-                            } label: {
-                                Image(systemName: "play.fill")
-                                    .font(.system(size: 18, weight: .bold))
-                                    .foregroundStyle(theme.accentInk)
-                                    .offset(x: 1.5)
-                                    .frame(width: 48, height: 48)
-                                    .background(theme.accent, in: Circle())
+                            Spacer()
+
+                            if !p.topSongs.isEmpty {
+                                Button {
+                                    Haptics.tap()
+                                    let shuffled = p.topSongs.map(\.track).shuffled()
+                                    music.isShuffled = true
+                                    music.playQueue(shuffled, startingAt: 0, autoOpenPlayer: true)
+                                    dismiss()
+                                } label: {
+                                    Image(systemName: "shuffle")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundStyle(theme.ink)
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Circle())
+                                }
+                                .buttonStyle(GelatinousPressStyle(scale: 0.92))
+                                .adaptiveMusicGlass(shape: .capsule, interactive: true)
+                                .accessibilityLabel(AppStrings.t("Putar acak lagu artis", en: "Shuffle artist songs"))
+
+                                Button {
+                                    Haptics.medium()
+                                    music.isShuffled = false
+                                    music.playQueue(p.topSongs.map(\.track), startingAt: 0, autoOpenPlayer: true)
+                                    dismiss()
+                                } label: {
+                                    Image(systemName: "play.fill")
+                                        .font(.system(size: 18, weight: .bold))
+                                        .foregroundStyle(theme.accentInk)
+                                        .offset(x: 1.5)
+                                        .frame(width: 50, height: 50)
+                                        .background(theme.accent, in: Circle())
+                                }
+                                .buttonStyle(GelatinousPressStyle(scale: 0.92))
+                                .accessibilityLabel(AppStrings.t("Putar lagu populer", en: "Play top songs"))
                             }
-                            .buttonStyle(GelatinousPressStyle(scale: 0.92))
                         }
                     }
 
@@ -237,17 +305,19 @@ struct ArtistProfileSheetView: View {
                             let sel = activeTab == tab
                             Button {
                                 Haptics.selection()
-                                withAnimation(.easeOut(duration: 0.18)) { activeTab = tab }
+                                withAnimation(MusicDesignTokens.quickMotion) { activeTab = tab }
                             } label: {
                                 VStack(spacing: 6) {
-                                    Text(tab.rawValue)
-                                        .font(.system(size: 14, weight: sel ? .semibold : .regular))
+                                    Text(tab.label)
+                                        .font(.subheadline.weight(sel ? .semibold : .regular))
                                         .foregroundStyle(sel ? theme.ink : theme.mutedInk)
                                     Rectangle()
                                         .fill(sel ? theme.accent : Color.clear)
                                         .frame(height: 2)
                                 }
+                                .frame(minHeight: 36)
                                 .fixedSize(horizontal: true, vertical: false)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
@@ -272,6 +342,7 @@ struct ArtistProfileSheetView: View {
                 .padding(.bottom, 40)
             }
         }
+        .coordinateSpace(name: "artistScroll")
         .background(theme.canvas.ignoresSafeArea())
     }
 
@@ -279,84 +350,103 @@ struct ArtistProfileSheetView: View {
     private func artistMusicTab(_ p: MusicArtistProfile) -> some View {
         VStack(alignment: .leading, spacing: 24) {
             if !p.topSongs.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(AppStrings.t("Populer", en: "Popular"))
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(theme.ink)
+                VStack(alignment: .leading, spacing: 8) {
+                    MusicSectionHeader(title: AppStrings.t("Populer", en: "Popular"))
 
                     let visible = showAllTopSongs ? p.topSongs : Array(p.topSongs.prefix(5))
-                    LazyVStack(spacing: 6) {
-                        ForEach(visible) { entry in
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(visible.enumerated()), id: \.element.id) { idx, entry in
                             let isCurrent = music.currentTrack?.id == entry.track.id
                             let isSaved = store.isTrackSavedInCoupleLibrary(entry.track)
-                            HStack(spacing: 12) {
-                                Text("\(entry.rank)")
-                                    .font(.system(size: 13.5, weight: .medium).monospacedDigit())
-                                    .foregroundStyle(isCurrent ? theme.accent : theme.mutedInk)
-                                    .frame(width: 20, alignment: .center)
+                            VStack(spacing: 0) {
+                                HStack(spacing: 12) {
+                                    Text("\(entry.rank)")
+                                        .font(.system(size: 13.5, weight: .semibold).monospacedDigit())
+                                        .foregroundStyle(isCurrent ? theme.accent : theme.mutedInk)
+                                        .frame(width: 22, alignment: .center)
 
-                                Button {
-                                    Haptics.tap()
-                                    let all = p.topSongs.map(\.track)
-                                    let idx = max(0, entry.rank - 1)
-                                    music.playQueue(all, startingAt: idx, autoOpenPlayer: true)
-                                    dismiss()
-                                } label: {
-                                    HStack(spacing: 11) {
-                                        Group {
-                                            if let u = entry.track.resolvedArtworkURL {
-                                                CachedRemoteImage(url: u, maxPixelSize: 160) { img in
-                                                    img.resizable().scaledToFill()
-                                                } placeholder: { theme.surface2 }
-                                            } else { theme.surface2 }
-                                        }
-                                        .frame(width: 46, height: 46)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    Button {
+                                        Haptics.tap()
+                                        let all = p.topSongs.map(\.track)
+                                        let startIdx = max(0, entry.rank - 1)
+                                        music.playQueue(all, startingAt: startIdx, autoOpenPlayer: true)
+                                        dismiss()
+                                    } label: {
+                                        HStack(spacing: 11) {
+                                            ZStack {
+                                                Group {
+                                                    if let u = entry.track.resolvedArtworkURL {
+                                                        CachedRemoteImage(url: u, maxPixelSize: 160) { img in
+                                                            img.resizable().scaledToFill()
+                                                        } placeholder: { theme.surface2 }
+                                                    } else { theme.surface2 }
+                                                }
+                                                .frame(width: 46, height: 46)
+                                                .clipped()
 
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(entry.track.title)
-                                                .font(.system(size: 14.5, weight: .medium))
-                                                .foregroundStyle(isCurrent ? theme.accent : theme.ink)
-                                                .lineLimit(1)
-                                            Text(entry.playCountText ?? entry.track.album ?? p.name)
-                                                .font(.system(size: 12).monospacedDigit())
-                                                .foregroundStyle(theme.secondaryInk)
-                                                .lineLimit(1)
+                                                if isCurrent {
+                                                    Color.black.opacity(0.45)
+                                                    MusicMiniEqualizerBars(isPlaying: music.isPlaying, tint: .white, barWidth: 2.2, maxHeight: 12)
+                                                }
+                                            }
+                                            .frame(width: 46, height: 46)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(entry.track.title)
+                                                    .font(.system(size: 14.5, weight: isCurrent ? .semibold : .medium))
+                                                    .foregroundStyle(isCurrent ? theme.accent : theme.ink)
+                                                    .lineLimit(1)
+                                                Text(entry.playCountText.map { localizedMetricText($0) } ?? entry.track.album ?? p.name)
+                                                    .font(.caption.monospacedDigit())
+                                                    .foregroundStyle(theme.secondaryInk)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer()
                                         }
-                                        Spacer()
+                                        .frame(minHeight: 48)
+                                        .contentShape(Rectangle())
                                     }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
+                                    .buttonStyle(.plain)
 
-                                Button {
-                                    Haptics.selection()
-                                    Task { await store.toggleTrackSavedInCoupleLibrary(entry.track) }
-                                } label: {
-                                    Image(systemName: isSaved ? "checkmark.circle.fill" : "plus.circle")
-                                        .font(.system(size: 18, weight: .regular))
-                                        .foregroundStyle(isSaved ? theme.accent : theme.mutedInk)
-                                        .frame(width: 32, height: 32)
+                                    Button {
+                                        Haptics.selection()
+                                        Task { await store.toggleTrackSavedInCoupleLibrary(entry.track) }
+                                    } label: {
+                                        Image(systemName: isSaved ? "checkmark.circle.fill" : "plus.circle")
+                                            .font(.system(size: 18, weight: .regular))
+                                            .foregroundStyle(isSaved ? theme.accent : theme.mutedInk)
+                                            .frame(width: 44, height: 44)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(isSaved ? AppStrings.t("Hapus dari simpanan", en: "Remove from saved") : AppStrings.t("Simpan lagu", en: "Save song"))
                                 }
-                                .buttonStyle(.plain)
+                                .padding(.vertical, 5)
+
+                                if idx < visible.count - 1 {
+                                    Rectangle()
+                                        .fill(theme.separator.opacity(0.38))
+                                        .frame(height: 0.5)
+                                        .padding(.leading, 92)
+                                }
                             }
-                            .padding(.vertical, 4)
                         }
                     }
 
                     if p.topSongs.count > 5 {
                         Button {
-                            withAnimation(.easeOut(duration: 0.2)) { showAllTopSongs.toggle() }
+                            withAnimation(MusicDesignTokens.quickMotion) { showAllTopSongs.toggle() }
                         } label: {
                             Text(showAllTopSongs ? AppStrings.t("Tampilkan Lebih Sedikit", en: "Show Less") : AppStrings.t("Lihat Semua", en: "See More"))
                                 .font(.system(size: 12.5, weight: .medium))
                                 .foregroundStyle(theme.secondaryInk)
                                 .padding(.horizontal, 14)
-                                .padding(.vertical, 7)
+                                .frame(minHeight: 34)
                                 .overlay(Capsule().strokeBorder(theme.separator, lineWidth: 0.8))
                         }
                         .buttonStyle(.plain)
-                        .padding(.top, 4)
+                        .padding(.top, 6)
                     }
                 }
             }
@@ -367,12 +457,10 @@ struct ArtistProfileSheetView: View {
 
             if !p.relatedArtists.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(AppStrings.t("Penggemar Juga Suka", en: "Fans Also Like"))
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(theme.ink)
+                    MusicSectionHeader(title: AppStrings.t("Penggemar Juga Suka", en: "Fans Also Like"))
 
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 16) {
+                        LazyHStack(spacing: 16) {
                             ForEach(p.relatedArtists) { rel in
                                 Button {
                                     Haptics.tap()
@@ -388,6 +476,7 @@ struct ArtistProfileSheetView: View {
                                         }
                                         .frame(width: 96, height: 96)
                                         .clipShape(Circle())
+                                        .overlay(Circle().strokeBorder(theme.separator.opacity(0.45), lineWidth: 0.5))
 
                                         Text(rel.name)
                                             .font(.system(size: 12.5, weight: .medium))
@@ -402,7 +491,7 @@ struct ArtistProfileSheetView: View {
                                     }
                                     .frame(width: 100)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(GelatinousPressStyle(scale: 0.95))
                             }
                         }
                     }
@@ -434,7 +523,10 @@ struct ArtistProfileSheetView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
                 if let monthly = p.monthlyListenersText {
-                    statBox(label: AppStrings.t("Pendengar Bulanan", en: "Monthly Listeners"), value: monthly.replacingOccurrences(of: " audiens bulanan", with: ""))
+                    statBox(
+                        label: AppStrings.t("Pendengar Bulanan", en: "Monthly Listeners"),
+                        value: monthly.replacingOccurrences(of: " audiens bulanan", with: "")
+                    )
                 }
                 if let rankID = p.chartRankIndonesia {
                     statBox(label: "Chart Indonesia", value: "#\(rankID)")
@@ -480,12 +572,10 @@ struct ArtistProfileSheetView: View {
 
     private func discographyRow(title: String, items: [MusicAlbumSummary]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(theme.ink)
+            MusicSectionHeader(title: title)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
+                LazyHStack(spacing: 14) {
                     ForEach(items) { alb in
                         Button {
                             Haptics.tap()
@@ -500,22 +590,26 @@ struct ArtistProfileSheetView: View {
                                     } else { theme.surface2 }
                                 }
                                 .frame(width: 132, height: 132)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: MusicDesignTokens.cardArtworkRadius, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: MusicDesignTokens.cardArtworkRadius, style: .continuous)
+                                        .strokeBorder(theme.separator.opacity(0.40), lineWidth: 0.5)
+                                )
 
                                 Text(alb.title)
-                                    .font(.system(size: 13, weight: .medium))
+                                    .font(.system(size: 13.5, weight: .medium))
                                     .foregroundStyle(theme.ink)
                                     .lineLimit(1)
                                 if let y = alb.year {
                                     Text(y)
-                                        .font(.system(size: 11.5))
+                                        .font(.system(size: 12))
                                         .foregroundStyle(theme.secondaryInk)
                                         .lineLimit(1)
                                 }
                             }
                             .frame(width: 132, alignment: .leading)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GelatinousPressStyle(scale: 0.96))
                     }
                 }
             }
@@ -523,7 +617,7 @@ struct ArtistProfileSheetView: View {
     }
 }
 
-// MARK: - Album Detail Sheet (Full Tracklist + Play All + Save Album)
+// MARK: - Apple Music Style Album Detail Sheet (Centered 216pt Cover + Soft Ambient Wash + Play & Shuffle Pills)
 
 struct AlbumDetailSheetView: View {
     @Environment(AppStore.self) private var store
@@ -543,76 +637,108 @@ struct AlbumDetailSheetView: View {
         NavigationStack {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 20) {
-                    // Header Cover + Metadata
-                    VStack(spacing: 12) {
+                    // Apple Music Centered Cover Hero + Ambient Tint Wash
+                    VStack(spacing: 14) {
                         Group {
                             if let u = detail?.resolvedArtworkURL ?? album.resolvedArtworkURL {
-                                CachedRemoteImage(url: u, maxPixelSize: 540) { img in
+                                CachedRemoteImage(url: u, maxPixelSize: 560) { img in
                                     img.resizable().scaledToFill()
                                 } placeholder: { theme.surface2 }
-                            } else { theme.surface2 }
+                            } else {
+                                ZStack {
+                                    theme.surface2
+                                    Image(systemName: "opticaldisc")
+                                        .font(.system(size: 40, weight: .light))
+                                        .foregroundStyle(theme.mutedInk)
+                                        .accessibilityHidden(true)
+                                }
+                            }
                         }
-                        .frame(width: 196, height: 196)
+                        .frame(width: 216, height: 216)
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(theme.separator.opacity(0.45), lineWidth: 0.6)
+                        )
+                        .shadow(color: Color.black.opacity(theme.isLight ? 0.14 : 0.40), radius: 18, y: 10)
 
-                        VStack(spacing: 4) {
+                        VStack(spacing: 5) {
                             Text(detail?.title ?? album.title)
-                                .font(.system(size: 20, weight: .bold))
+                                .font(.title3.weight(.bold))
                                 .foregroundStyle(theme.ink)
                                 .multilineTextAlignment(.center)
 
                             Button {
+                                Haptics.tap()
                                 onSelectArtist?(detail?.artistBrowseId, detail?.artist ?? album.artist)
                             } label: {
-                                Text(detail?.artist ?? album.artist)
-                                    .font(.system(size: 14, weight: .medium))
-                                    .foregroundStyle(theme.accent)
+                                HStack(spacing: 4) {
+                                    Text(detail?.artist ?? album.artist)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(theme.accent)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(theme.accent.opacity(0.75))
+                                        .accessibilityHidden(true)
+                                }
+                                .frame(minHeight: 36)
                             }
                             .buttonStyle(.plain)
 
-                            if let sub = detail?.subtitle ?? album.year {
-                                Text(sub)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(theme.secondaryInk)
-                            }
+                            albumMetaLine
                         }
 
                         if let tracks = detail?.tracks, !tracks.isEmpty {
-                            HStack(spacing: 12) {
-                                Button {
-                                    Haptics.medium()
-                                    music.playQueue(tracks, startingAt: 0, autoOpenPlayer: true)
-                                    dismiss()
-                                } label: {
-                                    Label(AppStrings.t("Putar", en: "Play"), systemImage: "play.fill")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(theme.accentInk)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 11)
-                                        .background(theme.accent, in: Capsule())
-                                }
-                                .buttonStyle(GelatinousPressStyle(scale: 0.96))
+                            AdaptiveMusicGlassGroup(spacing: 12) {
+                                HStack(spacing: 12) {
+                                    Button {
+                                        Haptics.medium()
+                                        music.isShuffled = false
+                                        music.playQueue(tracks, startingAt: 0, autoOpenPlayer: true)
+                                        dismiss()
+                                    } label: {
+                                        Label(AppStrings.t("Putar", en: "Play"), systemImage: "play.fill")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(theme.accentInk)
+                                            .frame(maxWidth: .infinity)
+                                            .frame(minHeight: 46)
+                                            .background(theme.accent, in: Capsule())
+                                    }
+                                    .buttonStyle(GelatinousPressStyle(scale: 0.96))
 
-                                Button {
-                                    Haptics.tap()
-                                    music.isShuffled = true
-                                    music.playQueue(tracks.shuffled(), startingAt: 0, autoOpenPlayer: true)
-                                    dismiss()
-                                } label: {
-                                    Label(AppStrings.t("Acak", en: "Shuffle"), systemImage: "shuffle")
-                                        .font(.system(size: 14, weight: .medium))
-                                        .foregroundStyle(theme.ink)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 11)
-                                        .background(theme.surface, in: Capsule())
-                                        .overlay(Capsule().strokeBorder(theme.separator, lineWidth: 0.8))
+                                    Button {
+                                        Haptics.tap()
+                                        music.isShuffled = true
+                                        music.playQueue(tracks.shuffled(), startingAt: 0, autoOpenPlayer: true)
+                                        dismiss()
+                                    } label: {
+                                        Label(AppStrings.t("Acak", en: "Shuffle"), systemImage: "shuffle")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(theme.accent)
+                                            .frame(maxWidth: .infinity)
+                                            .frame(minHeight: 46)
+                                    }
+                                    .buttonStyle(GelatinousPressStyle(scale: 0.96))
+                                    .adaptiveMusicGlass(shape: .capsule, interactive: true)
                                 }
-                                .buttonStyle(GelatinousPressStyle(scale: 0.96))
                             }
                             .padding(.top, 4)
                         }
                     }
                     .frame(maxWidth: .infinity)
+                    .padding(.top, 8)
+                    .padding(.bottom, 6)
+                    .padding(.horizontal, 20)
+                    .background(
+                        LinearGradient(
+                            colors: [
+                                theme.accent.opacity(theme.isLight ? 0.10 : 0.18),
+                                theme.canvas
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
 
                     if isLoading {
                         HStack {
@@ -620,60 +746,84 @@ struct AlbumDetailSheetView: View {
                             ProgressView()
                             Spacer()
                         }
-                        .padding(.vertical, 24)
+                        .padding(.vertical, 28)
                     } else if let tracks = detail?.tracks, !tracks.isEmpty {
-                        LazyVStack(spacing: 6) {
-                            ForEach(Array(tracks.enumerated()), id: \.offset) { idx, track in
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(tracks.enumerated()), id: \.element.id) { idx, track in
                                 let isCurrent = music.currentTrack?.id == track.id
                                 let isSaved = store.isTrackSavedInCoupleLibrary(track)
-                                HStack(spacing: 12) {
-                                    Text("\(idx + 1)")
-                                        .font(.system(size: 13, weight: .medium).monospacedDigit())
-                                        .foregroundStyle(isCurrent ? theme.accent : theme.mutedInk)
-                                        .frame(width: 22)
-
-                                    Button {
-                                        Haptics.tap()
-                                        music.playQueue(tracks, startingAt: idx, autoOpenPlayer: true)
-                                        dismiss()
-                                    } label: {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(track.title)
-                                                .font(.system(size: 14.5, weight: .medium))
-                                                .foregroundStyle(isCurrent ? theme.accent : theme.ink)
-                                                .lineLimit(1)
-                                            Text(track.formattedDuration.isEmpty ? track.artist : "\(track.artist) · \(track.formattedDuration)")
-                                                .font(.system(size: 12).monospacedDigit())
-                                                .foregroundStyle(theme.secondaryInk)
-                                                .lineLimit(1)
+                                VStack(spacing: 0) {
+                                    HStack(spacing: 12) {
+                                        Group {
+                                            if isCurrent {
+                                                MusicMiniEqualizerBars(isPlaying: music.isPlaying, tint: theme.accent, barWidth: 2.2, maxHeight: 12)
+                                            } else {
+                                                Text("\(idx + 1)")
+                                                    .font(.footnote.weight(.medium).monospacedDigit())
+                                                    .foregroundStyle(theme.mutedInk)
+                                            }
                                         }
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
+                                        .frame(width: 24, alignment: .center)
 
-                                    Button {
-                                        Haptics.selection()
-                                        Task { await store.toggleTrackSavedInCoupleLibrary(track) }
-                                    } label: {
-                                        Image(systemName: isSaved ? "checkmark.circle.fill" : "plus.circle")
-                                            .font(.system(size: 17))
-                                            .foregroundStyle(isSaved ? theme.accent : theme.mutedInk)
+                                        Button {
+                                            Haptics.tap()
+                                            music.playQueue(tracks, startingAt: idx, autoOpenPlayer: true)
+                                            dismiss()
+                                        } label: {
+                                            VStack(alignment: .leading, spacing: 2.5) {
+                                                Text(track.title)
+                                                    .font(isCurrent ? MusicDesignTokens.rowTitleActiveFont : MusicDesignTokens.rowTitleFont)
+                                                    .foregroundStyle(isCurrent ? theme.accent : theme.ink)
+                                                    .lineLimit(1)
+                                                Text(track.formattedDuration.isEmpty ? track.artist : "\(track.artist) · \(track.formattedDuration)")
+                                                    .font(.caption.monospacedDigit())
+                                                    .foregroundStyle(theme.secondaryInk)
+                                                    .lineLimit(1)
+                                            }
+                                            .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        Button {
+                                            Haptics.selection()
+                                            Task { await store.toggleTrackSavedInCoupleLibrary(track) }
+                                        } label: {
+                                            Image(systemName: isSaved ? "checkmark.circle.fill" : "plus.circle")
+                                                .font(.body)
+                                                .foregroundStyle(isSaved ? theme.accent : theme.mutedInk)
+                                                .frame(width: 44, height: 44)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel(isSaved ? AppStrings.t("Hapus dari simpanan", en: "Remove from saved") : AppStrings.t("Simpan lagu", en: "Save song"))
                                     }
-                                    .buttonStyle(.plain)
+                                    .padding(.vertical, 4)
+
+                                    if idx < tracks.count - 1 {
+                                        Rectangle()
+                                            .fill(theme.separator.opacity(0.40))
+                                            .frame(height: 0.5)
+                                            .padding(.leading, 36)
+                                    }
                                 }
-                                .padding(.vertical, 7)
                             }
                         }
+                        .padding(.horizontal, 20)
+
+                        albumFooterSummary(tracks: tracks)
+                            .padding(.horizontal, 20)
+                            .padding(.top, 4)
                     }
                 }
-                .padding(20)
+                .padding(.bottom, 36)
             }
             .background(theme.canvas.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(AppStrings.done) { dismiss() }
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(theme.accent)
                 }
             }
@@ -684,5 +834,48 @@ struct AlbumDetailSheetView: View {
             }
         }
         .applyAppTheme()
+    }
+
+    @ViewBuilder
+    private var albumMetaLine: some View {
+        HStack(spacing: 6) {
+            if let sub = detail?.subtitle ?? album.year, !sub.isEmpty {
+                Text(sub)
+                    .font(.caption.weight(.medium).monospacedDigit())
+                    .foregroundStyle(theme.secondaryInk)
+            }
+            if music.forcedDolbySpatial {
+                Text("·")
+                    .font(.caption)
+                    .foregroundStyle(theme.mutedInk)
+                Label("Dolby Spatial", systemImage: "hifispeaker")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(theme.secondaryInk)
+            }
+            Text("·")
+                .font(.caption)
+                .foregroundStyle(theme.mutedInk)
+            Label("AAC", systemImage: "waveform")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(theme.secondaryInk)
+        }
+    }
+
+    private func albumFooterSummary(tracks: [MusicTrack]) -> some View {
+        let totalSecs = Int(tracks.reduce(0.0) { $0 + max(0, $1.durationSeconds) })
+        let totalMins = max(1, totalSecs / 60)
+        return VStack(alignment: .leading, spacing: 3) {
+            if let year = album.year, !year.isEmpty {
+                Text(year)
+                    .font(.caption)
+                    .foregroundStyle(theme.mutedInk)
+            }
+            Text(totalSecs > 0
+                ? "\(tracks.count) lagu · \(totalMins) menit"
+                : "\(tracks.count) lagu")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(theme.secondaryInk)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

@@ -19,7 +19,7 @@ pub fn shared_http_client() -> Client {
                 .timeout(Duration::from_secs(35))
                 .connect_timeout(Duration::from_secs(25))
                 .pool_idle_timeout(Duration::from_secs(90))
-                .pool_max_idle_per_host(8)
+                .pool_max_idle_per_host(16)
                 .tcp_nodelay(true)
                 .tcp_keepalive(Duration::from_secs(30))
                 .user_agent("SaveroSoffieDesktop/0.1.16")

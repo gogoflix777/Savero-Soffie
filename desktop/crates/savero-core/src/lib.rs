@@ -9,5 +9,6 @@ pub mod media_segments;
 pub mod models;
 pub mod recommendation;
 pub mod seasonal;
+pub mod show_theme;
 pub mod subtitles;
 pub mod theme;

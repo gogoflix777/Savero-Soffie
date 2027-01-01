@@ -462,7 +462,7 @@ struct CinemaMovieDetailSheet: View {
     private var formattedYearDurationLine: String? {
         var parts: [String] = []
         if let y = displayYear { parts.append("\(y)") }
-        if let d = displayDuration, d > 0 { parts.append("\(d) mnt") }
+        if let d = displayDuration, d > 0 { parts.append(AppStrings.t("\(d) mnt", en: "\(d) min")) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -563,7 +563,7 @@ struct CinemaMovieDetailSheet: View {
 
     private var availableStudioFilters: [(id: String, label: String)] {
         let all = activeShowtimes
-        var opts: [(String, String)] = [("all", "Semua (\(all.count))")]
+        var opts: [(String, String)] = [("all", AppStrings.t("Semua (\(all.count))", en: "All (\(all.count))"))]
         if all.contains(where: { $0.theater.localizedCaseInsensitiveContains("IMAX") }) {
             opts.append(("imax", "IMAX"))
         }
@@ -593,7 +593,7 @@ struct CinemaMovieDetailSheet: View {
                         Haptics.tap()
                         Task { await refreshLiveShowtimes() }
                     } label: {
-                        Text("\(activeShowtimes.count) studio · Perbarui")
+                        Text(AppStrings.t("\(activeShowtimes.count) studio · Perbarui", en: "\(activeShowtimes.count) studios · Refresh"))
                             .font(.system(size: 12).monospacedDigit())
                             .foregroundStyle(theme.accent)
                     }

@@ -7,7 +7,7 @@ struct CinemaWatchPageControlsView: View {
     @Environment(AppStore.self) private var store
 
     private enum WatchTab: String, Identifiable, Hashable {
-        case episodes, comments, moreLikeThis
+        case episodes, liveChat, comments, reviews, moreLikeThis
         var id: String { rawValue }
     }
 
@@ -31,15 +31,22 @@ struct CinemaWatchPageControlsView: View {
     private let quickReactions = ["❤️", "😂", "😱", "😭", "🔥", "🍿"]
 
     private func tabs(for item: CinemaPlaybackItem) -> [WatchTab] {
-        (item.mediaType == .tv || item.mediaType == .anime) ? [.episodes, .comments, .moreLikeThis] : [.comments, .moreLikeThis]
+        (item.mediaType == .tv || item.mediaType == .anime)
+            ? [.episodes, .liveChat, .comments, .reviews, .moreLikeThis]
+            : [.liveChat, .comments, .reviews, .moreLikeThis]
     }
 
     private func tabTitle(_ tab: WatchTab, item: CinemaPlaybackItem) -> String {
         switch tab {
         case .episodes: return AppStrings.t("Episode", en: "Episodes")
+        case .liveChat:
+            let count = cinema.danmakuMessages.count
+            return count > 0 ? "Live Chat (\(count))" : "Live Chat"
         case .comments:
             let count = cinema.comments(for: item.mediaType, externalId: item.externalId).count
             return count > 0 ? AppStrings.t("Komentar (\(count))", en: "Comments (\(count))") : AppStrings.t("Komentar", en: "Comments")
+        case .reviews:
+            return AppStrings.t("Ulasan", en: "Reviews")
         case .moreLikeThis: return AppStrings.t("Serupa", en: "More Like This")
         }
     }
@@ -50,6 +57,12 @@ struct CinemaWatchPageControlsView: View {
             if let item = cinema.activeItem {
                 VStack(alignment: .leading, spacing: 14) {
                     compactNowPlayingMeta(item)
+                    if cinema.activeShowTheme == .harryPotter {
+                        CinemaHogwartsDormStrip()
+                    }
+                    if selectedTab != .liveChat {
+                        CinemaDanmakuInlineComposerBar()
+                    }
                     singleRowUtilityBar(item)
                     if cinema.isWatchTogetherActive || cinema.partnerPresence != nil { partnerLiveRow }
                     if showReactions { inlineReactionStrip.transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top))) }
@@ -60,26 +73,42 @@ struct CinemaWatchPageControlsView: View {
                         title: { tabTitle($0, item: item) }
                     )
 
-                    switch selectedTab {
-                    case .episodes:
-                        inlineEpisodesTab(item)
-                    case .comments:
-                        CinemaCommentsTabView(
-                            mediaType: item.mediaType,
-                            externalId: item.externalId,
-                            tmdbId: item.tmdbId,
-                            malId: item.malId,
-                            title: detail?.title ?? item.title,
-                            posterPath: detail?.posterURL?.absoluteString ?? item.posterPath,
-                            backdropPath: detail?.backdropURL?.absoluteString ?? item.backdropPath,
-                            currentSeason: item.mediaType == .tv ? item.season : nil,
-                            currentEpisode: (item.mediaType == .tv || item.mediaType == .anime) ? item.episode : nil
-                        )
-                    case .moreLikeThis:
-                        CinemaRecommendationGrid(items: relatedItems, isLoading: isLoadingRelated) {
-                            detailSheetTarget = $0.asDetailTarget
+                    Group {
+                        switch selectedTab {
+                        case .episodes:
+                            inlineEpisodesTab(item)
+                        case .liveChat:
+                            CinemaLiveChatPanelView()
+                        case .comments:
+                            CinemaCommentsTabView(
+                                mediaType: item.mediaType,
+                                externalId: item.externalId,
+                                tmdbId: item.tmdbId,
+                                malId: item.malId,
+                                title: detail?.title ?? item.title,
+                                posterPath: detail?.posterURL?.absoluteString ?? item.posterPath,
+                                backdropPath: detail?.backdropURL?.absoluteString ?? item.backdropPath,
+                                currentSeason: item.mediaType == .tv ? item.season : nil,
+                                currentEpisode: (item.mediaType == .tv || item.mediaType == .anime) ? item.episode : nil
+                            )
+                        case .reviews:
+                            CinemaCriticReviewsTabView(
+                                mediaType: item.mediaType,
+                                tmdbId: detail?.tmdbId ?? item.tmdbId,
+                                imdbId: detail?.imdbId ?? item.imdbId,
+                                title: detail?.title ?? item.title,
+                                releaseYear: detail?.year
+                            )
+                        case .moreLikeThis:
+                            CinemaRecommendationGrid(items: relatedItems, isLoading: isLoadingRelated) {
+                                detailSheetTarget = $0.asDetailTarget
+                            }
                         }
                     }
+                    .id(selectedTab)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .clipped()
+                    .transaction { $0.animation = nil }
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
@@ -132,6 +161,14 @@ struct CinemaWatchPageControlsView: View {
                 .font(.system(size: 12).monospacedDigit())
                 .foregroundStyle(theme.secondaryInk)
                 .lineLimit(1)
+
+            if let tid = detail?.tmdbId ?? item.tmdbId, tid > 0 {
+                let cKey = CinemaWatchStore.criticKey(mediaType: item.mediaType, tmdbId: tid)
+                CinemaMultiScoreStrip(
+                    reviews: cinema.criticReviews(mediaType: item.mediaType, tmdbId: tid),
+                    isLoading: cinema.loadingCriticKeys.contains(cKey)
+                )
+            }
 
             CinemaWatchProgressBar(positionSec: cinema.localPositionSec, durationSec: cinema.localDurationSec, barHeight: 3.5)
         }
@@ -287,18 +324,28 @@ struct CinemaWatchPageControlsView: View {
                     }.buttonStyle(CinemaQuietPressStyle(scale: 0.96))
                 }
 
+                if let tid = item.tmdbId, let filler = cinema.animeFillerByTmdb[tid] {
+                    CinemaAnimeFillerSummaryBar(filler: filler)
+                }
+
                 if isLoadingSeason {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.mini).tint(theme.mutedInk)
                         Text(AppStrings.t("Memuat episode", en: "Loading episodes")).font(.system(size: 12)).foregroundStyle(theme.mutedInk)
                     }.padding(.vertical, 8)
                 } else if let episodes = seasonDetail?.episodes, !episodes.isEmpty {
+                    let fillerData = item.tmdbId.flatMap { cinema.animeFillerByTmdb[$0] }
+                    let visibleEpisodes = episodes.filter { ep in
+                        guard cinema.hideAnimeFiller, let kind = fillerData?.kind(forSeason: ep.seasonNumber, episode: ep.episodeNumber) else { return true }
+                        return !kind.isSkippableFiller
+                    }
                     LazyVStack(spacing: 12) {
-                        ForEach(episodes) { ep in
+                        ForEach(visibleEpisodes) { ep in
                             let isCur = item.season == ep.seasonNumber && item.episode == ep.episodeNumber
                             let curFrac: Double? = (isCur && cinema.localDurationSec > 1) ? min(1.0, max(0.04, cinema.localPositionSec / cinema.localDurationSec)) : nil
+                            let fKind = fillerData?.kind(forSeason: ep.seasonNumber, episode: ep.episodeNumber)
                             CinemaNetflixEpisodeRow(
-                                episode: ep, isCurrent: isCur, progressFraction: curFrac,
+                                episode: ep, isCurrent: isCur, progressFraction: curFrac, fillerKind: fKind,
                                 onPlay: { cinema.selectEpisode(season: ep.seasonNumber, episode: ep.episodeNumber) },
                                 onWatchTogether: {
                                     cinema.selectEpisode(season: ep.seasonNumber, episode: ep.episodeNumber)
@@ -393,6 +440,9 @@ struct CinemaWatchPageControlsView: View {
             if let mal = item.malId, mal > 0, let d = await AnimeCatalogService.shared.fetchAnimeRichDetail(malId: mal), !Task.isCancelled && cinema.activeItem?.id == targetId { detail = d }
         }
 
+        guard !Task.isCancelled && cinema.activeItem?.id == targetId else { return }
+        // Yield initial bandwidth & CPU on iPhone XR to video manifest & first HLS segments before fetching recommendations!
+        try? await Task.sleep(for: .milliseconds(750))
         guard !Task.isCancelled && cinema.activeItem?.id == targetId else { return }
         let recs = await CinemaRecommendationEngine.shared.relatedTo(
             mediaType: item.mediaType, tmdbId: detail?.tmdbId ?? item.tmdbId, malId: detail?.malId ?? item.malId,

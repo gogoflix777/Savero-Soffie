@@ -15,6 +15,7 @@ interface SubtitleSyncRequest {
   clipStartSec?: number;
   clipDurationSec?: number;
   cues?: CandidateCue[];
+  originalLanguage?: string;
 }
 
 interface WhisperSegment {
@@ -50,6 +51,7 @@ interface AlignmentLlmResponse {
 }
 
 const WHISPER_HALLUCINATIONS = [
+  // English / Indonesian
   'thank you',
   'thanks for watching',
   'please subscribe',
@@ -58,8 +60,82 @@ const WHISPER_HALLUCINATIONS = [
   'terima kasih telah menonton',
   'jangan lupa subscribe',
   'mbc',
-  'you'
+  'you',
+  // Japanese (common Whisper silence/music hallucinations)
+  'ご視聴ありがとうございました',
+  'ご視聴ありがとうございます',
+  'チャンネル登録よろしくお願いします',
+  'チャンネル登録お願いします',
+  '高評価よろしくお願いします',
+  'お疲れ様でした',
+  '字幕',
+  'おやすみなさい',
+  // Korean
+  '시청해주셔서 감사합니다',
+  '시청해 주셔서 감사합니다',
+  '구독과 좋아요',
+  '구독과 좋아요 부탁드립니다',
+  '다음 영상에서 만나요',
+  '영상 시청해주셔서 감사합니다',
+  'mbc 뉴스',
+  // Chinese (Simplified / Traditional)
+  '谢谢观看',
+  '感谢观看',
+  '请订阅',
+  '请不吝点赞订阅转发打赏支持明镜与点点栏目',
+  '字幕由',
+  '謝謝觀看',
+  '感謝觀看',
+  // Thai / Spanish / French
+  'ขอบคุณที่รับชม',
+  'gracias por ver',
+  'suscríbete',
+  'merci d avoir regardé',
+  'sous titres'
 ];
+
+// Scripts that do NOT separate words with spaces (CJK + Southeast Asian script families)
+const NO_SPACE_SCRIPT_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const NO_SPACE_CHAR_GLOBAL_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu;
+
+function hasNoSpaceScript(text: string): boolean {
+  return NO_SPACE_SCRIPT_RE.test(text);
+}
+
+/**
+ * Language-agnostic spoken information unit counter:
+ * - Space-delimited languages (EN/ID/KO/ES/FR/AR/HI/RU/...): counts words.
+ * - Unspaced scripts (JA/ZH/YUE/TH/LO/KM/MY): ~2.2 characters ≈ 1 spoken word
+ *   (so e.g. 5 Japanese/Chinese chars = 3 units, 9 chars = 5 units).
+ * - Mixed sentences (e.g. Japanese + English loanword): sums both fairly.
+ */
+function countSpeechUnits(text: string): number {
+  const norm = text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!norm) return 0;
+
+  const noSpaceChars = norm.match(NO_SPACE_CHAR_GLOBAL_RE)?.length ?? 0;
+  const spacedOnly = norm
+    .replace(NO_SPACE_CHAR_GLOBAL_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const spacedWords = spacedOnly ? spacedOnly.split(' ').filter((w) => w.length > 0).length : 0;
+  const unspacedUnits = noSpaceChars > 0 ? Math.ceil(noSpaceChars / 2.2) : 0;
+  return spacedWords + unspacedUnits;
+}
+
+function isRepetitiveLoopHallucination(compact: string): boolean {
+  if (compact.length < 6) return false;
+  // Detect single character or 2-3 char syllable repeated endlessly (e.g. "ああああああ", "ㅋㅋㅋㅋㅋㅋ")
+  if (/^(.)\1{4,}$/u.test(compact)) return true;
+  if (/^(.{1,3})\1{3,}$/u.test(compact)) return true;
+  return false;
+}
 
 function decodeBase64Bytes(b64: string): Uint8Array {
   const clean = b64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
@@ -74,13 +150,23 @@ function decodeBase64Bytes(b64: string): Uint8Array {
 function isLikelyHallucination(text: string): boolean {
   const norm = text
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (!norm || norm.length < 4) return true;
-  if (WHISPER_HALLUCINATIONS.includes(norm)) return true;
-  const words = norm.split(' ').filter((w) => w.length > 0);
-  return words.length < 2;
+  if (!norm) return true;
+  const compact = norm.replace(/\s+/g, '');
+  if (WHISPER_HALLUCINATIONS.includes(norm) || WHISPER_HALLUCINATIONS.includes(compact)) {
+    return true;
+  }
+  if (isRepetitiveLoopHallucination(compact)) {
+    return true;
+  }
+  // Unspaced scripts (JA/ZH/TH): >= 3 meaningful characters is already a real spoken clause
+  if (hasNoSpaceScript(norm)) {
+    return compact.length < 3;
+  }
+  if (norm.length < 4) return true;
+  return countSpeechUnits(norm) < 2;
 }
 
 function median(values: number[]): number {
@@ -125,6 +211,7 @@ Deno.serve(async (request) => {
   const audioMime = String(body.audioMime ?? 'audio/webm').split(';')[0].trim() || 'audio/webm';
   const clipStartSec = Number(body.clipStartSec ?? 0);
   const clipDurationSec = Number(body.clipDurationSec ?? 11);
+  const originalLanguageHint = String(body.originalLanguage ?? '').trim().slice(0, 24);
   const rawCues = Array.isArray(body.cues) ? body.cues : [];
 
   if (!audioBase64 || audioBase64.length < 200 || audioBase64.length > 3_200_000) {
@@ -198,12 +285,13 @@ Deno.serve(async (request) => {
   const normToken = (s: string): string =>
     s
       .toLowerCase()
-      .replace(/[^\p{L}\p{N}]/gu, '')
+      .replace(/[^\p{L}\p{M}\p{N}]/gu, '')
       .trim();
 
   // Sanitize Whisper's leading-silence stretch: when a single word spans > 0.60s
   // (e.g. "I" stretched 0.00s -> 1.08s or "You" stretched 0.00s -> 5.75s across silence),
   // anchor its true onset right before `word.end`!
+  // For unspaced scripts (CJK/Thai), each character carries a full syllable, so scale char duration accordingly.
   const cleanWords = rawWords
     .map((w) => {
       const start = Number(w.start ?? 0);
@@ -211,29 +299,92 @@ Deno.serve(async (request) => {
       const word = String(w.word ?? '').trim();
       const tok = normToken(word);
       const dur = end - start;
-      const silenceThresh = tok.length <= 4 ? 0.42 : 0.6;
-      const trueStart =
-        dur > silenceThresh
-          ? Math.max(start, end - Math.min(0.42, Math.max(0.14, tok.length * 0.065)))
-          : start;
+      const isUnspacedTok = hasNoSpaceScript(tok);
+      const charCount = [...tok].length;
+      const silenceThresh = isUnspacedTok
+        ? Math.max(0.55, charCount * 0.28)
+        : charCount <= 4
+        ? 0.42
+        : 0.6;
+      const estSpokenDur = isUnspacedTok
+        ? Math.min(0.95, Math.max(0.22, charCount * 0.17))
+        : Math.min(0.42, Math.max(0.14, charCount * 0.065));
+      const trueStart = dur > silenceThresh ? Math.max(start, end - estSpokenDur) : start;
       return { word, tok, rawStart: start, start: trueStart, end };
     })
     .filter((w) => w.tok.length > 0 && Number.isFinite(w.start) && Number.isFinite(w.end));
 
-  // Align every Whisper segment's text sequentially onto `cleanWords` by word-token cursor!
+  // Align every Whisper segment's text sequentially onto `cleanWords` by cursor!
   // CRITICAL: Groq's whisper-large-v3-turbo sometimes quantizes `segments[].start/end` to fixed
   // 2.00s chunks (0, 2, 4, 6...), whereas `words[]` holds exact ~20ms speech timestamps.
+  // Supports BOTH space-delimited languages (EN/ID/KO/ES/...) and unspaced scripts (JA/ZH/TH/...).
   let wordCursor = 0;
   const alignSegmentToWords = (
     segText: string,
     fallbackStart: number,
     fallbackEnd: number
   ): { relStart: number; relEnd: number; wordAnchored: boolean } => {
+    if (cleanWords.length === 0) {
+      return { relStart: fallbackStart, relEnd: fallbackEnd, wordAnchored: false };
+    }
+
+    // Unspaced script alignment (Japanese / Mandarin / Cantonese / Thai / Khmer / Lao / Myanmar):
+    // Stitch upcoming word tokens into a continuous character stream and locate the segment prefix.
+    if (hasNoSpaceScript(segText)) {
+      const segNorm = normToken(segText);
+      const segChars = [...segNorm];
+      if (segChars.length === 0) {
+        return { relStart: fallbackStart, relEnd: fallbackEnd, wordAnchored: false };
+      }
+      const maxLook = Math.min(cleanWords.length, wordCursor + 36);
+      const charOwners: number[] = [];
+      let stream = '';
+      for (let i = wordCursor; i < maxLook; i++) {
+        const chars = [...cleanWords[i].tok];
+        stream += cleanWords[i].tok;
+        for (let k = 0; k < chars.length; k++) {
+          charOwners.push(i);
+        }
+      }
+      const probeLen = Math.min(segChars.length, 4);
+      const probe = segChars.slice(0, probeLen).join('');
+      let pos = stream.indexOf(probe);
+      if (pos < 0 && segChars.length >= 2) {
+        pos = stream.indexOf(segChars.slice(0, 2).join(''));
+      }
+      if (pos < 0 && segChars.length >= 3) {
+        pos = stream.indexOf(segChars.slice(1, 3).join(''));
+      }
+      if (pos >= 0 && pos < charOwners.length) {
+        const startIdx = charOwners[pos];
+        const endCharPos = Math.min(charOwners.length - 1, pos + segChars.length - 1);
+        const endIdx = charOwners[endCharPos];
+        wordCursor = Math.min(cleanWords.length, endIdx + 1);
+        return {
+          relStart: cleanWords[startIdx].start,
+          relEnd: cleanWords[endIdx].end,
+          wordAnchored: true
+        };
+      }
+      // Time-overlap fallback: pick first & last cleanWord inside [fallbackStart - 0.35, fallbackEnd + 0.35]
+      const timeMatched = cleanWords.filter(
+        (w) => w.end >= fallbackStart - 0.25 && w.start <= fallbackEnd + 0.25
+      );
+      if (timeMatched.length > 0) {
+        return {
+          relStart: timeMatched[0].start,
+          relEnd: timeMatched[timeMatched.length - 1].end,
+          wordAnchored: true
+        };
+      }
+      return { relStart: fallbackStart, relEnd: fallbackEnd, wordAnchored: false };
+    }
+
     const tokens = segText
       .split(/\s+/)
       .map(normToken)
       .filter((t) => t.length > 0);
-    if (tokens.length === 0 || cleanWords.length === 0) {
+    if (tokens.length === 0) {
       return { relStart: fallbackStart, relEnd: fallbackEnd, wordAnchored: false };
     }
     const maxLook = Math.min(cleanWords.length, wordCursor + 12);
@@ -296,11 +447,12 @@ Deno.serve(async (request) => {
       ok: true,
       status: 'no_speech',
       transcript: String(whisperJson.text ?? '').trim(),
+      language: whisperJson.language ?? 'unknown',
       clipDurationSec
     });
   }
 
-  // 2. Semantic cross-lingual matching (English/Japanese/Korean audio <-> Indonesian/English SRT cues)
+  // 2. Semantic cross-lingual matching (ANY spoken language: EN/JA/KO/ZH/ID/TH/ES/FR/HI/AR/RU <-> ANY subtitle language)
   const spokenLines = spokenSegments
     .map((s) => `[S${s.segIndex}] @${s.videoStart.toFixed(2)}s: "${s.text}"`)
     .join('\n');
@@ -309,15 +461,16 @@ Deno.serve(async (request) => {
     .join('\n');
 
   const systemPrompt =
-    'You are a precision movie subtitle synchronization engine. ' +
-    'You receive spoken dialogue segments transcribed from a movie clip (with exact video timestamps) and candidate subtitle cues (which may be translated into Indonesian or another language and shifted earlier or later by up to 65 seconds). ' +
-    'Match each spoken segment S to the EXACT subtitle cue C that conveys the same dialogue line (same meaning, names, numbers, or phrasing). Ignore sound effects like [music] or [engine]. ' +
+    'You are a precision multilingual movie and anime subtitle synchronization engine. ' +
+    'You receive spoken dialogue segments transcribed in ANY language (e.g. English, Japanese, Korean, Mandarin, Cantonese, Indonesian, Thai, Spanish, French, Hindi, Arabic, Russian, etc.) with exact video timestamps, and candidate subtitle cues (which may be translated into Indonesian, English, or any other language and shifted earlier or later by up to 65 seconds). ' +
+    'Match each spoken segment S to the EXACT subtitle cue C that conveys the same dialogue line — account for natural cross-lingual translation, anime/drama phrasing, honorifics, and transliterated character names (e.g. ルフィ / 루피 / Luffy). Ignore sound effects like [music] or [engine]. ' +
     'If a spoken segment does not clearly match any cue in the list, do NOT guess—omit it. ' +
     'Respond strictly in JSON: {"matched": boolean, "matches": [{"segIndex": number, "cueIndex": number, "confidence": number}], "reason": string}. ' +
     'Confidence must be between 0.0 and 1.0 (use >=0.85 only for unmistakable semantic matches).';
 
+  const origLangCtx = originalLanguageHint ? `, title original language: ${originalLanguageHint}` : '';
   const userPrompt =
-    `Spoken audio segments (detected language: ${whisperJson.language ?? 'unknown'}):\n${spokenLines}\n\n` +
+    `Spoken audio segments (detected audio language: ${whisperJson.language ?? 'unknown'}${origLangCtx}):\n${spokenLines}\n\n` +
     `Candidate subtitle cues:\n${cueLines}\n\n` +
     'Return exact JSON matches.';
 
@@ -364,8 +517,8 @@ Deno.serve(async (request) => {
     if (!seg || !cue || !Number.isFinite(conf) || conf < 0.78) continue;
     const delta = cue.s - seg.videoStart;
     if (!Number.isFinite(delta) || Math.abs(delta) > 70.0) continue;
-    const words = seg.text.split(/\s+/).filter(Boolean).length;
-    verified.push({ delta, confidence: conf, spoken: seg.text, cue: cue.t, words });
+    const units = countSpeechUnits(seg.text);
+    verified.push({ delta, confidence: conf, spoken: seg.text, cue: cue.t, words: units });
   }
 
   if (verified.length === 0) {
@@ -373,6 +526,7 @@ Deno.serve(async (request) => {
       ok: true,
       status: 'no_match',
       transcript: spokenSegments.map((s) => s.text).join(' '),
+      language: whisperJson.language ?? 'unknown',
       reason: llmMatch?.reason ?? 'Dialog belum cocok dengan kandidat cue'
     });
   }
@@ -385,15 +539,15 @@ Deno.serve(async (request) => {
     if (cluster.length >= 2) {
       accepted = cluster;
     } else {
-      // Fall back to highest-confidence distinctive multi-word line (>=4 words, >=0.90)
+      // Fall back to highest-confidence distinctive multi-unit line (works for EN/ID/KO/JA/ZH/TH alike)
       const best = [...verified].sort((a, b) => b.confidence - a.confidence)[0];
-      if (best && best.confidence >= 0.90 && best.words >= 4) {
+      if (best && ((best.confidence >= 0.90 && best.words >= 4) || (best.confidence >= 0.92 && best.words >= 3))) {
         accepted = [best];
       }
     }
   } else {
     const only = verified[0];
-    if (only.confidence >= 0.88 && only.words >= 4) {
+    if ((only.confidence >= 0.88 && only.words >= 4) || (only.confidence >= 0.92 && only.words >= 3)) {
       accepted = [only];
     }
   }
@@ -403,6 +557,7 @@ Deno.serve(async (request) => {
       ok: true,
       status: 'low_confidence',
       transcript: spokenSegments.map((s) => s.text).join(' '),
+      language: whisperJson.language ?? 'unknown',
       reason: 'Butuh dialog lebih jelas untuk kunci 100%'
     });
   }

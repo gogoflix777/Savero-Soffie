@@ -209,8 +209,8 @@ pub fn AuthView() -> Element {
 
                         if !cfg.is_supabase_configured() {
                             div {
-                                style: "padding:12px;border-radius:10px;background:color-mix(in srgb,var(--sem-warning) 14%,transparent);border:1px solid var(--sem-warning);font-size:12px;",
-                                "Supabase belum terkonfigurasi di lingkungan lokal."
+                                style: "padding:12px;border-radius:10px;background:color-mix(in srgb,var(--sem-warning) 14%,transparent);font-size:12px;",
+                                "Konfigurasi server belum tersedia di perangkat ini."
                             }
                         }
 

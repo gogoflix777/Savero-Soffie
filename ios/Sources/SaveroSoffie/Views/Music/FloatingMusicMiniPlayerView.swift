@@ -1,66 +1,94 @@
 import SwiftUI
 
-// MARK: - Global Floating Mini-Player Pill (Liquid Glass, Sits Cleanly Above Tab Bar)
+// MARK: - Spotify-Exact Floating Mini-Player (Artwork-Tinted Rounded-Rect + Flush 2pt Progress Hairline + Swipe Prev/Next)
 
 struct FloatingMusicMiniPlayerView: View {
     private var music: MusicPlayerEngine { MusicPlayerEngine.shared }
     private var theme: ThemeEngine { ThemeEngine.shared }
 
+    @State private var swipeOffsetX: CGFloat = 0
+
+    private var palette: VinylPalette {
+        music.cachedVinylPalette
+    }
+
     var body: some View {
         let _ = theme.palette
         if let track = music.currentTrack {
             VStack(spacing: 0) {
-                HStack(spacing: 11) {
-                    // Album Cover + Live Jam Dot
-                    ZStack(alignment: .bottomTrailing) {
-                        Group {
-                            if let artURL = track.resolvedArtworkURL {
-                                CachedRemoteImage(url: artURL, maxPixelSize: 160) { img in
-                                    img.resizable().scaledToFill()
-                                } placeholder: {
-                                    artworkPlaceholder
+                HStack(spacing: 10) {
+                    // Tappable Artwork + Title/Artist -> Opens Full-Screen Spotify Now Playing Sheet
+                    Button {
+                        Haptics.tap()
+                        music.isFullPlayerPresented = true
+                    } label: {
+                        HStack(spacing: 10) {
+                            ZStack(alignment: .bottomTrailing) {
+                                ZStack {
+                                    Group {
+                                        if let artURL = track.resolvedArtworkURL {
+                                            CachedRemoteImage(url: artURL, maxPixelSize: 160) { img in
+                                                img.resizable().scaledToFill()
+                                            } placeholder: {
+                                                artworkPlaceholder
+                                            }
+                                        } else {
+                                            artworkPlaceholder
+                                        }
+                                    }
+                                    .frame(width: 40, height: 40)
+                                    .clipped()
+
+                                    if music.isPlaying {
+                                        Color.black.opacity(0.32)
+                                        MusicMiniEqualizerBars(isPlaying: true, tint: .white, barWidth: 2.0, maxHeight: 11)
+                                    }
                                 }
-                            } else {
-                                artworkPlaceholder
+                                .frame(width: 40, height: 40)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                                if music.isJamActive {
+                                    Circle()
+                                        .fill(SemanticPalette.success)
+                                        .frame(width: 9, height: 9)
+                                        .overlay(Circle().strokeBorder(Color.black.opacity(0.65), lineWidth: 1.5))
+                                        .offset(x: 2, y: 2)
+                                        .accessibilityHidden(true)
+                                }
                             }
-                        }
-                        .frame(width: 40, height: 40)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                        if music.isJamActive {
-                            Circle()
-                                .fill(SemanticPalette.success)
-                                .frame(width: 10, height: 10)
-                                .overlay(Circle().strokeBorder(theme.surface, lineWidth: 1.5))
-                                .offset(x: 2, y: 2)
-                        }
-                    }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(track.title)
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
 
-                    // Track Title + Subtitle
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(track.title)
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(theme.ink)
-                            .lineLimit(1)
-                        HStack(spacing: 4) {
-                            if music.isJamActive {
-                                Text(AppStrings.t("Dengar Bareng", en: "Listening Together"))
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(ThemeEngine.shared.accent)
-                                Text("·")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(theme.mutedInk)
+                                HStack(spacing: 4) {
+                                    if music.isJamActive {
+                                        Text(AppStrings.t("Dengar Bareng", en: "Together"))
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(SemanticPalette.callActiveGreen)
+                                        Text("·")
+                                            .font(.caption2)
+                                            .foregroundStyle(.white.opacity(0.55))
+                                    }
+                                    Text(track.artist)
+                                        .font(.caption2)
+                                        .foregroundStyle(.white.opacity(0.76))
+                                        .lineLimit(1)
+                                }
                             }
-                            Text(track.artist)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(theme.secondaryInk)
-                                .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .offset(x: swipeOffsetX * 0.28)
                         }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(track.title), \(track.artist). \(AppStrings.t("Ketuk untuk buka pemutar penuh", en: "Tap to open full player"))")
 
-                    // Transport Controls
-                    HStack(spacing: 4) {
+                    // Clean Spotify Transport Controls (44pt HIG targets)
+                    HStack(spacing: -4) {
                         Button {
                             Haptics.tap()
                             music.togglePlayPause()
@@ -69,30 +97,32 @@ struct FloatingMusicMiniPlayerView: View {
                                 if music.isLoadingStream {
                                     ProgressView()
                                         .controlSize(.small)
-                                        .tint(theme.ink)
+                                        .tint(.white)
                                 } else {
                                     Image(systemName: music.isPlaying ? "pause.fill" : "play.fill")
-                                        .font(.system(size: 16, weight: .semibold))
-                                        .foregroundStyle(theme.ink)
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(.white)
                                         .contentTransition(.symbolEffect(.replace.downUp.byLayer))
                                 }
                             }
-                            .frame(width: 34, height: 34)
+                            .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(GelatinousPressStyle(scale: 0.90))
+                        .accessibilityLabel(music.isPlaying ? AppStrings.t("Jeda", en: "Pause") : AppStrings.t("Putar", en: "Play"))
 
                         Button {
                             Haptics.tap()
                             music.nextTrack(userInitiated: true)
                         } label: {
                             Image(systemName: "forward.fill")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(theme.ink.opacity(0.85))
-                                .frame(width: 32, height: 34)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.86))
+                                .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(GelatinousPressStyle(scale: 0.90))
+                        .accessibilityLabel(AppStrings.t("Lagu berikutnya", en: "Next track"))
 
                         Button {
                             Haptics.tap()
@@ -101,45 +131,83 @@ struct FloatingMusicMiniPlayerView: View {
                             }
                         } label: {
                             Image(systemName: "xmark")
-                                .font(.system(size: 11.5, weight: .bold))
-                                .foregroundStyle(theme.mutedInk)
-                                .frame(width: 26, height: 34)
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.white.opacity(0.62))
+                                .frame(width: 38, height: 44)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(AppStrings.t("Tutup pemutar mini", en: "Close mini player"))
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    Haptics.tap()
-                    music.isFullPlayerPresented = true
-                }
+                .padding(.leading, 8)
+                .padding(.trailing, 6)
+                .padding(.top, 6)
+                .padding(.bottom, 5)
 
-                // Crisp 2pt progress hairline isolated in leaf view (only this 2pt bar redraws at 10Hz!)
+                // Spotify-Exact Flush Bottom 2pt Progress Bar
                 MiniPlayerProgressHairline(
-                    fillColor: music.isJamActive ? theme.accent : theme.accent,
-                    trackColor: theme.ink.opacity(0.08)
+                    fillColor: .white,
+                    trackColor: .white.opacity(0.22)
                 )
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 2)
             }
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .frame(minHeight: MusicDesignTokens.miniPlayerHeight)
+            .background {
+                RoundedRectangle(cornerRadius: MusicDesignTokens.miniPlayerRadius, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                palette.waxDark.opacity(0.96),
+                                palette.bgDeep.opacity(0.98)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+            }
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(theme.separator.opacity(0.75), lineWidth: 0.65)
+                RoundedRectangle(cornerRadius: MusicDesignTokens.miniPlayerRadius, style: .continuous)
+                    .strokeBorder(
+                        music.isJamActive ? SemanticPalette.callActiveGreen.opacity(0.45) : Color.white.opacity(0.14),
+                        lineWidth: music.isJamActive ? 0.9 : 0.55
+                    )
             )
-            .shadow(color: Color.black.opacity(theme.isLight ? 0.10 : 0.34), radius: 14, y: 5)
-            .padding(.horizontal, 14)
+            .shadow(color: .black.opacity(theme.isLight ? 0.16 : 0.38), radius: 12, y: 5)
+            .padding(.horizontal, 10)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 18)
+                    .onChanged { value in
+                        guard abs(value.translation.width) > abs(value.translation.height) * 1.4 else { return }
+                        swipeOffsetX = max(-42, min(42, value.translation.width))
+                    }
+                    .onEnded { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        withAnimation(MusicDesignTokens.springMotion) {
+                            swipeOffsetX = 0
+                        }
+                        guard abs(dx) > abs(dy) * 1.4 else { return }
+                        if dx <= -36 {
+                            Haptics.selection()
+                            music.nextTrack(userInitiated: true)
+                        } else if dx >= 36 {
+                            Haptics.selection()
+                            music.previousTrack()
+                        }
+                    }
+            )
         }
     }
 
     private var artworkPlaceholder: some View {
         ZStack {
-            theme.surface2
+            Color.white.opacity(0.12)
             Image(systemName: "music.note")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(theme.accent)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.75))
+                .accessibilityHidden(true)
         }
     }
 }
@@ -152,13 +220,14 @@ private struct MiniPlayerProgressHairline: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Rectangle()
+                Capsule()
                     .fill(trackColor)
-                Rectangle()
+                Capsule()
                     .fill(fillColor)
-                    .frame(width: geo.size.width * CGFloat(clock.progressRatio))
+                    .frame(width: max(0, geo.size.width * CGFloat(clock.progressRatio)))
             }
         }
         .frame(height: 2)
+        .accessibilityHidden(true)
     }
 }

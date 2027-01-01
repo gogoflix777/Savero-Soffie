@@ -19,6 +19,7 @@ import {
   Pill
 } from 'lucide-react';
 import { CloseButton } from '../common/CloseButton';
+import { SoffieShiftRosterCard } from './SoffieShiftRosterCard';
 import { CycleRecord, IntimateLog, MemoryPin, AppSettings, ProtectionType } from '../../types';
 import { MoodBadge, MOOD_DEFINITIONS, AnimatedHeart } from '../common/AnimatedIcons';
 import { soundManager } from '../../utils/audio';
@@ -277,6 +278,9 @@ export const FloCycleSection: React.FC<FloCycleSectionProps> = ({
             />
           </div>
         </header>
+
+        {/* Live Synced Soffie Shift Roster + Multi-Format AI Schedule Import (Photo/PDF/Excel/Text) */}
+        <SoffieShiftRosterCard canEdit={canEdit} />
 
         {/* Compact Clean Navigation Bar */}
         <div className="cycle-clay-card mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#7A1018]/15 bg-white/90 p-1.5 shadow-xs backdrop-blur-xs dark:border-white/10 dark:bg-[#200508]/90 sm:p-2">
@@ -658,7 +662,7 @@ export const FloCycleSection: React.FC<FloCycleSectionProps> = ({
                   Tingkat Pengaman
                 </span>
                 <span className="text-lg sm:text-xl font-bold text-teal-600 dark:text-teal-400 font-serif-title">
-                  {intimateStats.protectedRate}%
+                  {intimateStats.protectionRate}%
                 </span>
               </div>
               <div className="p-2.5 sm:p-3 rounded-xl bg-[#EFE6DA]/40 dark:bg-black/30 border border-[#7A1018]/10 text-center">

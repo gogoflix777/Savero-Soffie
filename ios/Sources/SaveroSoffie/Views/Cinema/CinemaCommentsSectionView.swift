@@ -41,6 +41,7 @@ struct CinemaCommentsTabView: View {
 
     @Environment(AppStore.self) private var store
     @State private var draft = ""
+    @State private var attachTimestamp = false
     @State private var isSubmitting = false
     @FocusState private var isComposerFocused: Bool
 
@@ -57,56 +58,81 @@ struct CinemaCommentsTabView: View {
         let borderCol: Color = isCompactDarkOverlay ? Color.white.opacity(0.18) : theme.separator.opacity(0.6)
 
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 CinemaMiniChibiBadge(
                     profile: store.activeProfile,
                     mood: store.latestMood(for: store.activeProfile),
-                    size: 28,
+                    size: 32,
                     ringColor: theme.accent
                 )
 
-                TextField(
-                    episodePromptPlaceholder,
-                    text: $draft,
-                    axis: .vertical
-                )
-                .font(.system(size: 13))
-                .foregroundStyle(inkColor)
-                .lineLimit(1...3)
-                .focused($isComposerFocused)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(fieldBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(borderCol, lineWidth: 0.5))
+                HStack(spacing: 6) {
+                    TextField(
+                        episodePromptPlaceholder,
+                        text: $draft,
+                        axis: .vertical
+                    )
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(inkColor)
+                    .lineLimit(1...3)
+                    .focused($isComposerFocused)
 
-                Button { submitComment() } label: {
-                    if isSubmitting {
-                        ProgressView().controlSize(.mini).frame(width: 34, height: 34)
-                    } else {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(canSend ? theme.accentInk : mutedColor)
-                            .frame(width: 34, height: 34)
-                            .background(canSend ? theme.accent : fieldBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    if cinema.isPlayerPresented && cinema.activeItem?.externalId == externalId {
+                        Button {
+                            Haptics.selection()
+                            attachTimestamp.toggle()
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "clock")
+                                    .font(.system(size: 10.5))
+                                Text(CinemaWatchStore.formatTimestamp(cinema.localPositionSec))
+                                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                            }
+                            .foregroundStyle(attachTimestamp ? theme.accent : mutedColor)
+                            .padding(.horizontal, 7)
+                            .frame(height: 24)
+                            .background(attachTimestamp ? theme.accent.opacity(0.16) : Color.clear, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(AppStrings.t("Sertakan waktu video", en: "Attach video time"))
                     }
+
+                    Button { submitComment() } label: {
+                        if isSubmitting {
+                            ProgressView().controlSize(.mini).frame(width: 28, height: 28)
+                        } else {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(canSend ? theme.accentInk : mutedColor)
+                                .frame(width: 28, height: 28)
+                                .background(canSend ? theme.accent : Color.clear, in: Circle())
+                        }
+                    }
+                    .buttonStyle(CinemaQuietPressStyle(scale: 0.92))
+                    .disabled(!canSend || isSubmitting)
+                    .accessibilityLabel(AppStrings.t("Kirim komentar", en: "Send comment"))
                 }
-                .buttonStyle(CinemaQuietPressStyle(scale: 0.94))
-                .disabled(!canSend || isSubmitting)
-                .accessibilityLabel(AppStrings.t("Kirim komentar", en: "Send comment"))
+                .padding(.leading, 14)
+                .padding(.trailing, 5)
+                .padding(.vertical, 5)
+                .background(fieldBg, in: Capsule())
+                .overlay(Capsule().strokeBorder(borderCol, lineWidth: 0.5))
             }
 
             if comments.isEmpty {
-                VStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Image(systemName: "text.bubble")
-                        .font(.system(size: 18, weight: .regular))
+                        .font(.system(size: 13, weight: .regular))
                         .foregroundStyle(mutedColor)
-                    Text(AppStrings.t("Belum ada komentar — tulis kesan kalian di atas", en: "No comments yet — leave a note above"))
+                    Text(AppStrings.t("Belum ada komentar. Mulai obrolan di atas.", en: "No comments yet. Start the conversation above."))
                         .font(.system(size: 12.5))
                         .foregroundStyle(mutedColor)
-                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 12)
+                .background(fieldBg.opacity(0.45), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             } else {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(comments.enumerated()), id: \.element.id) { idx, c in
@@ -157,6 +183,28 @@ struct CinemaCommentsTabView: View {
                             .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                             .foregroundStyle(ring)
                     }
+                    if let tsSec = c.effectiveVideoSec(subOffset: cinema.subtitleOffsetSec),
+                       let tsLabel = c.formattedSceneTime(subOffset: cinema.subtitleOffsetSec) {
+                        Button {
+                            Haptics.selection()
+                            if cinema.isPlayerPresented && cinema.activeItem?.externalId == c.externalId {
+                                cinema.seekTo(seconds: tsSec)
+                                cinema.showToast(AppStrings.t("Ikuti scene \(tsLabel)", en: "Jumped to \(tsLabel)"))
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "clock")
+                                    .font(.system(size: 9.5))
+                                Text(tsLabel)
+                                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                            }
+                            .foregroundStyle(theme.accent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(theme.accent.opacity(0.14), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
                     if let rel = CinemaWatchStore.formatRelativeWatchedAt(c.createdAt) {
                         Text("· \(rel)")
                             .font(.system(size: 11).monospacedDigit())
@@ -204,7 +252,8 @@ struct CinemaCommentsTabView: View {
                 backdropPath: backdropPath,
                 season: currentSeason,
                 episode: currentEpisode,
-                body: text
+                body: text,
+                videoTimeSec: attachTimestamp ? max(0, cinema.estimatedPlaybackSeconds()) : nil
             )
             if ok { draft = "" }
         }

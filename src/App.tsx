@@ -115,7 +115,7 @@ import { deleteInstantReply, cancelMeetingConfirmation, confirmMeeting, extractT
 import { loadSharedMediaCatalog, removeSharedMediaItem, saveSharedMediaItem, seedSharedMediaCatalog } from './lib/sharedMediaCatalog';
 import { deleteMemoryPin, loadMemoryPins, saveMemoryPin } from './lib/memoryPins';
 import { deleteWishlistPlace, loadWishlistPlaces, saveWishlistPlace, seedWishlistPlaces } from './lib/wishlistPlaces';
-import { deleteCycleRecord, deleteIntimateLog, loadCycleRecords, loadIntimateLogs, saveCycleRecord, saveIntimateLog, seedCycleRecords, seedIntimateLogs, wipeCycleAndIntimateRecords } from './lib/cycleRecords';
+import { deleteCycleRecord, deleteIntimateLog, loadCycleRecords, loadIntimateLogs, saveCycleRecord, saveIntimateLog, wipeCycleAndIntimateRecords } from './lib/cycleRecords';
 const CoupleProfileSetup = lazy(() => import('./components/auth/CoupleProfileSetup').then(m => ({ default: m.CoupleProfileSetup })));
 import { deleteFavoriteSinger, loadFavoriteSingers, saveFavoriteSinger } from './lib/favoriteSingers';
 import { deleteMovieNightPlan, loadMovieNightPlan, saveMovieNightPlan } from './lib/movieNightPlans';
@@ -323,36 +323,18 @@ export default function App() {
         }
       } else if (domain === 'cycles') {
         try {
-          let sharedCycles = await loadCycleRecords();
-          if (!sharedCycles.length) {
-            const localCycles = appStorage.getCycles();
-            if (localCycles.length) {
-              await seedCycleRecords(localCycles);
-              sharedCycles = await loadCycleRecords();
-            }
-          }
-          if (sharedCycles.length) {
-            setCycles(sharedCycles);
-            appStorage.saveCycles(sharedCycles);
-          }
+          const sharedCycles = await loadCycleRecords();
+          setCycles(sharedCycles);
+          appStorage.saveCycles(sharedCycles);
           loadedDomainsRef.current.add(domain);
         } catch (error) {
           console.warn('Data siklus menstruasi gagal disinkronkan dari Supabase:', error);
         }
       } else if (domain === 'intimateLogs') {
         try {
-          let sharedIntimateLogs = await loadIntimateLogs();
-          if (!sharedIntimateLogs.length) {
-            const localLogs = appStorage.getIntimateLogs();
-            if (localLogs.length) {
-              await seedIntimateLogs(localLogs);
-              sharedIntimateLogs = await loadIntimateLogs();
-            }
-          }
-          if (sharedIntimateLogs.length) {
-            setIntimateLogs(sharedIntimateLogs);
-            appStorage.saveIntimateLogs(sharedIntimateLogs);
-          }
+          const sharedIntimateLogs = await loadIntimateLogs();
+          setIntimateLogs(sharedIntimateLogs);
+          appStorage.saveIntimateLogs(sharedIntimateLogs);
           loadedDomainsRef.current.add(domain);
         } catch (error) {
           console.warn('Data keintiman gagal disinkronkan dari Supabase:', error);

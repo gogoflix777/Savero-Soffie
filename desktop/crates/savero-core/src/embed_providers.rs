@@ -87,6 +87,20 @@ pub const BLOCKED_AD_DOMAINS: &[&str] = &[
     "zpush.biz",
     "a-ads.com",
     "adsco.re",
+    // Caught live in forensic 8-provider WebView2 audit:
+    "llvpn.com",
+    "yamaexchange.com",
+    "intellipopup.com",
+    "wallabooks.com",
+    "unfortunatelyejectinflected.com",
+    "portalfluently.com",
+    "workdeadlinededicate.com",
+    "crwdcntrl.net",
+    "onaudience.com",
+    "dtssrv.com",
+    "mrktmtrcs.net",
+    "mc.yandex.ru",
+    "clarity.ms",
 ];
 
 /// Lightweight origin URLs for concurrent provider latency probing and DNS/TLS preconnect.
@@ -236,6 +250,12 @@ const BLOCKED_AD_PATH_TOKENS: &[&str] = &[
     "/aclib",
     "/vast",
     "/vpaid",
+    "/preroll",
+    "/adcheck.js",
+    "/suurl5.php",
+    "/jpusher",
+    "/sfp.js",
+    "/tag.min.js",
 ];
 
 /// Classifies whether an external `<script>` request inside WebView2 is a popunder /
@@ -256,9 +276,20 @@ pub fn should_block_player_script(raw_url: &str) -> bool {
         parsed.path().to_ascii_lowercase(),
         parsed.query().unwrap_or("").to_ascii_lowercase()
     );
-    // Block anti-devtools killer scripts EVEN on allowed/trusted player hosts (e.g. VidSrc.sh's
-    // `stellarconductornexus.com/.../disable-devtool.js`) because they kill `<video>` inside WebView2!
-    if path_q.contains("disable-devtool") {
+    // Block anti-devtools killer scripts AND known first-party adcheck / 32-hex popunder scripts
+    // EVEN on allowed/trusted player hosts (e.g. VidSrc.sh's `disable-devtool.js`, `adcheck.js`,
+    // `f59d610a61063c7ef3ccdc1fd40d2ae6.js`) so `<video>` never gets killed or ad-hijacked!
+    if path_q.contains("disable-devtool") || path_q.contains("/adcheck.js") {
+        return true;
+    }
+    let path_only = parsed.path().to_ascii_lowercase();
+    if let Some(stem) = path_only
+        .rsplit('/')
+        .next()
+        .and_then(|f| f.strip_suffix(".js"))
+        && stem.len() == 32
+        && stem.bytes().all(|b| b.is_ascii_hexdigit())
+    {
         return true;
     }
 
@@ -304,6 +335,41 @@ pub fn should_block_player_script(raw_url: &str) -> bool {
     }
 
     false
+}
+
+/// Classifies non-script network requests (XHR, Fetch, sub-document iframes) that should be
+/// neutralized inside WebView2 to stop VAST XML pre-roll ads, "Skip ad" overlays, and ad trackers
+/// without ever interfering with video playlists (`.m3u8`, `.ts`, `.mp4`, `.vtt`, `.srt`).
+#[must_use]
+pub fn should_block_ad_network_request(raw_url: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw_url) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let lower = host.to_ascii_lowercase();
+    if is_allowed_provider_host(&lower)
+        || TRUSTED_SCRIPT_DOMAINS
+            .iter()
+            .any(|root| lower == *root || lower.ends_with(&format!(".{root}")))
+    {
+        return false;
+    }
+    if is_blocked_ad_url(raw_url) {
+        return true;
+    }
+    let path_q = format!(
+        "{}?{}",
+        parsed.path().to_ascii_lowercase(),
+        parsed.query().unwrap_or("").to_ascii_lowercase()
+    );
+    path_q.contains("/vast")
+        || path_q.contains("vastxml")
+        || path_q.contains("/vpaid")
+        || path_q.contains("/preroll")
+        || path_q.contains("/suurl5.php")
+        || path_q.contains("/pixel/ase")
 }
 
 #[must_use]
@@ -587,6 +653,35 @@ mod tests {
         // Anti-devtools killer scripts must be neutralized EVEN on allowed player hosts
         assert!(should_block_player_script(
             "https://stellarconductornexus.com/embed/iframe_player/assets/disable-devtool.js?v=1"
+        ));
+        // Newly audited multi-provider ad/VAST/popunder scripts must be neutralized
+        assert!(should_block_player_script("https://llvpn.com/tag.min.js"));
+        assert!(should_block_player_script(
+            "https://www.intellipopup.com/me/jpusher.min.js"
+        ));
+        assert!(should_block_player_script(
+            "https://yamaexchange.com/script/suurl5.php?r=9905914"
+        ));
+        assert!(should_block_player_script(
+            "https://vidsrc.sh/assets/adcheck.js?v=1795647930"
+        ));
+        assert!(should_block_player_script(
+            "https://vidsrc.sh/f59d610a61063c7ef3ccdc1fd40d2ae6.js?_=1798543700"
+        ));
+        assert!(should_block_player_script(
+            "https://unfortunatelyejectinflected.com/jelt/abc"
+        ));
+        assert!(should_block_player_script(
+            "https://portalfluently.com/sfp.js"
+        ));
+        assert!(should_block_ad_network_request(
+            "https://t.dtscout.com/idg/?su=51A01798"
+        ));
+        assert!(should_block_ad_network_request(
+            "https://tags.crwdcntrl.net/lt/shared/2/lt.iframe.html?c=3825"
+        ));
+        assert!(!should_block_ad_network_request(
+            "https://moon.goldenkite.top/vd/abc/master.m3u8"
         ));
     }
 }

@@ -76,7 +76,7 @@ struct MapDraggableSheetView<PersonContent: View, PinContent: View, LandmarkCont
 
     private func targetHeight(for d: MapSheetDetent) -> CGFloat {
         switch d {
-        case .compact: return 118
+        case .compact: return 78
         case .medium: return max(276, min(396, availableHeight * 0.46))
         case .large: return max(448, availableHeight * 0.78)
         }
@@ -97,15 +97,16 @@ struct MapDraggableSheetView<PersonContent: View, PinContent: View, LandmarkCont
             selectedPlacePeekCard(place)
         } else {
             let baseH = targetHeight(for: detent)
-            let liveH = max(108, min(availableHeight * 0.82, baseH - dragTranslation))
+            let liveH = max(76, min(availableHeight * 0.82, baseH - dragTranslation))
 
             VStack(spacing: 0) {
-                // Smooth swipeable handle to expand between Compact, Medium & Large
-                VStack(spacing: 6) {
+                // Smooth swipeable grab handle to expand between Compact, Medium & Large
+                VStack(spacing: 0) {
                     Capsule()
-                        .fill(theme.secondaryInk.opacity(0.35))
-                        .frame(width: 38, height: 4.5)
-                        .padding(.top, 8)
+                        .fill(theme.secondaryInk.opacity(0.42))
+                        .frame(width: 36, height: 4)
+                        .padding(.top, 7)
+                        .padding(.bottom, 5)
                 }
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
@@ -120,7 +121,6 @@ struct MapDraggableSheetView<PersonContent: View, PinContent: View, LandmarkCont
                 VStack(spacing: 10) {
                     compactCoupleHeaderRow
                         .padding(.horizontal, 12)
-                        .padding(.top, 4)
 
                     if detent != .compact {
                         Divider().overlay(theme.separator)
@@ -132,7 +132,12 @@ struct MapDraggableSheetView<PersonContent: View, PinContent: View, LandmarkCont
             }
             .frame(height: liveH, alignment: .top)
             .clipped()
-            .liquidGlassCard(cornerRadius: 24, tint: locEngine.isTogetherNow ? theme.accent : nil)
+            .adaptiveAppChrome(
+                shape: .roundedRect(22),
+                tint: locEngine.isTogetherNow ? theme.accent : nil,
+                interactive: false,
+                emphasis: .highContrast
+            )
             .animation(GraviMotion.drag, value: detent)
         }
     }
@@ -241,18 +246,19 @@ struct MapDraggableSheetView<PersonContent: View, PinContent: View, LandmarkCont
 
                 Spacer(minLength: 4)
 
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Button {
                         Haptics.tap()
                         onOpenOtwToPartner()
                     } label: {
                         Image(systemName: "scooter")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(theme.accentInk)
-                            .frame(width: 36, height: 36)
-                            .background(theme.accent, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .frame(width: 40, height: 40)
+                            .background(theme.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     .buttonStyle(GelatinousPressStyle(scale: 0.96))
+                    .accessibilityLabel(AppStrings.t("OTW ke pasangan", en: "Navigate to partner"))
 
                     if !store.visiblePins.isEmpty {
                         Button {
@@ -260,12 +266,17 @@ struct MapDraggableSheetView<PersonContent: View, PinContent: View, LandmarkCont
                             onStartReplay()
                         } label: {
                             Image(systemName: "play.fill")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.footnote.weight(.semibold))
                                 .foregroundStyle(theme.ink)
-                                .frame(width: 36, height: 36)
-                                .background(theme.surface2, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                .frame(width: 40, height: 40)
+                                .background(theme.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .strokeBorder(theme.separator.opacity(0.6), lineWidth: 0.5)
+                                )
                         }
                         .buttonStyle(GelatinousPressStyle(scale: 0.96))
+                        .accessibilityLabel(AppStrings.t("Putar jejak kenangan", en: "Replay memory trail"))
                     }
                 }
             }
@@ -399,27 +410,10 @@ struct MapDraggableSheetView<PersonContent: View, PinContent: View, LandmarkCont
         }
     }
 
-    // MARK: - 2. Expanded Explore Body (3D Landmarks · Memory Pins · Riwayat OTW)
+    // MARK: - 2. Expanded Explore Body (Single Clean Segment Bar — Zero Duplicate Quick-Chip Row)
 
     private var expandedExploreBody: some View {
         VStack(spacing: 10) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    quickChip(icon: "plus.circle.fill", title: AppStrings.t("Landmark 3D", en: "3D Landmark"), tint: theme.accent) {
-                        onAddLandmark()
-                    }
-                    quickChip(icon: "photo.badge.plus", title: AppStrings.t("Pin Kenangan", en: "Memory Pin"), tint: SemanticPalette.pinCafe) {
-                        onAddMemoryPin()
-                    }
-                    if !store.visiblePins.isEmpty {
-                        quickChip(icon: "play.circle.fill", title: AppStrings.t("Putar Jejak 3D", en: "3D Replay"), tint: SemanticPalette.destructive) {
-                            onStartReplay()
-                        }
-                    }
-                }
-                .padding(.horizontal, 12)
-            }
-
             // 3 Browse Sub-Tabs: Landmark 3D | Kenangan | Riwayat OTW
             HStack(spacing: 6) {
                 ForEach(MapExploreSubTab.allCases) { tab in
@@ -429,16 +423,19 @@ struct MapDraggableSheetView<PersonContent: View, PinContent: View, LandmarkCont
                         exploreTab = tab
                     } label: {
                         Text(tab.title)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                             .foregroundStyle(sel ? theme.accentInk : theme.ink)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 7)
+                            .padding(.vertical, 8)
                             .background(sel ? theme.accent : theme.surface2, in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 12)
+            .padding(.top, 2)
 
             ScrollView {
                 switch exploreTab {

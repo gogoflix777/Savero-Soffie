@@ -11,6 +11,13 @@ private enum CycleSubTab: String, CaseIterable, Identifiable {
     case panduan = "Panduan"
 
     var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .kalender: return AppStrings.t("Kalender", en: "Calendar")
+        case .ringkasan: return AppStrings.t("Ringkasan", en: "Summary")
+        case .panduan: return AppStrings.t("Panduan", en: "Guide")
+        }
+    }
 }
 
 private enum CycleActiveSheet: Identifiable {
@@ -190,29 +197,40 @@ struct CycleView: View {
             }
 
             if embedded {
-                HStack(spacing: 7) {
-                    ForEach(CycleSubTab.allCases) { tab in
-                        let sel = subTab == tab
-                        Button {
-                            Haptics.selection()
-                            withAnimation(.easeOut(duration: 0.18)) { subTab = tab }
-                        } label: {
-                            Text(tab.rawValue)
-                                .font(.system(size: 12.5, weight: sel ? .semibold : .medium))
-                                .foregroundStyle(sel ? theme.accentInk : theme.secondaryInk)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 7)
-                                .background(sel ? theme.accent : theme.surface, in: Capsule())
-                                .overlay(Capsule().strokeBorder(sel ? Color.clear : theme.separator.opacity(0.65), lineWidth: 0.6))
+                // Lightweight Apple-style underline sub-tabs (eliminates double segmented control clutter under Agenda!)
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        ForEach(CycleSubTab.allCases) { tab in
+                            let sel = subTab == tab
+                            Button {
+                                Haptics.selection()
+                                withAnimation(.easeOut(duration: 0.18)) { subTab = tab }
+                            } label: {
+                                VStack(spacing: 8) {
+                                    Text(tab.label)
+                                        .font(.footnote.weight(sel ? .semibold : .medium))
+                                        .foregroundStyle(sel ? theme.accent : theme.secondaryInk)
+                                        .frame(maxWidth: .infinity)
+                                    Rectangle()
+                                        .fill(sel ? theme.accent : Color.clear)
+                                        .frame(height: 2)
+                                        .clipShape(Capsule())
+                                }
+                                .padding(.top, 4)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
+                    Rectangle()
+                        .fill(theme.separator.opacity(0.6))
+                        .frame(height: 0.5)
                 }
             } else {
                 LiquidGlassSegmentedControl(
                     items: CycleSubTab.allCases,
                     selection: $subTab,
-                    title: { $0.rawValue }
+                    title: { $0.label }
                 )
             }
 
@@ -431,7 +449,9 @@ struct CycleView: View {
                     }
                 }
 
-                let weekdays = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"]
+                let weekdays = AppStrings.isIndonesian
+                    ? ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"]
+                    : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 4) {
                     ForEach(weekdays, id: \.self) { label in
                         Text(label)
@@ -711,11 +731,21 @@ struct CycleView: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                 statCell(
                     label: AppStrings.t("Rata Bayesian", en: "Bayesian mean"),
-                    value: forecast.map { String(format: "%.1f±%.1fh", $0.weightedCycleLength, $0.stdDevDays) } ?? "—"
+                    value: forecast.map {
+                        AppStrings.t(
+                            String(format: "%.1f±%.1fh", $0.weightedCycleLength, $0.stdDevDays),
+                            en: String(format: "%.1f±%.1fd", $0.weightedCycleLength, $0.stdDevDays)
+                        )
+                    } ?? "—"
                 )
                 statCell(
                     label: AppStrings.t("Fase luteal", en: "Luteal phase"),
-                    value: forecast.map { String(format: "%.0f hari", $0.personalLutealLength) } ?? "13 hari"
+                    value: forecast.map {
+                        AppStrings.t(
+                            String(format: "%.0f hari", $0.personalLutealLength),
+                            en: String(format: "%.0f days", $0.personalLutealLength)
+                        )
+                    } ?? AppStrings.t("13 hari", en: "13 days")
                 )
                 statCell(
                     label: "FIGO 2018",
@@ -724,7 +754,9 @@ struct CycleView: View {
                 )
                 statCell(
                     label: AppStrings.t("Shift malam folikuler", en: "Follicular night shifts"),
-                    value: forecast.map { "\($0.follicularNightShifts) malam" } ?? "0 malam"
+                    value: forecast.map {
+                        AppStrings.t("\($0.follicularNightShifts) malam", en: "\($0.follicularNightShifts) nights")
+                    } ?? AppStrings.t("0 malam", en: "0 nights")
                 )
             }
 
@@ -982,17 +1014,29 @@ struct CycleView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(AppStrings.t("Cara kerja kalibrasi Bayesian", en: "How Bayesian calibration works"))
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(theme.ink)
-                guideBullet("Lendir bening elastis", "Penanda prospektif pembukaan masa subur (Wilcox 6 hari).")
-                guideBullet("Tes LH positif", "Mengunci ovulasi +1 hari dan langsung menggeser prediksi haid.")
-                guideBullet("Suhu basal (BBT)", "Kenaikan ≥0,2°C selama 3 hari mengonfirmasi fase pasca-ovulasi aman.")
-                guideBullet("Shift malam perawat", "≥3 shift malam di fase folikuler otomatis memperlebar rentang prediksi.")
+                guideBullet(
+                    AppStrings.t("Lendir bening elastis", en: "Clear stretchy cervical mucus"),
+                    AppStrings.t("Penanda prospektif pembukaan masa subur (Wilcox 6 hari).", en: "Prospective marker signaling the 6-day Wilcox fertile window.")
+                )
+                guideBullet(
+                    AppStrings.t("Tes LH positif", en: "Positive LH test"),
+                    AppStrings.t("Mengunci ovulasi +1 hari dan langsung menggeser prediksi haid.", en: "Pins ovulation to +1 day and immediately recalibrates period forecast.")
+                )
+                guideBullet(
+                    AppStrings.t("Suhu basal (BBT)", en: "Basal body temperature (BBT)"),
+                    AppStrings.t("Kenaikan ≥0,2°C selama 3 hari mengonfirmasi fase pasca-ovulasi aman.", en: "A sustained ≥0.2°C rise over 3 days confirms the post-ovulatory safe phase.")
+                )
+                guideBullet(
+                    AppStrings.t("Shift malam perawat", en: "Nurse night shifts"),
+                    AppStrings.t("≥3 shift malam di fase folikuler otomatis memperlebar rentang prediksi.", en: "3 or more night shifts during the follicular phase widen the forecast band.")
+                )
                 Text(AppStrings.t(
                     "Catatan medis: pelacak siklus membantu mengenali pola tubuh, namun bukan alat kontrasepsi medis.",
                     en: "Medical note: cycle prediction tracks patterns and is not a medical contraceptive."
                 ))
-                .font(.system(size: 11.5))
+                .font(.caption2)
                 .foregroundStyle(theme.mutedInk)
                 .padding(.top, 4)
             }
@@ -1071,15 +1115,23 @@ struct CycleView: View {
         }
     }
 
-    private static let cachedMonthYearFormatter: DateFormatter = {
+    private static let cachedMonthYearFormatterID: DateFormatter = {
         let df = DateFormatter()
         df.locale = Locale(identifier: "id_ID")
         df.dateFormat = "MMMM yyyy"
         return df
     }()
 
+    private static let cachedMonthYearFormatterEN: DateFormatter = {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US")
+        df.dateFormat = "MMMM yyyy"
+        return df
+    }()
+
     private func monthYearTitle(for date: Date) -> String {
-        Self.cachedMonthYearFormatter.string(from: date).capitalized
+        let fmt = AppStrings.isIndonesian ? Self.cachedMonthYearFormatterID : Self.cachedMonthYearFormatterEN
+        return fmt.string(from: date).capitalized
     }
 
     private func monthGridCells() -> [CalendarGridCell] {
@@ -1123,34 +1175,34 @@ struct CycleView: View {
 
     private func protectionLabel(_ raw: String) -> String {
         switch raw.lowercased() {
-        case "kondom": return "Kondom"
-        case "pil": return "Pil KB"
-        case "iud": return "IUD / KB"
-        case "tanpa", "tanpa_pengaman": return "Tanpa pengaman"
-        default: return "Lainnya"
+        case "kondom": return AppStrings.t("Kondom", en: "Condom")
+        case "pil": return AppStrings.t("Pil KB", en: "Birth control pill")
+        case "iud": return AppStrings.t("IUD / KB", en: "IUD / Contraception")
+        case "tanpa", "tanpa_pengaman": return AppStrings.t("Tanpa pengaman", en: "Unprotected")
+        default: return AppStrings.t("Lainnya", en: "Other")
         }
     }
 
     private func mucusLabel(_ raw: String) -> String {
         switch raw {
-        case "kering": return "Kering"
-        case "lengket": return "Lengket"
+        case "kering": return AppStrings.t("Kering", en: "Dry")
+        case "lengket": return AppStrings.t("Lengket", en: "Sticky")
         case "creamy": return "Creamy"
-        case "egg_white": return "Bening elastis"
+        case "egg_white": return AppStrings.t("Bening elastis", en: "Egg white")
         default: return raw
         }
     }
 
     private func symptomLabel(_ raw: String) -> String {
         switch raw {
-        case "kram": return "Kram"
-        case "payudara_sensitif": return "Payudara sensitif"
-        case "migrain": return "Migrain"
-        case "kembung": return "Kembung"
-        case "stres_tinggi": return "Stres tinggi"
-        case "kurang_tidur": return "Kurang tidur"
-        case "mood_swing": return "Mood sensitif"
-        case "jerawat": return "Jerawat"
+        case "kram": return AppStrings.t("Kram", en: "Cramps")
+        case "payudara_sensitif": return AppStrings.t("Payudara sensitif", en: "Tender breasts")
+        case "migrain": return AppStrings.t("Migrain", en: "Migraine")
+        case "kembung": return AppStrings.t("Kembung", en: "Bloating")
+        case "stres_tinggi": return AppStrings.t("Stres tinggi", en: "High stress")
+        case "kurang_tidur": return AppStrings.t("Kurang tidur", en: "Poor sleep")
+        case "mood_swing": return AppStrings.t("Mood sensitif", en: "Mood swings")
+        case "jerawat": return AppStrings.t("Jerawat", en: "Breakouts")
         default: return raw.replacingOccurrences(of: "_", with: " ").capitalized
         }
     }

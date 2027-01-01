@@ -31,6 +31,7 @@ struct ChatFloatingPopupsOverlay: View {
     let thread: ChatThreadKind
     let threadId: String
     let inputState: ChatComposerInputState
+    var isTrayOpen: Bool = false
     let onSendText: (String) -> Void
     let onOpenSlashManager: () -> Void
 
@@ -77,10 +78,11 @@ struct ChatFloatingPopupsOverlay: View {
     var body: some View {
         let _ = theme.palette
         let isRecording = voice.isRecording
-        let showMallChips = !isRecording && isCinemaMallChipMode
-        let activeSlashes = isRecording ? [] : filteredSlashCommands
-        let showSlashMenu = !isRecording && !showMallChips && (!activeSlashes.isEmpty || inputState.activeSlashQuery != nil)
-        let activeMentions = (isRecording || showMallChips || showSlashMenu) ? [] : mentionCandidates
+        let suppressInputPopups = isRecording || isTrayOpen
+        let showMallChips = !suppressInputPopups && isCinemaMallChipMode
+        let activeSlashes = suppressInputPopups ? [] : filteredSlashCommands
+        let showSlashMenu = !suppressInputPopups && !showMallChips && (!activeSlashes.isEmpty || inputState.activeSlashQuery != nil)
+        let activeMentions = (suppressInputPopups || showMallChips || showSlashMenu) ? [] : mentionCandidates
         let showOtwChoices = thread == .partner && !store.pendingOtwChoices.isEmpty
         let showScheduleChoices = store.pendingScheduleThreadId == threadId && !store.pendingScheduleChoices.isEmpty
         let hasAnyPopup = showMallChips || showSlashMenu || !activeMentions.isEmpty || showOtwChoices || showScheduleChoices

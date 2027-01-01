@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { jakartaTodayYMD } from '../_shared/cors.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -64,21 +65,24 @@ Deno.serve(async (request) => {
   }
 
   let response: Response;
+  const loveNoteBody = JSON.stringify({
+    contents: [{
+      parts: [{
+        text: `Tulis satu surat singkat romantis dalam bahasa Indonesia, berjudul "${title}". Surat itu ditulis dari ${sender} untuk ${recipient}. Gunakan nada hangat, manis, personal, dan menggambarkan kebahagiaan bersama.`
+      }]
+    }]
+  });
   try {
     response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiApiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{
-            parts: [{
-              text: `Tulis satu surat singkat romantis dalam bahasa Indonesia, berjudul "${title}". Surat itu ditulis dari ${sender} untuk ${recipient}. Gunakan nada hangat, manis, personal, dan menggambarkan kebahagiaan bersama.`
-            }]
-          }]
-        })
-      }
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(geminiApiKey)}`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: loveNoteBody }
     );
+    if (!response.ok && (response.status === 404 || response.status === 429 || response.status >= 500)) {
+      response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${encodeURIComponent(geminiApiKey)}`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: loveNoteBody }
+      );
+    }
   } catch {
     return json({ error: 'Layanan Gemini tidak dapat dihubungi. Coba lagi nanti.' }, 502);
   }
@@ -92,5 +96,21 @@ Deno.serve(async (request) => {
   }
   const text = getGeneratedText(result);
   if (!text) return json({ error: 'Gemini tidak mengembalikan isi surat.' }, 502);
+
+  if (typeof result === 'object' && result !== null && 'usageMetadata' in result) {
+    const um = (result as { usageMetadata?: Record<string, unknown> }).usageMetadata;
+    const pIn = Number(um?.promptTokenCount ?? 0);
+    const pOut = Number(um?.candidatesTokenCount ?? 0);
+    const pCached = Number(um?.cachedContentTokenCount ?? 0);
+    if (pIn > 0 || pOut > 0) {
+      await client.rpc('increment_provider_token_usage', {
+        p_usage_date: jakartaTodayYMD(),
+        p_provider: 'gemini',
+        p_input: pIn,
+        p_output: pOut,
+        p_cached: pCached
+      }).catch(() => null);
+    }
+  }
   return json({ text });
 });

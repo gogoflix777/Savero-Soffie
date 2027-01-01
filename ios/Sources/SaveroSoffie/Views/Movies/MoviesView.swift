@@ -97,6 +97,10 @@ private struct CinemaSavedListEntry: Identifiable {
 struct MoviesView: View {
     @Environment(AppStore.self) private var store
 
+    var isEmbedded: Bool = false
+    var externalSearchMode: Binding<Bool>? = nil
+    var externalGachaToken: Int = 0
+
     @State private var subTab: MoviesSubTab = .home
     @State private var statusFilter = "all"
     @State private var listSort: CinemaListSort = .newest
@@ -105,9 +109,13 @@ struct MoviesView: View {
     @State private var selectedDetailTarget: CinemaDetailTarget? = nil
     @State private var expandedSeriesId: String?
 
-    // Category Overlay & Discover
+    // Category Overlay & Discover (with Media Type, Sort, Rating & Mood Micro-Genres)
     @State private var showCategorySheet = false
     @State private var activeCategory: CinemaBrowseCategory?
+    @State private var activeMood: CinemaMoodPreset?
+    @State private var discoverMediaKind: CinemaMediaType = .movie
+    @State private var discoverSortBy: String = "popularity.desc"
+    @State private var discoverMinRating: Double = 0
     @State private var categoryItems: [CinemaRecommendationItem] = []
     @State private var isLoadingCategory = false
 
@@ -212,12 +220,14 @@ struct MoviesView: View {
     var body: some View {
         let _ = theme.palette
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 if isSearchMode {
                     searchTopBar
                     searchExperienceBody
                 } else {
-                    netflixTopAppBar
+                    if !isEmbedded {
+                        netflixTopAppBar
+                    }
                     filterPillsStrip
                         .zIndex(2)
 
@@ -225,7 +235,13 @@ struct MoviesView: View {
                         gachaPickCard(pick)
                     }
 
-                    if let category = activeCategory {
+                    if let invite = cinema.watchPartyInviteBanner {
+                        watchPartyInviteCard(invite)
+                    }
+
+                    if let mood = activeMood {
+                        moodDiscoverSection(mood)
+                    } else if let category = activeCategory {
                         categoryDiscoverSection(category)
                     } else {
                         switch subTab {
@@ -239,19 +255,35 @@ struct MoviesView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 4)
+            .padding(.top, isEmbedded ? 2 : 4)
             .tabContentBottomInset()
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .scrollEdgeSoftEffect(.bottom)
+        .onChange(of: isSearchMode) { _, active in
+            if let ext = externalSearchMode, ext.wrappedValue != active {
+                ext.wrappedValue = active
+            }
+        }
+        .onChange(of: externalSearchMode?.wrappedValue ?? false) { _, wantSearch in
+            if wantSearch != isSearchMode {
+                withAnimation(.easeOut(duration: 0.20)) { isSearchMode = wantSearch }
+                if wantSearch { isSearchFocused = true }
+            }
+        }
+        .onChange(of: externalGachaToken) { _, token in
+            guard token > 0 else { return }
+            runWatchlistGacha()
+        }
         .task {
             prefetchSavedAndHistoryPosters()
             async let progressTask: Void = cinema.loadWatchProgress()
             async let commentsTask: Void = cinema.loadLatestComments()
+            async let recentTask: Void = cinema.loadRecentlyAddedAndTheatrical()
             async let top10Task: Void = loadTop10()
             async let platformTask: Void = loadPlatformCatalog(platform: selectedPlatform, kind: platformMediaKind)
-            _ = await (progressTask, commentsTask, top10Task, platformTask)
+            _ = await (progressTask, commentsTask, recentTask, top10Task, platformTask)
             prefetchSavedAndHistoryPosters()
             await refreshRecommendations()
         }
@@ -259,9 +291,10 @@ struct MoviesView: View {
             await store.loadAgendaDomains(force: true)
             async let progressTask: Void = cinema.loadWatchProgress()
             async let commentsTask: Void = cinema.loadLatestComments()
+            async let recentTask: Void = cinema.loadRecentlyAddedAndTheatrical()
             async let top10Task: Void = loadTop10()
             async let platformTask: Void = loadPlatformCatalog(platform: selectedPlatform, kind: platformMediaKind)
-            _ = await (progressTask, commentsTask, top10Task, platformTask)
+            _ = await (progressTask, commentsTask, recentTask, top10Task, platformTask)
             await refreshRecommendations()
             if subTab == .anime { await loadAnimeFeed(selectedAnimeFeed) }
         }
@@ -296,7 +329,7 @@ struct MoviesView: View {
         .sheet(isPresented: $showCategorySheet) {
             CinemaCategoryOverlaySheet(selectedCategory: activeCategory) { chosen in
                 showCategorySheet = false
-                withAnimation(.easeOut(duration: 0.20)) { activeCategory = chosen }
+                withAnimation(.easeOut(duration: 0.20)) { activeMood = nil; activeCategory = chosen }
                 if let chosen { Task { await loadCategoryDiscover(chosen) } }
             }
             .applyAppTheme()
@@ -377,7 +410,7 @@ struct MoviesView: View {
                         let sel = subTab == tab
                         Button {
                             Haptics.selection()
-                            withAnimation(.easeOut(duration: 0.20)) { subTab = tab }
+                            withAnimation(.easeOut(duration: 0.20)) { activeMood = nil; subTab = tab }
                         } label: {
                             Text(tab.label)
                                 .font(.system(size: 13, weight: sel ? .semibold : .medium))
@@ -393,12 +426,12 @@ struct MoviesView: View {
                     Button { Haptics.tap(); showCategorySheet = true } label: {
                         HStack(spacing: 4) {
                             Text(AppStrings.t("Kategori", en: "Categories"))
-                                .font(.system(size: 13, weight: .medium))
+                                .font(.footnote.weight(.medium))
                             Image(systemName: "chevron.down")
-                                .font(.system(size: 10.5, weight: .medium))
+                                .font(.caption2.weight(.medium))
                         }
                         .foregroundStyle(theme.ink)
-                        .padding(.horizontal, 12).frame(height: 32)
+                        .padding(.horizontal, 12).frame(height: 34)
                         .background(theme.surface, in: Capsule())
                         .overlay(Capsule().strokeBorder(theme.separator.opacity(0.7), lineWidth: 0.6))
                         .contentShape(Capsule())
@@ -407,6 +440,7 @@ struct MoviesView: View {
                 }
             }
             .padding(.vertical, 2)
+            .padding(.trailing, 12)
         }
         .contentShape(Rectangle())
     }
@@ -423,6 +457,8 @@ struct MoviesView: View {
             if !allUnified.isEmpty {
                 unifiedContinueWatchingStrip(allItems: allUnified)
             }
+
+            moodMicroGenresRail
 
             if !unifiedSavedEntries.isEmpty {
                 homeMyListRail
@@ -454,6 +490,107 @@ struct MoviesView: View {
 
             CinemaLatestCommentsRail(comments: cinema.latestComments) { comment in
                 selectedDetailTarget = comment.asDetailTarget
+            }
+
+            if !cinema.recentlyAddedMovies.isEmpty {
+                recentlyAddedShelf(
+                    title: AppStrings.t("Baru Ditambahkan — Film", en: "Recently Added — Movies"),
+                    items: cinema.recentlyAddedMovies
+                )
+            }
+
+            if !cinema.recentlyAddedSeries.isEmpty {
+                recentlyAddedShelf(
+                    title: AppStrings.t("Baru Ditambahkan — Serial", en: "Recently Added — Series"),
+                    items: cinema.recentlyAddedSeries
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func recentlyAddedShelf(title: String, items: [CinemaRecentlyAddedRow]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(theme.ink)
+                .padding(.horizontal, 16)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(items) { row in
+                        let inTheaters = row.resolvedMediaType == .movie && cinema.theatricalEntry(forTmdbId: row.tmdbId) != nil
+                        Button {
+                            Haptics.tap()
+                            selectedDetailTarget = row.asDetailTarget
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ZStack(alignment: .topLeading) {
+                                    CachedRemoteImage(url: row.resolvedBackdropOrPosterURL, maxPixelSize: 480) { img in
+                                        img.resizable().scaledToFill()
+                                    } placeholder: {
+                                        theme.surface2
+                                    }
+                                    .frame(width: 196, height: 110)
+                                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                            .strokeBorder(theme.separator.opacity(0.45), lineWidth: 0.5)
+                                    )
+
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        if inTheaters {
+                                            Text(AppStrings.t("Sedang Tayang Bioskop", en: "In ID Theaters"))
+                                                .font(.system(size: 9.5, weight: .semibold))
+                                                .foregroundStyle(Color(red: 1.0, green: 0.84, blue: 0.48))
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 3)
+                                                .background(Color.black.opacity(0.72), in: Capsule())
+                                                .overlay(Capsule().strokeBorder(Color.orange.opacity(0.55), lineWidth: 0.5))
+                                        }
+                                        if row.isExplicitCam {
+                                            Text("CAM")
+                                                .font(.system(size: 9.5, weight: .bold))
+                                                .foregroundStyle(Color(red: 1.0, green: 0.68, blue: 0.68))
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2.5)
+                                                .background(Color.red.opacity(0.32), in: Capsule())
+                                        }
+                                        if let epBadge = row.latestEpisodeBadge {
+                                            Text(epBadge)
+                                                .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+                                                .foregroundStyle(.white)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 3)
+                                                .background(Color.black.opacity(0.76), in: Capsule())
+                                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5))
+                                        }
+                                    }
+                                    .padding(6)
+                                }
+
+                                Text(row.title)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(theme.ink)
+                                    .lineLimit(1)
+
+                                HStack(spacing: 5) {
+                                    Text("\(row.releaseYear)")
+                                        .font(.system(size: 11).monospacedDigit())
+                                        .foregroundStyle(theme.mutedInk)
+                                    if let q = row.qualityLabel, !q.isEmpty {
+                                        Text("· \(q)")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(row.isExplicitCam ? Color.orange : theme.secondaryInk)
+                                    }
+                                }
+                            }
+                            .frame(width: 196, alignment: .leading)
+                        }
+                        .buttonStyle(CinemaQuietPressStyle(scale: 0.97))
+                    }
+                }
+                .padding(.horizontal, 16)
             }
         }
     }
@@ -838,10 +975,154 @@ struct MoviesView: View {
                 Text("\(categoryItems.count)").font(.system(size: 12).monospacedDigit()).foregroundStyle(theme.mutedInk)
             }
 
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    discoverChip(AppStrings.t("Film", en: "Movies"), active: discoverMediaKind == .movie) {
+                        discoverMediaKind = .movie; Task { await loadCategoryDiscover(category) }
+                    }
+                    discoverChip(AppStrings.t("Serial", en: "Series"), active: discoverMediaKind == .tv) {
+                        discoverMediaKind = .tv; Task { await loadCategoryDiscover(category) }
+                    }
+                    discoverChip(AppStrings.t("Populer", en: "Popular"), active: discoverSortBy == "popularity.desc") {
+                        discoverSortBy = "popularity.desc"; Task { await loadCategoryDiscover(category) }
+                    }
+                    discoverChip(AppStrings.t("Rating Tertinggi", en: "Top Rated"), active: discoverSortBy == "vote_average.desc") {
+                        discoverSortBy = "vote_average.desc"; Task { await loadCategoryDiscover(category) }
+                    }
+                    discoverChip("★ 7+", active: discoverMinRating >= 7.0) {
+                        discoverMinRating = discoverMinRating >= 7.0 ? 0 : 7.0
+                        Task { await loadCategoryDiscover(category) }
+                    }
+                }
+            }
+
             CinemaRecommendationGrid(items: categoryItems, isLoading: isLoadingCategory) { rec in
                 selectedDetailTarget = rec.asDetailTarget
             }
         }
+    }
+
+    private func moodDiscoverSection(_ mood: CinemaMoodPreset) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Button {
+                    Haptics.selection()
+                    withAnimation(.easeOut(duration: 0.18)) { activeMood = nil; categoryItems = [] }
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(theme.ink)
+                        .frame(width: 30, height: 30)
+                        .background(theme.surface, in: Circle())
+                }
+                .buttonStyle(.plain)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(mood.label).font(.system(size: 16, weight: .semibold)).foregroundStyle(theme.ink)
+                    Text(mood.subtitle).font(.system(size: 11.5)).foregroundStyle(theme.mutedInk)
+                }
+                Spacer()
+                if isLoadingCategory { ProgressView().controlSize(.mini).tint(theme.mutedInk) }
+            }
+
+            CinemaRecommendationGrid(items: categoryItems, isLoading: isLoadingCategory) { rec in
+                selectedDetailTarget = rec.asDetailTarget
+            }
+        }
+    }
+
+    private var moodMicroGenresRail: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(AppStrings.t("Mood Nonton Malam Ini", en: "Tonight's Mood"))
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(theme.ink)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(CinemaMoodPreset.curated) { mood in
+                        Button {
+                            Haptics.selection()
+                            withAnimation(.easeOut(duration: 0.20)) {
+                                activeCategory = nil
+                                activeMood = mood
+                            }
+                            Task { await loadMoodDiscover(mood) }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: mood.symbol)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(theme.accent)
+                                Text(mood.label)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(theme.ink)
+                            }
+                            .padding(.horizontal, 12).frame(height: 34)
+                            .background(theme.surface, in: Capsule())
+                        }
+                        .buttonStyle(CinemaQuietPressStyle(scale: 0.96))
+                    }
+                }
+            }
+        }
+    }
+
+    private func watchPartyInviteCard(_ packet: WatchTogetherPacket) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "person.2.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(theme.accentInk)
+                .frame(width: 34, height: 34)
+                .background(theme.accent, in: Circle())
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(AppStrings.t("\(packet.updatedBy) mengajak Nonton Bareng", en: "\(packet.updatedBy) invited you to Watch"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(theme.accent)
+                Text(packet.title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(theme.ink)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                Haptics.tap()
+                cinema.acceptWatchPartyInviteBanner()
+            } label: {
+                Text(AppStrings.t("Gabung", en: "Join"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(theme.accentInk)
+                    .padding(.horizontal, 12).frame(height: 30)
+                    .background(theme.accent, in: Capsule())
+            }
+            .buttonStyle(CinemaQuietPressStyle(scale: 0.95))
+
+            Button {
+                Haptics.tap()
+                cinema.dismissWatchPartyInviteBanner()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(theme.mutedInk)
+                    .frame(width: 26, height: 26)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(12)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    private func discoverChip(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button { Haptics.selection(); action() } label: {
+            Text(title)
+                .font(.system(size: 12, weight: active ? .semibold : .medium))
+                .foregroundStyle(active ? theme.accentInk : theme.secondaryInk)
+                .padding(.horizontal, 11).frame(height: 30)
+                .background(active ? theme.accent : theme.surface, in: Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - 7. Dedicated Netflix Search Flow
@@ -1571,19 +1852,32 @@ struct MoviesView: View {
     private func loadCategoryDiscover(_ cat: CinemaBrowseCategory) async {
         isLoadingCategory = true
         categoryItems = []
-        async let mFetch = TmdbService.shared.fetchDiscoverByGenre(kind: .movie, genreId: cat.id)
-        async let tFetch = TmdbService.shared.fetchDiscoverByGenre(kind: .tv, genreId: cat.tvGenreId)
-        let (movies, shows) = await (mFetch, tFetch)
-        var merged: [CinemaRecommendationItem] = []
-        for i in 0..<max(movies.count, shows.count) {
-            if i < movies.count { merged.append(Self.mapCandidate(movies[i])) }
-            if merged.count >= 18 { break }
-            if i < shows.count { merged.append(Self.mapCandidate(shows[i])) }
-            if merged.count >= 18 { break }
-        }
+        let gid = discoverMediaKind == .movie ? cat.id : cat.tvGenreId
+        let fetched = await TmdbService.shared.fetchDiscoverFiltered(
+            kind: discoverMediaKind,
+            genreIds: [gid],
+            sortBy: discoverSortBy,
+            minRating: discoverMinRating
+        )
         if activeCategory?.id == cat.id {
-            categoryItems = merged
-            prefetchRecommendationPosters(merged)
+            categoryItems = Array(fetched.prefix(24))
+            prefetchRecommendationPosters(categoryItems)
+        }
+        isLoadingCategory = false
+    }
+
+    private func loadMoodDiscover(_ mood: CinemaMoodPreset) async {
+        isLoadingCategory = true
+        categoryItems = []
+        let fetched = await TmdbService.shared.fetchDiscoverFiltered(
+            kind: mood.mediaType,
+            genreIds: mood.genreIds,
+            sortBy: mood.sortBy,
+            minRating: mood.minRating
+        )
+        if activeMood?.id == mood.id {
+            categoryItems = Array(fetched.prefix(24))
+            prefetchRecommendationPosters(categoryItems)
         }
         isLoadingCategory = false
     }

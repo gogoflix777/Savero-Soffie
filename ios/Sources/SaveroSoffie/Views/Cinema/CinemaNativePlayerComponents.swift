@@ -115,59 +115,312 @@ struct CinemaCircularSpinner: View {
     }
 }
 
-// MARK: - Clean Minimalist Netflix / Apple Startup Loading Curtain (Pure Spinner + Delayed Quiet Fallback)
+// MARK: - Editorial HD Per-Episode Backdrop Startup Curtain (Zero Clutter, Delayed Borderless Failover)
 
 struct CinemaStartupCurtainView: View {
     let isLandscape: Bool
     let onSwitchServer: () -> Void
     let onRevealWeb: () -> Void
 
-    @State private var showQuietFallbackActions = false
+    private var cinema: CinemaWatchStore { CinemaWatchStore.shared }
+    private var theme: ThemeEngine { ThemeEngine.shared }
+
+    private var eyebrowText: String? {
+        guard let item = cinema.activeItem else { return nil }
+        switch item.mediaType {
+        case .movie: return cinema.activeProvider.displayName
+        case .tv: return "S\(item.season) E\(item.episode) · \(cinema.activeProvider.displayName)"
+        case .anime: return "Ep \(item.episode) · \(cinema.activeProvider.displayName)"
+        }
+    }
 
     var body: some View {
+        let _ = theme.palette
+        let accent = cinema.effectivePlayerAccentColor
+
         ZStack {
             Color.black
 
-            CinemaCircularSpinner(
-                size: isLandscape ? 46 : 36,
-                lineWidth: isLandscape ? 3.4 : 2.8
+            // Per-Episode HD Backdrop Still with subtle atmospheric vignette
+            if let stillURL = cinema.activeEpisodeStillURL {
+                CachedRemoteImage(url: stillURL, maxPixelSize: isLandscape ? 960 : 640) { img in
+                    img.resizable().scaledToFill()
+                } placeholder: {
+                    Color.black
+                }
+                .opacity(0.36)
+                .clipped()
+                .allowsHitTesting(false)
+            }
+
+            LinearGradient(
+                colors: [Color.black.opacity(0.55), Color.black.opacity(0.74), Color.black.opacity(0.92)],
+                startPoint: .top,
+                endPoint: .bottom
             )
+            .allowsHitTesting(false)
 
-            if showQuietFallbackActions {
-                VStack {
-                    Spacer(minLength: 0)
-                    HStack(spacing: 14) {
-                        Button { Haptics.tap(); onRevealWeb() } label: {
-                            Text(AppStrings.t("Tampilkan Pemutar", en: "Show Player"))
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(Color.white.opacity(0.78))
+            VStack(spacing: isLandscape ? 14 : 10) {
+                if let title = cinema.activeItem?.title, !title.isEmpty {
+                    VStack(spacing: 3) {
+                        if let eye = eyebrowText {
+                            Text(eye)
+                                .font(.system(size: isLandscape ? 11.5 : 10.5, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(Color.white.opacity(0.68))
                         }
-                        .buttonStyle(CinemaQuietPressStyle(scale: 0.95))
+                        Text(title)
+                            .font(.system(size: isLandscape ? 17 : 14.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 20)
+                }
 
-                        Text("·")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color.white.opacity(0.32))
+                if cinema.needsUserTapToStart {
+                    Button {
+                        Haptics.tap()
+                        cinema.triggerManualPlayKickstart()
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "play.fill").font(.system(size: 13, weight: .semibold))
+                            Text(AppStrings.t("Ketuk untuk Memutar", en: "Tap to Play"))
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 18).frame(height: 38)
+                        .background(Color.white, in: Capsule())
+                    }
+                    .buttonStyle(CinemaQuietPressStyle(scale: 0.95))
+                } else {
+                    CinemaCircularSpinner(
+                        size: isLandscape ? 40 : 32,
+                        lineWidth: isLandscape ? 3.2 : 2.6,
+                        tint: accent
+                    )
+                }
 
-                        Button { Haptics.tap(); onSwitchServer() } label: {
-                            Text(AppStrings.t("Ganti Server", en: "Switch Server"))
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(Color.white.opacity(0.66))
+                if let blocked = cinema.providerBlockedMessage {
+                    Text(blocked)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.78))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
+
+                if cinema.startupSlowWarning {
+                    HStack(spacing: 10) {
+                        if let nextServer = cinema.nextFailoverProvider {
+                            Button {
+                                Haptics.tap()
+                                cinema.failoverNextProvider()
+                            } label: {
+                                Text(AppStrings.t("Server melambat · Pindah ke \(nextServer.displayName)", en: "Slow server · Switch to \(nextServer.displayName)"))
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 14).frame(height: 32)
+                                    .background(Color.white.opacity(0.16), in: Capsule())
+                            }
+                            .buttonStyle(CinemaQuietPressStyle(scale: 0.95))
+                        }
+
+                        Button { Haptics.tap(); onRevealWeb() } label: {
+                            Text(AppStrings.t("Kontrol Web", en: "Web Controls"))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.72))
                         }
                         .buttonStyle(CinemaQuietPressStyle(scale: 0.95))
                     }
-                    .padding(.bottom, isLandscape ? 22 : 12)
+                    .transition(.opacity.combined(with: .scale(scale: 0.95)))
                 }
-                .transition(.opacity)
             }
         }
         .contentShape(Rectangle())
-        .task {
-            try? await Task.sleep(for: .milliseconds(3600))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.25)) {
-                showQuietFallbackActions = true
+    }
+}
+
+// MARK: - Centered Buffering Indicator + Delayed Below-Center Borderless Server Switch Pill
+
+struct CinemaCenterBufferingView: View {
+    let isLandscape: Bool
+    private var cinema: CinemaWatchStore { CinemaWatchStore.shared }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            CinemaCircularSpinner(
+                size: isLandscape ? 44 : 34,
+                lineWidth: isLandscape ? 3.2 : 2.8,
+                tint: cinema.effectivePlayerAccentColor
+            )
+            if cinema.bufferingSlowWarning, let nextServer = cinema.nextFailoverProvider {
+                Button {
+                    Haptics.tap()
+                    cinema.failoverNextProvider()
+                } label: {
+                    Text(AppStrings.t("Buffering lama · Pindah ke \(nextServer.displayName)", en: "Slow buffering · Switch to \(nextServer.displayName)"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14).frame(height: 30)
+                        .background(Color.black.opacity(0.68), in: Capsule())
+                }
+                .buttonStyle(CinemaQuietPressStyle(scale: 0.95))
+                .transition(.opacity.combined(with: .scale(scale: 0.95)))
             }
         }
+    }
+}
+
+// MARK: - Netflix-Style Smooth Left-to-Right White Fill Skip Button (Lewati Rekap / Intro / Cuplikan)
+
+struct CinemaSkipSegmentButton: View {
+    let prompt: ActiveSkipPrompt
+    let onSkip: () -> Void
+
+    var body: some View {
+        Button {
+            Haptics.tap()
+            onSkip()
+        } label: {
+            let fillFrac = CGFloat(min(1, max(0, prompt.progressFraction)))
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.black.opacity(0.72))
+
+                GeometryReader { geo in
+                    Capsule()
+                        .fill(Color.white.opacity(0.92))
+                        .frame(width: max(0, geo.size.width * fillFrac))
+                        .animation(.linear(duration: 0.45), value: fillFrac)
+                }
+                .clipShape(Capsule())
+
+                HStack(spacing: 6) {
+                    Text(prompt.label)
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Image(systemName: "forward.end.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundStyle(fillFrac > 0.45 ? Color.black : Color.white)
+                .padding(.horizontal, 14)
+                .frame(height: 34)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(height: 34)
+            .shadow(color: Color.black.opacity(0.45), radius: 8, y: 2)
+        }
+        .buttonStyle(CinemaQuietPressStyle(scale: 0.94))
+    }
+}
+
+// MARK: - Springy-Bouncy Compact Subtitle Sync Status Pill (Checkmark at Rest -> Expands on Tap / Syncing)
+
+struct CinemaSyncHudPill: View {
+    let onTapOpenSync: () -> Void
+    @State private var isExpanded = false
+    @State private var collapseTask: Task<Void, Never>?
+
+    private var cinema: CinemaWatchStore { CinemaWatchStore.shared }
+
+    private var shouldShowExpanded: Bool {
+        isExpanded || cinema.isAISyncBusy
+    }
+
+    var body: some View {
+        let hasSyncState = cinema.isAISyncBusy || cinema.aiSyncLocked || abs(cinema.subtitleOffsetSec) >= 0.05 || cinema.activeCloudSubSync != nil
+        if hasSyncState {
+            Button {
+                Haptics.selection()
+                if isExpanded && !cinema.isAISyncBusy {
+                    onTapOpenSync()
+                } else {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.66)) {
+                        isExpanded = true
+                    }
+                    scheduleAutoCollapse()
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    if cinema.isAISyncBusy {
+                        ProgressView().controlSize(.mini).tint(.white)
+                    } else {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Color(red: 0.34, green: 0.88, blue: 0.56))
+                    }
+
+                    if shouldShowExpanded {
+                        Text(expandedLabel)
+                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .transition(.opacity.combined(with: .move(edge: .trailing)))
+                    }
+                }
+                .padding(.horizontal, shouldShowExpanded ? 11 : 9)
+                .frame(height: 28)
+                .background(Color.black.opacity(0.68), in: Capsule())
+            }
+            .buttonStyle(CinemaQuietPressStyle(scale: 0.94))
+            .animation(.spring(response: 0.34, dampingFraction: 0.66), value: shouldShowExpanded)
+            .onChange(of: cinema.aiSyncLocked) { _, locked in
+                if locked {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.66)) { isExpanded = true }
+                    scheduleAutoCollapse()
+                }
+            }
+            .onDisappear { collapseTask?.cancel() }
+        }
+    }
+
+    private var expandedLabel: String {
+        if cinema.isAISyncBusy {
+            return "\(cinema.aiSyncStatus) \(cinema.aiSyncPct)%"
+        }
+        let off = CinemaSubtitleSyncHelper.formatOffsetSigned(cinema.subtitleOffsetSec)
+        if let lang = cinema.aiSyncDetectedLang, !lang.isEmpty {
+            return "Sinkron \(lang.uppercased()) · \(off)"
+        }
+        return "Sinkron · \(off)"
+    }
+
+    private func scheduleAutoCollapse() {
+        collapseTask?.cancel()
+        collapseTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(2800))
+            guard !Task.isCancelled, !cinema.isAISyncBusy else { return }
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.72)) {
+                isExpanded = false
+            }
+        }
+    }
+}
+
+// MARK: - Watch Party Partner Buffering Pill ("Menunggu [Partner] buffering…" + "Lanjut Sendiri")
+
+struct CinemaWatchPartyBufferingPill: View {
+    let partnerName: String
+    let onResumeSolo: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.mini).tint(.white)
+            Text(AppStrings.t("Menunggu \(partnerName) buffering…", en: "Waiting for \(partnerName) buffering…"))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            Button {
+                Haptics.tap()
+                onResumeSolo()
+            } label: {
+                Text(AppStrings.t("Lanjut Sendiri", en: "Resume Solo"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 10).frame(height: 24)
+                    .background(Color.white, in: Capsule())
+            }
+            .buttonStyle(CinemaQuietPressStyle(scale: 0.94))
+        }
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(Color.black.opacity(0.76), in: Capsule())
+        .shadow(color: Color.black.opacity(0.42), radius: 8, y: 2)
     }
 }
 
@@ -472,10 +725,12 @@ struct CinemaScrubPreviewBubble: View {
     }
 }
 
-// MARK: - Authentic Netflix Default & Customizable Native Subtitle Overlay
+// MARK: - Authentic Netflix Default & Customizable Native Subtitle Overlay (Supports Double Subtitles!)
 
 struct CinemaNetflixSubtitleOverlay: View {
     let cueText: String
+    var secondaryCueText: String = ""
+    var secondaryPosition: SecondarySubtitlePosition = .topCenter
     let style: CinemaSubtitleStyle
     let isLandscape: Bool
     let isHudVisible: Bool
@@ -515,20 +770,38 @@ struct CinemaNetflixSubtitleOverlay: View {
     }
 
     private var topPadding: CGFloat {
-        guard style.position == .top else { return 0 }
         if isLandscape { return isHudVisible ? 64 : 18 }
         return isHudVisible ? 42 : 10
     }
 
     var body: some View {
-        let trimmed = cueText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            VStack(spacing: 0) {
+        let primaryTrimmed = cueText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let secondaryTrimmed = secondaryCueText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if !primaryTrimmed.isEmpty || !secondaryTrimmed.isEmpty {
+            VStack(spacing: 4) {
+                if !secondaryTrimmed.isEmpty && secondaryPosition == .topCenter {
+                    styledCueLabel(secondaryTrimmed, overrideColor: Color(red: 1.0, green: 0.91, blue: 0.56), scale: 0.88)
+                        .padding(.horizontal, isLandscape ? 44 : 14)
+                        .padding(.top, topPadding)
+                }
+
                 if style.position != .top { Spacer(minLength: 0) }
-                styledCueLabel(trimmed)
-                    .padding(.horizontal, isLandscape ? 44 : 14)
-                    .padding(.top, topPadding)
-                    .padding(.bottom, bottomPadding)
+
+                if !secondaryTrimmed.isEmpty && secondaryPosition == .stackedAbovePrimary {
+                    styledCueLabel(secondaryTrimmed, overrideColor: Color(red: 1.0, green: 0.91, blue: 0.56), scale: 0.86)
+                        .padding(.horizontal, isLandscape ? 44 : 14)
+                }
+
+                if !primaryTrimmed.isEmpty {
+                    styledCueLabel(primaryTrimmed, overrideColor: nil, scale: 1.0)
+                        .padding(.horizontal, isLandscape ? 44 : 14)
+                        .padding(.top, style.position == .top ? topPadding : 0)
+                        .padding(.bottom, bottomPadding)
+                } else if !secondaryTrimmed.isEmpty && secondaryPosition == .stackedAbovePrimary {
+                    Spacer().frame(height: bottomPadding)
+                }
+
                 if style.position == .top { Spacer(minLength: 0) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -538,16 +811,16 @@ struct CinemaNetflixSubtitleOverlay: View {
     }
 
     @ViewBuilder
-    private func styledCueLabel(_ text: String) -> some View {
+    private func styledCueLabel(_ text: String, overrideColor: Color?, scale: CGFloat) -> some View {
         let base = Text(text)
-            .font(.system(size: fontSize, weight: .medium, design: fontDesign))
-            .foregroundStyle(textColor)
+            .font(.system(size: fontSize * scale, weight: .medium, design: fontDesign))
+            .foregroundStyle(overrideColor ?? textColor)
             .multilineTextAlignment(.center)
             .lineSpacing(2)
 
         switch style.background {
         case .dropShadow:
-            // Authentic Netflix default: crisp white text with layered dark drop shadow, zero opaque box!
+            // Authentic Netflix default: crisp text with layered dark drop shadow, zero opaque box!
             base
                 .shadow(color: Color.black.opacity(0.95), radius: 1.4, x: 0, y: 1.2)
                 .shadow(color: Color.black.opacity(0.80), radius: 3.8, x: 0, y: 2.0)
@@ -611,10 +884,11 @@ struct CinemaSpeedPickerBar: View {
     }
 }
 
-// MARK: - Netflix Next Episode Prompt Card (#160)
+// MARK: - Netflix Next Episode Prompt Card with Smooth White-Fill Countdown
 
 struct CinemaNextEpisodePromptCard: View {
     let nextLabel: String
+    var countdownSec: Int? = nil
     let onWatchCredits: () -> Void
     let onPlayNext: () -> Void
 
@@ -622,21 +896,19 @@ struct CinemaNextEpisodePromptCard: View {
 
     var body: some View {
         let _ = theme.palette
+        let fillFrac: CGFloat = countdownSec.map { CGFloat(max(0, min(5, 5 - $0))) / 5.0 } ?? 1.0
+
         HStack(spacing: 8) {
             Button {
                 Haptics.tap()
                 onWatchCredits()
             } label: {
-                Text(AppStrings.t("Tonton Kredit", en: "Watch Credits"))
+                Text(countdownSec != nil ? AppStrings.t("Batal", en: "Cancel") : AppStrings.t("Tonton Kredit", en: "Watch Credits"))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
-                    .frame(height: 34)
-                    .background(Color.black.opacity(0.74), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.6)
-                    )
+                    .frame(height: 36)
+                    .background(Color.black.opacity(0.74), in: Capsule())
             }
             .buttonStyle(CinemaQuietPressStyle(scale: 0.95))
 
@@ -644,377 +916,57 @@ struct CinemaNextEpisodePromptCard: View {
                 Haptics.tap()
                 onPlayNext()
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "play.fill").font(.system(size: 11, weight: .medium))
-                    Text(nextLabel).font(.system(size: 12.5, weight: .semibold))
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.black.opacity(0.74))
+                    GeometryReader { geo in
+                        Capsule()
+                            .fill(Color.white)
+                            .frame(width: geo.size.width * fillFrac)
+                            .animation(.linear(duration: 0.95), value: fillFrac)
+                    }
+                    .clipShape(Capsule())
+
+                    HStack(spacing: 6) {
+                        Image(systemName: "play.fill").font(.system(size: 11, weight: .semibold))
+                        Text(countdownSec.map { "\(nextLabel) (\($0)d)" } ?? nextLabel)
+                            .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
+                    }
+                    .foregroundStyle(fillFrac > 0.45 ? Color.black : Color.white)
+                    .padding(.horizontal, 14)
+                    .frame(height: 36)
                 }
-                .foregroundStyle(theme.accentInk)
-                .padding(.horizontal, 14)
-                .frame(height: 34)
-                .background(theme.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(height: 36)
+                .shadow(color: Color.black.opacity(0.45), radius: 8, y: 2)
             }
             .buttonStyle(CinemaQuietPressStyle(scale: 0.95))
         }
     }
 }
 
-// MARK: - 2-Tab Audio, Track & Netflix Subtitle Style Customizer Sheet
+// MARK: - Compact 3-Tab Subtitle Sheet (Subtitle | Sinkronisasi Zero-Confusion | Tampilan)
 
 struct CinemaAudioSubtitleSheet: View {
     @Environment(\.dismiss) private var dismiss
-    private var cinema: CinemaWatchStore { CinemaWatchStore.shared }
     private var theme: ThemeEngine { ThemeEngine.shared }
-
-    private enum SheetTab: String, CaseIterable, Identifiable {
-        case tracks, style
-        var id: String { rawValue }
-    }
-
-    @State private var activeTab: SheetTab = .tracks
 
     var body: some View {
         let _ = theme.palette
         NavigationStack {
-            VStack(spacing: 0) {
-                Picker("", selection: $activeTab) {
-                    Text(AppStrings.t("Audio & Track", en: "Audio & Tracks")).tag(SheetTab.tracks)
-                    Text(AppStrings.t("Gaya Subtitle", en: "Subtitle Style")).tag(SheetTab.style)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 12)
-
-                ScrollView {
-                    if activeTab == .tracks {
-                        tracksTabBody
-                    } else {
-                        subtitleStyleTabBody
-                    }
-                }
-                .scrollIndicators(.hidden)
-            }
-            .background(theme.canvas.ignoresSafeArea())
-            .navigationTitle(AppStrings.t("Audio & Subtitle", en: "Audio & Subtitles"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(AppStrings.t("Selesai", en: "Done")) {
-                        Haptics.tap()
-                        dismiss()
-                    }
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(theme.accent)
-                }
-            }
-        }
-    }
-
-    private var tracksTabBody: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            if let item = cinema.activeItem, item.mediaType == .anime {
-                VStack(alignment: .leading, spacing: 8) {
-                    sectionTitle(AppStrings.t("Audio Anime", en: "Anime Audio"))
-                    HStack(spacing: 8) {
-                        ForEach(AnimeAudioTrack.allCases) { track in
-                            let selected = (item.animeAudio ?? .sub) == track
-                            Button {
-                                Haptics.selection()
-                                cinema.selectEpisode(season: item.season, episode: item.episode, animeAudio: track)
-                            } label: {
-                                Text(track.label)
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(selected ? theme.accentInk : theme.ink)
-                                    .frame(maxWidth: .infinity).frame(height: 36)
-                                    .background(selected ? theme.accent : theme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(selected ? Color.clear : theme.separator, lineWidth: 0.5))
-                            }
-                            .buttonStyle(CinemaQuietPressStyle(scale: 0.96))
-                        }
-                    }
-                }
-            } else if !cinema.availableAudioTracks.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    sectionTitle(AppStrings.t("Trek Audio", en: "Audio Tracks"))
-                    VStack(spacing: 0) {
-                        ForEach(Array(cinema.availableAudioTracks.enumerated()), id: \.element.id) { idx, track in
-                            trackRow(
-                                title: track.label,
-                                subtitle: track.language.isEmpty ? nil : track.language.uppercased(),
-                                isSelected: cinema.selectedAudioIndex == track.index
-                            ) {
-                                cinema.selectAudio(index: track.index)
-                            }
-                            if idx < cinema.availableAudioTracks.count - 1 {
-                                Rectangle().fill(theme.separator.opacity(0.5)).frame(height: 0.5).padding(.leading, 14)
-                            }
-                        }
-                    }
-                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.separator.opacity(0.65), lineWidth: 0.5))
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    sectionTitle(AppStrings.t("Subtitle", en: "Subtitles"))
-                    Spacer()
-                    let totalCount = cinema.availableSubtitles.count + cinema.externalSubtitles.count
-                    if totalCount > 0 {
-                        Text("\(totalCount) track")
-                            .font(.system(size: 11.5).monospacedDigit())
-                            .foregroundStyle(theme.mutedInk)
-                    }
-                }
-
-                VStack(spacing: 0) {
-                    trackRow(
-                        title: AppStrings.t("Mati", en: "Off"),
-                        subtitle: nil,
-                        isSelected: !cinema.hasActiveSubtitle
-                    ) {
-                        cinema.selectSubtitle(index: -1)
-                    }
-
-                    ForEach(cinema.availableSubtitles) { track in
-                        Rectangle().fill(theme.separator.opacity(0.5)).frame(height: 0.5).padding(.leading, 14)
-                        trackRow(
-                            title: track.label,
-                            subtitle: track.language.isEmpty ? "Web" : "\(track.language.uppercased()) · Web",
-                            isSelected: cinema.activeExternalSubtitleId == nil && cinema.selectedSubtitleIndex == track.index
-                        ) {
-                            cinema.selectSubtitle(index: track.index)
-                        }
-                    }
-                }
-                .background(theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.separator.opacity(0.65), lineWidth: 0.5))
-
-                // External OpenSubtitles v3 API Fallback Tracks (Works Even When Web Provider Has 0 Subtitles!)
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
-                        sectionTitle(AppStrings.t("Subtitle Otomatis (OpenSubtitles API)", en: "Auto Subtitles (OpenSubtitles API)"))
-                        if cinema.isLoadingExternalSubtitles {
-                            ProgressView().controlSize(.mini).tint(theme.mutedInk)
-                        }
-                    }
-                    .padding(.top, 6)
-
-                    if !cinema.externalSubtitles.isEmpty {
-                        VStack(spacing: 0) {
-                            ForEach(Array(cinema.externalSubtitles.enumerated()), id: \.element.id) { idx, track in
-                                trackRow(
-                                    title: track.label,
-                                    subtitle: "\(track.languageCode.uppercased()) · Auto API",
-                                    isSelected: cinema.activeExternalSubtitleId == track.id
-                                ) {
-                                    cinema.selectExternalSubtitle(track)
-                                }
-                                if idx < cinema.externalSubtitles.count - 1 {
-                                    Rectangle().fill(theme.separator.opacity(0.5)).frame(height: 0.5).padding(.leading, 14)
-                                }
-                            }
-                        }
-                        .background(theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.separator.opacity(0.65), lineWidth: 0.5))
-
-                        if cinema.activeExternalSubtitleId != nil {
-                            HStack(spacing: 8) {
-                                Text(AppStrings.t("Sinkronisasi", en: "Timing Sync"))
-                                    .font(.system(size: 12.5, weight: .medium))
-                                    .foregroundStyle(theme.secondaryInk)
-                                Spacer()
-                                Button { Haptics.selection(); cinema.adjustSubtitleOffset(delta: -0.25) } label: {
-                                    Text("-0.25s").font(.system(size: 12, weight: .medium).monospacedDigit())
-                                        .foregroundStyle(theme.ink).padding(.horizontal, 10).frame(height: 30)
-                                        .background(theme.surface2, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                }.buttonStyle(CinemaQuietPressStyle(scale: 0.95))
-
-                                Text(String(format: "%+.2fs", cinema.subtitleOffsetSec))
-                                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                                    .foregroundStyle(cinema.subtitleOffsetSec == 0 ? theme.secondaryInk : theme.accent)
-                                    .frame(minWidth: 48)
-                                    .onTapGesture { Haptics.selection(); cinema.resetSubtitleOffset() }
-
-                                Button { Haptics.selection(); cinema.adjustSubtitleOffset(delta: 0.25) } label: {
-                                    Text("+0.25s").font(.system(size: 12, weight: .medium).monospacedDigit())
-                                        .foregroundStyle(theme.ink).padding(.horizontal, 10).frame(height: 30)
-                                        .background(theme.surface2, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                }.buttonStyle(CinemaQuietPressStyle(scale: 0.95))
-                            }
-                            .padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.separator.opacity(0.6), lineWidth: 0.5))
-                        }
-                    } else if !cinema.isLoadingExternalSubtitles {
-                        Text(AppStrings.t("Subtitle API belum tersedia untuk episode ini.", en: "External API subtitles unavailable for this episode."))
-                            .font(.system(size: 12))
-                            .foregroundStyle(theme.mutedInk)
-                    }
-                }
-
-                if cinema.availableSubtitles.isEmpty && cinema.externalSubtitles.isEmpty && !cinema.isLoadingExternalSubtitles {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(AppStrings.t(
-                            "Jika subtitle hanya ada di menu bawaan server, buka mode Kontrol Web sementara.",
-                            en: "If captions only live inside the server's web menu, switch to Web Controls briefly."
-                        ))
-                        .font(.system(size: 12))
-                        .foregroundStyle(theme.secondaryInk)
-                        .lineSpacing(2.5)
-
-                        Button {
+            CinemaSubtitleHubContent(onDismiss: { dismiss() })
+                .background(theme.canvas.ignoresSafeArea())
+                .navigationTitle(AppStrings.t("Subtitle & Sinkronisasi", en: "Subtitles & Sync"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(AppStrings.t("Selesai", en: "Done")) {
                             Haptics.tap()
-                            if !cinema.showWebControlsFallback { cinema.toggleWebControlsFallback() }
                             dismiss()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "globe").font(.system(size: 12, weight: .medium))
-                                Text(AppStrings.t("Buka Kontrol Web", en: "Open Web Controls"))
-                                    .font(.system(size: 12.5, weight: .medium))
-                            }
-                            .foregroundStyle(theme.accent)
-                            .padding(.horizontal, 12).frame(height: 32)
-                            .background(theme.surface2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.separator, lineWidth: 0.5))
                         }
-                        .buttonStyle(CinemaQuietPressStyle(scale: 0.96))
-                    }
-                    .padding(.top, 4)
-                }
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 28)
-    }
-
-    private var subtitleStyleTabBody: some View {
-        let style = cinema.subtitleStyle
-        return VStack(alignment: .leading, spacing: 16) {
-            // Live Netflix-Style Cinema Preview Box
-            ZStack {
-                LinearGradient(
-                    colors: [Color(red: 0.08, green: 0.10, blue: 0.16), Color(red: 0.16, green: 0.12, blue: 0.18), Color.black],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                CinemaNetflixSubtitleOverlay(
-                    cueText: AppStrings.t("Kita nonton bareng malam ini,\nbiar makin seru.", en: "Let's watch together tonight,\nit'll be even better."),
-                    style: style,
-                    isLandscape: false,
-                    isHudVisible: false
-                )
-            }
-            .frame(height: 118)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(theme.separator.opacity(0.6), lineWidth: 0.6)
-            )
-
-            styleOptionRow(title: "Font", items: CinemaSubtitleFont.allCases, selected: style.font, label: \.label) { next in
-                var s = style; s.font = next; cinema.updateSubtitleStyle(s)
-            }
-            styleOptionRow(title: AppStrings.t("Ukuran", en: "Size"), items: CinemaSubtitleSize.allCases, selected: style.size, label: \.label) { next in
-                var s = style; s.size = next; cinema.updateSubtitleStyle(s)
-            }
-            styleOptionRow(title: AppStrings.t("Warna", en: "Color"), items: CinemaSubtitleColor.allCases, selected: style.color, label: \.label) { next in
-                var s = style; s.color = next; cinema.updateSubtitleStyle(s)
-            }
-            styleOptionRow(title: AppStrings.t("Latar Belakang", en: "Background"), items: CinemaSubtitleBackground.allCases, selected: style.background, label: \.label) { next in
-                var s = style; s.background = next; cinema.updateSubtitleStyle(s)
-            }
-            styleOptionRow(title: AppStrings.t("Posisi", en: "Position"), items: CinemaSubtitlePosition.allCases, selected: style.position, label: \.label) { next in
-                var s = style; s.position = next; cinema.updateSubtitleStyle(s)
-            }
-
-            if style != .netflixDefault {
-                Button {
-                    Haptics.tap()
-                    cinema.updateSubtitleStyle(.netflixDefault)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.counterclockwise").font(.system(size: 12, weight: .medium))
-                        Text(AppStrings.t("Reset Default Netflix", en: "Reset to Netflix Default"))
-                            .font(.system(size: 13, weight: .medium))
-                    }
-                    .foregroundStyle(theme.accent)
-                    .frame(maxWidth: .infinity).frame(height: 38)
-                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.separator, lineWidth: 0.6))
-                }
-                .buttonStyle(CinemaQuietPressStyle(scale: 0.97))
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 28)
-    }
-
-    private func sectionTitle(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(theme.secondaryInk)
-    }
-
-    private func trackRow(title: String, subtitle: String?, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            Haptics.selection()
-            action()
-        } label: {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
-                        .foregroundStyle(isSelected ? theme.accent : theme.ink)
-                    if let subtitle {
-                        Text(subtitle)
-                            .font(.system(size: 11))
-                            .foregroundStyle(theme.mutedInk)
-                    }
-                }
-                Spacer()
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(theme.accent)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func styleOptionRow<T: Identifiable & Equatable>(
-        title: String,
-        items: [T],
-        selected: T,
-        label: KeyPath<T, String>,
-        onSelect: @escaping (T) -> Void
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionTitle(title)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(items) { item in
-                        let active = item == selected
-                        Button {
-                            Haptics.selection()
-                            onSelect(item)
-                        } label: {
-                            Text(item[keyPath: label])
-                                .font(.system(size: 12.5, weight: active ? .semibold : .medium))
-                                .foregroundStyle(active ? theme.accentInk : theme.ink)
-                                .padding(.horizontal, 12)
-                                .frame(height: 32)
-                                .background(active ? theme.accent : theme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(active ? Color.clear : theme.separator.opacity(0.65), lineWidth: 0.5))
-                        }
-                        .buttonStyle(CinemaQuietPressStyle(scale: 0.96))
                     }
                 }
-            }
         }
     }
 }

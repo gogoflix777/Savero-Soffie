@@ -7,10 +7,27 @@ struct TrophyCabinetView: View {
     @Environment(\.dismiss) private var dismiss
 
     enum StatusFilter: String, CaseIterable, Identifiable {
-        case all = "Semua"
-        case unlocked = "Terbuka"
-        case locked = "Terkunci"
+        case all
+        case unlocked
+        case locked
         var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .all: return AppStrings.t("Semua", en: "All")
+            case .unlocked: return AppStrings.t("Terbuka", en: "Unlocked")
+            case .locked: return AppStrings.t("Terkunci", en: "Locked")
+            }
+        }
+    }
+
+    private func localizedTier(_ raw: String) -> String {
+        switch raw.lowercased() {
+        case "emas", "gold": return AppStrings.t("Emas", en: "Gold")
+        case "perak", "silver": return AppStrings.t("Perak", en: "Silver")
+        case "perunggu", "bronze": return AppStrings.t("Perunggu", en: "Bronze")
+        case "berlian", "diamond": return AppStrings.t("Berlian", en: "Diamond")
+        default: return raw.capitalized
+        }
     }
 
     @State private var filter: StatusFilter = .all
@@ -86,9 +103,9 @@ struct TrophyCabinetView: View {
 
                         VStack(spacing: 5) {
                             HStack(spacing: 6) {
-                                Text(featured.tier.uppercased())
-                                    .font(.system(size: 10, weight: .bold))
-                                    .tracking(1.1)
+                                Text(localizedTier(featured.tier).uppercased())
+                                    .font(.caption2.weight(.bold))
+                                    .tracking(1.0)
                                     .foregroundStyle(featured.isUnlocked ? (featured.tierColors.first ?? theme.accent) : theme.mutedInk)
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 3)
@@ -140,8 +157,8 @@ struct TrophyCabinetView: View {
                                         dragStartRotY = rotY
                                     }
                                 } label: {
-                                    Label(AppStrings.t("Rayakan", en: "Celebrate"), systemImage: "sparkles")
-                                        .font(.system(size: 13, weight: .semibold))
+                                    Label(AppStrings.t("Putar 360°", en: "Spin 360°"), systemImage: "trophy.fill")
+                                        .font(.footnote.weight(.semibold))
                                         .foregroundStyle(theme.accentInk)
                                         .padding(.horizontal, 18)
                                         .padding(.vertical, 10)
@@ -167,7 +184,7 @@ struct TrophyCabinetView: View {
                     LiquidGlassSegmentedControl(
                         items: StatusFilter.allCases,
                         selection: $filter,
-                        title: \.rawValue
+                        title: \.label
                     )
 
                     // 3. 2-Column Sculpted Medal Shelf
@@ -204,8 +221,8 @@ struct TrophyCabinetView: View {
                                         }
                                         .frame(height: 4)
 
-                                        Text("\(badge.progressCurrent)/\(badge.progressTarget) · \(badge.tier.capitalized)")
-                                            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                        Text("\(badge.progressCurrent)/\(badge.progressTarget) · \(localizedTier(badge.tier))")
+                                            .font(.caption2.weight(.medium).monospacedDigit())
                                             .foregroundStyle(theme.secondaryInk)
                                     }
                                 }
